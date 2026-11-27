@@ -1,0 +1,183 @@
+"""Semantic tests for the Verification lists of the decision patterns.
+
+check_patterns.py proves a list is well formed and total; it cannot prove the list
+gives the right state. Each pattern here is evaluated over realistic scenarios.
+A field that a scenario does not supply makes its condition unsatisfiable, the same
+way a missing observation does in practice.
+"""
+from __future__ import annotations
+
+import re
+import unittest
+from pathlib import Path
+
+PATTERNS = Path(__file__).resolve().parents[2] / "skills" / "rust-engineering" / "references" / "patterns"
+
+
+TOKEN = re.compile(r"\s*(?:(?P<num>\d+)|(?P<op>!=|>=|<=|=|>|<)|(?P<par>[()])|(?P<word>[A-Za-z_][A-Za-z0-9_]*))")
+
+
+def tokenize(cond: str) -> list[tuple[str, str]]:
+    cond = cond.replace("tool or parser error", "tool_error")
+    tokens, pos = [], 0
+    while pos < len(cond):
+        m = TOKEN.match(cond, pos)
+        if not m or m.end() == pos:
+            raise AssertionError(f"cannot tokenize {cond!r} at {pos}")
+        kind = m.lastgroup
+        tokens.append((kind, m.group(kind)))
+        pos = m.end()
+    return tokens
+
+
+def holds(cond: str, fields: dict) -> bool:
+    """Evaluate a condition of the ADR 0004 grammar without eval(). A missing field makes a comparison false."""
+    tokens = tokenize(cond)
+    index = 0
+
+    def peek() -> tuple[str, str] | None:
+        return tokens[index] if index < len(tokens) else None
+
+    def take() -> tuple[str, str]:
+        nonlocal index
+        index += 1
+        return tokens[index - 1]
+
+    def expr() -> bool:
+        value = term()
+        while peek() == ("word", "or"):
+            take()
+            value = term() or value  # always parse both sides
+        return value
+
+    def term() -> bool:
+        value = factor()
+        while peek() == ("word", "and"):
+            take()
+            value = factor() and value
+        return value
+
+    def factor() -> bool:
+        kind, text = take()
+        if (kind, text) == ("par", "("):
+            value = expr()
+            assert take() == ("par", ")")
+            return value
+        assert kind == "word", f"unexpected {text!r} in {cond!r}"
+        if text == "tool_error":
+            return bool(fields.get("tool_error", False))
+        op = take()[1]
+        number = int(take()[1])
+        if text not in fields:
+            return False
+        have = fields[text]
+        return {"=": have == number, "!=": have != number, ">": have > number, "<": have < number,
+                ">=": have >= number, "<=": have <= number}[op]
+
+    result = expr()
+    assert index == len(tokens), f"trailing tokens in {cond!r}"
+    return result
+
+
+def rules_of(pattern_id: str) -> list[tuple[str, str]]:
+    text = (PATTERNS / f"{pattern_id}.md").read_text(encoding="utf-8")
+    body = text.split("## Verification\n", 1)[1].split("\n## ", 1)[0].strip().splitlines()
+    rules = []
+    for line in body:
+        cond, state = re.fullmatch(r"- (.+) -> ([A-Z_]+)", line).groups()
+        rules.append((cond, state))
+    return rules
+
+
+def evaluate(pattern_id: str, fields: dict) -> str:
+    for cond, state in rules_of(pattern_id):
+        if cond == "otherwise" or holds(cond, fields):
+            return state
+    raise AssertionError(f"{pattern_id}: list is not total")
+
+
+SCENARIOS = {
+    "read-diagnostics-by-level": {
+        "clean build": ({"exit": 0, "summary_found": 1, "parsed": 1, "errors": 0}, "PASS"),
+        "build with two errors": ({"exit": 101, "summary_found": 1, "parsed": 1, "errors": 2}, "FAIL"),
+        "failed with no error counted, go deeper": ({"exit": 101, "summary_found": 1, "parsed": 1, "errors": 0}, "NOT_VERIFIED"),
+        "no summary line": ({"exit": 101, "summary_found": 0, "parsed": 1, "errors": 3}, "ERROR"),
+        "malformed output": ({"exit": 0, "summary_found": 1, "parsed": 0, "errors": 0}, "ERROR"),
+        "exit 0 but errors counted": ({"exit": 0, "summary_found": 1, "parsed": 1, "errors": 1}, "NOT_VERIFIED"),
+        "tool or parser failure": ({"tool_error": True, "exit": 0, "summary_found": 1, "parsed": 1, "errors": 0}, "ERROR"),
+        "exit status missing": ({"summary_found": 1, "parsed": 1, "errors": 0}, "NOT_VERIFIED"),
+    },
+    "separate-tool-failure-from-pass": {
+        "clean run": ({"completed": 1, "exit": 0, "parsed": 1, "result_found": 1, "failures": 0}, "PASS"),
+        "run with a failing test": ({"completed": 1, "exit": 101, "parsed": 1, "result_found": 1, "failures": 1}, "FAIL"),
+        "non-zero exit without a counted failure": ({"completed": 1, "exit": 2, "parsed": 1, "result_found": 1, "failures": 0}, "FAIL"),
+        "killed process even with exit 0 recorded": ({"completed": 0, "exit": 0, "parsed": 1, "result_found": 1, "failures": 0}, "ERROR"),
+        "timeout": ({"completed": 0, "parsed": 0, "result_found": 0, "failures": 0}, "ERROR"),
+        "build failed before any result line": ({"completed": 1, "exit": 101, "parsed": 1, "result_found": 0, "failures": 0}, "ERROR"),
+        "output did not parse": ({"completed": 1, "exit": 0, "parsed": 0, "result_found": 1, "failures": 0}, "ERROR"),
+        "parser crashed": ({"tool_error": True, "completed": 1, "exit": 0, "parsed": 1, "result_found": 1, "failures": 0}, "ERROR"),
+        "failures field missing": ({"completed": 1, "exit": 0, "parsed": 1, "result_found": 1}, "NOT_VERIFIED"),
+    },
+    "redact-before-storing-output": {
+        "nothing secret-shaped found": ({"scanned": 1, "secrets_found": 0}, "PASS"),
+        "secrets found and all removed": ({"scanned": 1, "secrets_found": 3, "all_redacted": 1}, "PASS"),
+        "secrets found and one left": ({"scanned": 1, "secrets_found": 3, "all_redacted": 0}, "FAIL"),
+        "output could not be scanned": ({"scanned": 0, "secrets_found": 0}, "NOT_VERIFIED"),
+        "scanner crashed": ({"tool_error": True, "scanned": 1, "secrets_found": 0}, "ERROR"),
+        "secrets found, redaction not reported": ({"scanned": 1, "secrets_found": 2}, "NOT_VERIFIED"),
+    },
+    "retry-only-with-a-changed-cause": {
+        "never ran": ({"attempts": 0, "changed_cause": 0, "exit": 0}, "NOT_RUN"),
+        "first attempt passes": ({"attempts": 1, "changed_cause": 0, "exit": 0}, "PASS"),
+        "first attempt fails": ({"attempts": 1, "changed_cause": 0, "exit": 101}, "FAIL"),
+        "retry after a fix passes": ({"attempts": 2, "changed_cause": 1, "exit": 0}, "PASS"),
+        "unchanged retry passes: flaky": ({"attempts": 3, "changed_cause": 0, "exit": 0}, "NOT_VERIFIED"),
+        "retry after a fix still fails": ({"attempts": 2, "changed_cause": 1, "exit": 101}, "FAIL"),
+        "unchanged retries all fail": ({"attempts": 3, "changed_cause": 0, "exit": 101}, "FAIL"),
+        "tool failure": ({"tool_error": True, "attempts": 2, "changed_cause": 1, "exit": 0}, "ERROR"),
+    },
+}
+
+
+class PatternSemanticsTest(unittest.TestCase):
+    def test_scenarios(self) -> None:
+        for pattern_id, scenarios in SCENARIOS.items():
+            for label, (fields, want) in scenarios.items():
+                with self.subTest(pattern=pattern_id, scenario=label):
+                    self.assertEqual(evaluate(pattern_id, fields), want)
+
+    def test_every_pattern_has_scenarios_or_its_own_semantic_test(self) -> None:
+        covered = set(SCENARIOS) | {"verify-empty-test-selection"}  # the latter is walked in test_check_patterns
+        on_disk = {p.stem for p in PATTERNS.glob("*.md")}
+        self.assertEqual(on_disk - covered, set(), "a pattern without semantic scenarios")
+
+    def test_every_list_ends_with_the_catch_all_and_never_passes_on_it(self) -> None:
+        for path in sorted(PATTERNS.glob("*.md")):
+            with self.subTest(path.stem):
+                rules = rules_of(path.stem)
+                self.assertEqual(rules[-1], ("otherwise", "NOT_VERIFIED"))
+
+    def test_a_tool_error_is_never_a_pass_or_a_fail_in_any_pattern(self) -> None:
+        for pattern_id, scenarios in SCENARIOS.items():
+            fields = next(iter(scenarios.values()))[0]
+            with self.subTest(pattern_id):
+                self.assertEqual(evaluate(pattern_id, {**fields, "tool_error": True}), "ERROR")
+
+    def test_the_condition_evaluator_itself(self) -> None:
+        f = {"a": 2, "b": 0}
+        cases = [("a = 2", True), ("a != 2", False), ("a > 1 and b = 0", True), ("a > 5 or b = 0", True), ("(a > 5 or b = 0) and a = 3", False),
+                 ("a >= 2", True), ("a <= 1", False), ("a < 3", True), ("missing = 0", False), ("missing != 0", False),
+                 ("tool or parser error", False), ("a = 2 and tool or parser error", False)]
+        for cond, want in cases:
+            with self.subTest(cond):
+                self.assertEqual(holds(cond, f), want)
+        self.assertTrue(holds("tool or parser error", {"tool_error": True}))
+
+    def test_empty_evidence_never_passes_in_any_pattern(self) -> None:
+        for pattern_id in SCENARIOS:
+            with self.subTest(pattern_id):
+                self.assertIn(evaluate(pattern_id, {}), ("NOT_VERIFIED", "NOT_RUN", "ERROR"))
+
+
+if __name__ == "__main__":
+    unittest.main()
