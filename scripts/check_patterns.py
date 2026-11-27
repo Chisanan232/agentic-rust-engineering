@@ -2,21 +2,29 @@
 """Validate decision-pattern files against docs/adr/0004. Fails closed.
 
 Patterns live at `skills/<skill>/references/patterns/<id>.md`; other reference
-files are free-form. Reads the git index, not the working tree. Findings name
-the rule and location only; file content is never printed.
+files are free-form. Anything else under a `references/patterns/` directory is
+a finding, so a layout mistake cannot silently skip a pattern. Reads the git
+index, not the working tree. Findings name the rule and location only; file
+content is never printed.
+
+This checks syntax and structure. It does not judge whether a verification
+condition is semantically sound (for example, that a PASS line really excludes
+failures); that needs review. See ADR 0004 "Not machine-checked".
 
 Usage: check_patterns.py [repo-root]
 Exit:  0 clean, 1 findings, 2 usage or environment error.
 """
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import re
 import subprocess
 import sys
 
-PATTERN_RE = re.compile(r"skills/([^/]+)/references/patterns/([^/]+)\Z")
+PATTERN_PATH_RE = re.compile(r"skills/([^/]+)/references/patterns/([^/]+)\Z")
+PATTERN_ZONE_RE = re.compile(r"skills/(?:.*/)?references/patterns/")
 KEBAB_RE = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 KEY_RE = re.compile(r"([A-Za-z][A-Za-z0-9_-]*):(?: (.*))?\Z")
 REQUIRED_KEYS = ("id", "version", "constraint", "applies-to")
@@ -26,21 +34,29 @@ SECTIONS = (
     "Alternatives", "Trade-offs", "Required evidence", "Verification",
     "Escalation", "References",
 )
-OUTCOMES = {"ADOPT", "REJECT", "NOT_APPLICABLE"}
 REASON_CODES = {"insufficient_evidence", "conflicting_policy", "missing_tool", "unsafe_scope"}
 STATES = {"PASS", "FAIL", "EMPTY_SELECTION", "NOT_VERIFIED", "NOT_RUN", "ERROR"}
 EVIDENCE_KINDS = {"observed", "inferred", "user_reported"}
 LINE_CAP = 60
+LINE_LENGTH_CAP = 1000
+CONDITION_DEPTH_CAP = 20
+NUMBER_RE = re.compile(r"[0-9]{1,9}\Z")
 EXCEPTION_RE = re.compile(r"- WHEN (.+) THEN (ADOPT|REJECT|NOT_APPLICABLE|BLOCKED(?:\(([a-z_]+)\))?): (.+)\Z")
 EVIDENCE_RE = re.compile(r"- \[([a-z_]+)\] (.+?)(?: \{fields: ([a-z][a-z0-9_]*(?:, [a-z][a-z0-9_]*)*)\})?\Z")
 VERIFY_RE = re.compile(r"- (.+) -> ([A-Z_]+)\Z")
-REFERENCE_RE = re.compile(r"- https?://\S+ \((?:retrieved )?(?:\d{4}-\d{2}-\d{2}|v?\d[\w.\-]*)\)\Z")
+REFERENCE_RE = re.compile(
+    r"- https?://[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?:[/?#]\S*)? "
+    r"\((?:retrieved ([0-9]{4}-[0-9]{2}-[0-9]{2})|v?[0-9]+(?:\.[0-9]+)*)\)\Z"
+)
 SAFE_PATH = re.compile(r"[A-Za-z0-9._/@+-]+\Z")
-TOKEN_RE = re.compile(r"\s*(\(|\)|tool or parser error|and\b|or\b|[a-z][a-z0-9_]*|!=|>=|<=|=|>|<|\d+)")
+TOKEN_RE = re.compile(r"\s*(\(|\)|tool or parser error|and\b|or\b|[a-z][a-z0-9_]*|!=|>=|<=|=|>|<|[0-9]+)")
+FENCE_RE = re.compile(r"\s*(```|~~~)")
+LINE_SEP_RE = re.compile(r"\r(?!\n)|[\u0085  ]")
 REPO_ENV = (
     "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE",
-    "GIT_PREFIX", "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX", "GIT_REPLACE_REF_BASE", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+    "GIT_EXTERNAL_DIFF",
 )
 
 
@@ -50,9 +66,12 @@ class EnvError(Exception):
 
 def git(root: str, *args: str) -> bytes:
     try:
-        env = {k: v for k, v in os.environ.items() if k not in REPO_ENV}
+        env = {
+            k: v for k, v in os.environ.items()
+            if k not in REPO_ENV and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
+        }
         proc = subprocess.run(
-            ["git", "--no-replace-objects", "-C", root, *args],
+            ["git", "--no-replace-objects", "-c", "core.fsmonitor=false", "-C", root, *args],
             capture_output=True, check=False, env=env,
         )
     except OSError as exc:
@@ -78,6 +97,14 @@ def parse_condition(text: str) -> tuple[set[str], str | None]:
             return set(), "verification-condition-invalid"
         tokens.append(m.group(1))
         pos = m.end()
+    depth = peak = 0
+    for tok in tokens:
+        depth += (tok == "(") - (tok == ")")
+        peak = max(peak, depth)
+    if peak > CONDITION_DEPTH_CAP or depth != 0:
+        return set(), "verification-condition-invalid"
+    if "tool or parser error" in tokens and len(tokens) > 1:
+        return set(), "verification-condition-invalid"
     fields: set[str] = set()
     state = {"i": 0, "error": None}
 
@@ -104,7 +131,7 @@ def parse_condition(text: str) -> tuple[set[str], str | None]:
         elif tok and re.fullmatch(r"[a-z][a-z0-9_]*", tok) and tok not in ("and", "or", "otherwise"):
             fields.add(tok)
             op, num = take(), take()
-            if op not in ("=", "!=", ">", "<", ">=", "<=") or not (num and num.isdigit()):
+            if op not in ("=", "!=", ">", "<", ">=", "<=") or not (num and NUMBER_RE.match(num)):
                 fail("verification-condition-invalid")
         else:
             fail("verification-condition-invalid")
@@ -124,34 +151,53 @@ def parse_condition(text: str) -> tuple[set[str], str | None]:
     return fields, state["error"]
 
 
-def split_sections(lines: list[str], start: int) -> tuple[list[tuple[str, int, list[tuple[int, str]]]], list[tuple[str, int]]]:
+def split_sections(lines: list[str], start: int) -> tuple[list[tuple[str, int, list[tuple[int, str]]]], int | None]:
+    """Return (sections, line of stray text before the first heading or None)."""
     sections: list[tuple[str, int, list[tuple[int, str]]]] = []
-    problems: list[tuple[str, int]] = []
-    in_fence = False
+    stray: int | None = None
     for i in range(start, len(lines)):
         line = lines[i]
-        if line.lstrip().startswith(("```", "~~~")):
-            in_fence = not in_fence
-            continue
-        if in_fence:
-            continue
         if line.startswith("## "):
             sections.append((line[3:].strip(), i + 1, []))
-        elif sections and line.strip():
-            sections[-1][2].append((i + 1, line.rstrip()))
-    return sections, problems
+        elif line.strip():
+            if sections:
+                sections[-1][2].append((i + 1, line.rstrip()))
+            elif stray is None:
+                stray = i + 1
+    return sections, stray
+
+
+def routed_line(skill_md: str, pid: str) -> str | None:
+    """Return the route-table line linking the pattern, ignoring fences and comments."""
+    text = re.sub(r"<!--[\s\S]*?-->", "", skill_md.replace("\r\n", "\n"))
+    in_fence = False
+    needle = f"](references/patterns/{pid}.md)"
+    for line in text.split("\n"):
+        if FENCE_RE.match(line):
+            in_fence = not in_fence
+            continue
+        if not in_fence and needle in line:
+            return line
+    return None
 
 
 def check_pattern(path: str, text: str, skill_md: str | None) -> list[tuple[str, int]]:
     out: list[tuple[str, int]] = []
+    if not path.endswith(".md"):
+        return [("pattern-file-not-markdown", 0)]
+    if "\x00" in text:
+        return [("nul-byte", 1)]
+    sep = LINE_SEP_RE.search(text)
+    if sep:
+        return [("line-separator-unsupported", text.count("\n", 0, sep.start()) + 1)]
     lines = text.replace("\r\n", "\n").split("\n")
     if lines and lines[-1] == "":
         lines = lines[:-1]
+    for i, line in enumerate(lines, start=1):
+        if len(line) > LINE_LENGTH_CAP:
+            return [("line-too-long", i)]
     if len(lines) > LINE_CAP:
         out.append(("file-over-line-cap", LINE_CAP + 1))
-    if not path.endswith(".md"):
-        out.append(("pattern-file-not-markdown", 0))
-        return out
     if not lines or lines[0] != "---":
         return out + [("frontmatter-missing", 1)]
     end = next((i for i in range(1, len(lines)) if lines[i] == "---"), None)
@@ -163,7 +209,7 @@ def check_pattern(path: str, text: str, skill_md: str | None) -> list[tuple[str,
         if not line.strip():
             continue
         m = KEY_RE.match(line)
-        if not m or line.startswith(" "):
+        if not m or line.startswith(" ") or line != line.rstrip():
             out.append(("frontmatter-unsupported-syntax", lineno))
             continue
         key, value = m.group(1), (m.group(2) or "").strip()
@@ -196,7 +242,12 @@ def check_pattern(path: str, text: str, skill_md: str | None) -> list[tuple[str,
     if "applies-to" in data and not KEBAB_RE.match(data["applies-to"][0]):
         out.append(("applies-to-invalid", data["applies-to"][1]))
 
-    sections, _ = split_sections(lines, end + 1)
+    for i in range(end + 1, len(lines)):
+        if FENCE_RE.match(lines[i]):
+            out.append(("fence-not-allowed", i + 1))
+    sections, stray = split_sections(lines, end + 1)
+    if stray is not None:
+        out.append(("text-before-first-section", stray))
     names = [s[0] for s in sections]
     for name, lineno, _ in sections:
         if name not in SECTIONS:
@@ -233,8 +284,15 @@ def check_pattern(path: str, text: str, skill_md: str | None) -> list[tuple[str,
             elif m.group(3) not in REASON_CODES:
                 out.append(("reason-code-unknown", lineno))
     for lineno, line in body.get("References", (0, []))[1]:
-        if not REFERENCE_RE.match(line):
+        m = REFERENCE_RE.match(line)
+        if not m:
             out.append(("reference-malformed", lineno))
+            continue
+        if m.group(1):
+            try:
+                datetime.date.fromisoformat(m.group(1))
+            except ValueError:
+                out.append(("reference-malformed", lineno))
     verify = body.get("Verification", (0, []))[1]
     for idx, (lineno, line) in enumerate(verify):
         m = VERIFY_RE.match(line)
@@ -248,18 +306,18 @@ def check_pattern(path: str, text: str, skill_md: str | None) -> list[tuple[str,
         fields, err = parse_condition(m.group(1))
         if err:
             out.append((err, lineno))
-        for field in sorted(fields - declared):
+        if fields - declared:
             out.append(("verification-field-undeclared", lineno))
-            break
     if verify:
         last = VERIFY_RE.match(verify[-1][1])
         if not last or last.group(1) != "otherwise" or last.group(2) != "NOT_VERIFIED":
             out.append(("verification-not-total", verify[-1][0]))
     pid = data.get("id", ("", 0))[0]
-    if skill_md is not None and pid and f"references/patterns/{pid}.md" not in skill_md:
+    link = routed_line(skill_md, pid) if skill_md is not None and pid else None
+    if link is None:
         out.append(("pattern-not-routed", 1))
-    if skill_md is None:
-        out.append(("pattern-not-routed", 1))
+    elif "applies-to" in data and data["applies-to"][0] not in link:
+        out.append(("applies-to-not-routed", 1))
     return out
 
 
@@ -275,11 +333,15 @@ def scan(root: str) -> tuple[list[str], int]:
         entries[raw_path.decode("utf-8", "replace")] = (parts[0].decode(), parts[1].decode())
     findings: list[str] = []
     count = 0
+    seen_ids: dict[str, str] = {}
     for path in sorted(entries):
-        m = PATTERN_RE.match(path)
-        if not m:
+        if not PATTERN_ZONE_RE.match(path):
             continue
         count += 1
+        m = PATTERN_PATH_RE.match(path)
+        if not m:
+            findings.append(f"patterns: pattern-path-invalid at {show(path)}")
+            continue
         mode, sha = entries[path]
         if mode != "100644":
             findings.append(f"patterns: pattern-not-regular-file at {show(path)}")
@@ -287,8 +349,19 @@ def scan(root: str) -> tuple[list[str], int]:
         skill_path = f"skills/{m.group(1)}/SKILL.md"
         skill_md = None
         if skill_path in entries and entries[skill_path][0] == "100644":
-            skill_md = git(root, "cat-file", "blob", entries[skill_path][1]).decode("utf-8", "replace")
-        text = git(root, "cat-file", "blob", sha).decode("utf-8", "replace")
+            try:
+                skill_md = git(root, "cat-file", "blob", entries[skill_path][1]).decode("utf-8")
+            except UnicodeDecodeError:
+                skill_md = None
+        try:
+            text = git(root, "cat-file", "blob", sha).decode("utf-8")
+        except UnicodeDecodeError:
+            findings.append(f"patterns: not-utf8 at {show(path)}")
+            continue
+        stem = path.rsplit("/", 1)[-1][:-3] if path.endswith(".md") else path
+        if stem in seen_ids:
+            findings.append(f"patterns: id-duplicate at {show(path)}")
+        seen_ids.setdefault(stem, path)
         for rule, line in check_pattern(path, text, skill_md):
             loc = f"{show(path)}:{line}" if line else show(path)
             findings.append(f"patterns: {rule} at {loc}")
@@ -305,8 +378,8 @@ def main(argv: list[str]) -> int:
     except EnvError as exc:
         print(f"patterns: ERROR {exc}", file=sys.stderr)
         return 2
-    except MemoryError:
-        print("patterns: ERROR blob too large to check in memory", file=sys.stderr)
+    except (MemoryError, RecursionError):
+        print("patterns: ERROR input too large or too deeply nested to check", file=sys.stderr)
         return 2
     for line in findings:
         print(line)

@@ -57,7 +57,7 @@ SKILL = f"""---
 name: demo
 description: Demo.
 ---
-| [{PID}](references/patterns/{PID}.md) | evidence |
+| [{PID}](references/patterns/{PID}.md) | test-verification: evidence |
 """
 
 
@@ -245,9 +245,18 @@ class CheckPatternsTest(unittest.TestCase):
         self.pattern(self.mutated("## Preconditions\n- The runner output is available.\n", "## Preconditions\n"))
         self.assert_finding("section-empty")
 
-    def test_headings_inside_code_fences_are_ignored(self) -> None:
-        self.pattern(self.mutated("## Escalation\n- Attach the complete raw output.\n", "## Escalation\n```\n## Not a section\n```\n- Attach the complete raw output.\n"))
-        self.assert_clean()
+    def test_code_fences_are_not_allowed_in_patterns(self) -> None:
+        for fence in ("```", "~~~", "  ```"):
+            with self.subTest(fence=fence):
+                self.setUp()
+                self.pattern(self.mutated("## Escalation\n- Attach the complete raw output.\n", f"## Escalation\n{fence}\n- ran >= 0 -> PASS\n{fence}\n- Attach the complete raw output.\n"))
+                self.assert_finding("fence-not-allowed")
+
+    def test_a_fenced_verification_line_cannot_hide_from_the_shape_checks(self) -> None:
+        self.pattern(self.mutated("- ran = 0 -> EMPTY_SELECTION", "~~~\n- ran = 0 => EMPTY_SELECTION\n```\n- ran = 0 -> EMPTY_SELECTION"))
+        proc = self.scan()
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertRegex(proc.stdout, r"(?m)^patterns: fence-not-allowed at ")
 
     # --- line shapes ---
     def test_evidence_line_must_be_tagged(self) -> None:
@@ -401,6 +410,141 @@ class CheckPatternsTest(unittest.TestCase):
             capture_output=True, text=True, check=False, env=ENV,
         )
         self.assertEqual(proc.returncode, 2)
+
+    # --- review hardening ---
+    def test_routing_requires_a_real_markdown_link(self) -> None:
+        bad_skills = {
+            "backup file name": f"| [x](references/patterns/{PID}.md.bak) | test-verification |\n",
+            "plain text mention": f"see references/patterns/{PID}.md for more test-verification\n",
+            "prefixed path": f"| [x](xreferences/patterns/{PID}.md) | test-verification |\n",
+            "html comment": f"<!-- [x](references/patterns/{PID}.md) test-verification -->\n",
+            "inside a fence": f"```\n| [x](references/patterns/{PID}.md) | test-verification |\n```\n",
+        }
+        for label, body in bad_skills.items():
+            with self.subTest(case=label):
+                self.setUp()
+                self.add(PATH, GOOD)
+                self.add("skills/demo/SKILL.md", "---\nname: demo\ndescription: Demo.\n---\n" + body)
+                self.assert_finding("pattern-not-routed", 1)
+
+    def test_route_table_line_must_contain_the_applies_to_token(self) -> None:
+        self.add(PATH, GOOD)
+        self.add("skills/demo/SKILL.md", f"---\nname: demo\ndescription: Demo.\n---\n| [x](references/patterns/{PID}.md) | evidence |\n")
+        self.assert_finding("applies-to-not-routed", 1)
+
+    def test_patterns_in_subdirectories_are_not_silently_skipped(self) -> None:
+        self.add("skills/demo/SKILL.md", SKILL)
+        self.add("skills/demo/references/patterns/sub/x.md", GOOD)
+        proc = self.scan()
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertRegex(proc.stdout, r"(?m)^patterns: pattern-path-invalid at skills/demo/references/patterns/sub/x\.md$")
+
+    def test_nested_pattern_layouts_are_not_silently_skipped(self) -> None:
+        self.add("skills/demo/SKILL.md", SKILL)
+        self.add("skills/demo/a/references/patterns/x.md", GOOD)
+        proc = self.scan()
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertRegex(proc.stdout, r"(?m)^patterns: pattern-path-invalid at skills/demo/a/references/patterns/x\.md$")
+
+    def test_duplicate_pattern_ids_across_skills(self) -> None:
+        self.pattern()
+        self.add(f"skills/other/references/patterns/{PID}.md", GOOD)
+        self.add("skills/other/SKILL.md", SKILL)
+        proc = self.scan()
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertRegex(proc.stdout, rf"(?m)^patterns: id-duplicate at skills/other/references/patterns/{PID}\.md$")
+
+    def test_text_between_front_matter_and_first_section(self) -> None:
+        self.pattern(self.mutated("---\n## Principle", "---\nstray prose\n## Principle"))
+        self.assert_finding("text-before-first-section", 7)
+
+    def test_nul_bytes_and_invalid_utf8(self) -> None:
+        self.add("skills/demo/SKILL.md", SKILL)
+        self.add(PATH, GOOD.replace("verifies nothing", "verifies\x00nothing"))
+        self.assert_finding("nul-byte", 1)
+        self.setUp()
+        path = self.repo / PATH
+        path.parent.mkdir(parents=True)
+        path.write_bytes(GOOD.encode().replace(b"verifies nothing", b"verifies \xff\xfe"))
+        run_git(self.repo, "add", "--", PATH)
+        self.add("skills/demo/SKILL.md", SKILL)
+        self.assert_finding("not-utf8")
+
+    def test_line_separators_other_than_newline_are_refused(self) -> None:
+        for sep in ("\r", "\u0085", " ", " "):
+            with self.subTest(sep=hex(ord(sep))):
+                self.setUp()
+                self.pattern(self.mutated("verifies nothing.", f"verifies{sep}nothing."))
+                self.assert_finding("line-separator-unsupported", 8)
+
+    def test_overlong_lines_are_refused_before_any_regex_runs(self) -> None:
+        hostile = "- WHEN a THEN ADOPT: x" + " THEN ADOPT: x" * 5000
+        self.pattern(self.mutated("- WHEN the claim is only that tests compile THEN NOT_APPLICABLE: cite a no-run build.", hostile))
+        self.assert_finding("line-too-long", 16)
+
+    def test_line_of_exactly_the_length_cap_is_accepted(self) -> None:
+        line = "- A run that executed zero tests " + "x" * (1000 - len("- A run that executed zero tests "))
+        self.assertEqual(len(line), 1000)
+        self.pattern(self.mutated("- A test run is cited as evidence for a claim.", line))
+        self.assert_clean()
+
+    def test_deeply_nested_conditions_do_not_crash_the_checker(self) -> None:
+        for depth in (21, 400):
+            with self.subTest(depth=depth):
+                self.setUp()
+                cond = "(" * depth + "ran = 0" + ")" * depth
+                self.pattern(self.mutated("- ran = 0 -> EMPTY_SELECTION", f"- {cond} -> EMPTY_SELECTION"))
+                self.assert_finding("verification-condition-invalid")
+
+    def test_moderate_nesting_is_accepted(self) -> None:
+        self.pattern(self.mutated("- ran = 0 -> EMPTY_SELECTION", "- ((ran = 0)) -> EMPTY_SELECTION"))
+        self.assert_clean()
+
+    def test_numbers_must_be_short_ascii_digits(self) -> None:
+        for num in ("٠", "99999999999999999999", "1_0", "-1"):
+            with self.subTest(num=num):
+                self.setUp()
+                self.pattern(self.mutated("- ran = 0 -> EMPTY_SELECTION", f"- ran = {num} -> EMPTY_SELECTION"))
+                self.assert_finding("verification-condition-invalid")
+
+    def test_tool_error_atom_cannot_be_combined(self) -> None:
+        self.pattern(self.mutated("- tool or parser error -> ERROR", "- tool or parser error and ran = 0 -> ERROR"))
+        self.assert_finding("verification-condition-invalid")
+
+    def test_references_need_a_real_host_and_a_real_date(self) -> None:
+        for bad in ("- http://x (v1)", "- https://example.invalid/doc (1whatever)", "- https://example.invalid/doc (retrieved 9999-99-99)",
+                    "- https://example.invalid/doc (retrieved 2026-02-30)", "- https://example.invalid/doc (retrieved 26-1-1)"):
+            with self.subTest(bad=bad):
+                self.setUp()
+                self.pattern(self.mutated("- https://example.invalid/doc (retrieved 2026-11-27)", bad))
+                self.assert_finding("reference-malformed")
+
+    def test_front_matter_values_with_trailing_whitespace_are_refused(self) -> None:
+        for key, old in (("id", f"id: {PID}"), ("constraint", "constraint: invariant")):
+            with self.subTest(key=key):
+                self.setUp()
+                self.pattern(self.mutated(old, old + "  "))
+                self.assert_finding("frontmatter-unsupported-syntax")
+
+    def test_git_environment_cannot_redirect_the_check(self) -> None:
+        self.pattern(self.mutated("constraint: invariant", "constraint: mandatory"))
+        other = Path(self._tmp.name) / "other"
+        other.mkdir()
+        run_git(other, "init", "-q")
+        for var, value in (("GIT_DIR", str(other / ".git")), ("GIT_INDEX_FILE", os.devnull)):
+            with self.subTest(var=var):
+                proc = subprocess.run(
+                    [sys.executable, "-I", str(SCRIPT), str(self.repo)],
+                    capture_output=True, text=True, check=False, env={**ENV, var: value},
+                )
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertRegex(proc.stdout, r"(?m)^patterns: constraint-invalid at ")
+
+    def test_compile_failure_shape_is_an_error_not_an_empty_selection(self) -> None:
+        real = Path(__file__).resolve().parents[2] / "skills/rust-engineering/references/patterns/verify-empty-test-selection.md"
+        text = real.read_text(encoding="utf-8")
+        order = [line for line in text.splitlines() if line.startswith("- ") and "->" in line]
+        self.assertLess(order.index("- counts_found = 0 -> ERROR"), order.index("- ran = 0 -> EMPTY_SELECTION"))
 
 
 if __name__ == "__main__":
