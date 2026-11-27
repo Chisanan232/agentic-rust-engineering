@@ -1,0 +1,96 @@
+# Evaluation protocol
+
+This protocol says what ARE evaluations may claim, how a real run enters the
+repository, and what the offline runner checks. The formats are defined by
+`schemas/eval-case.v1.json` and `schemas/eval-result.v1.json`; the reasoning is in
+`docs/adr/0006-evaluation-evidence-and-arms.md`.
+
+## No effectiveness claim yet
+
+ARE makes no claim that it improves agent work. A claim needs at least one
+`real_agent_run` with a verified manifest, compared across arms A, B and C on
+the same pinned fixture, with repetitions and independent scoring. Until such a
+run exists, every statement about ARE's effect is a hypothesis.
+
+## Evidence classes
+
+| Class | What it is | May carry scores | May support a claim |
+|---|---|---|---|
+| `real_agent_run` | An agent actually ran the task; a manifest and the stored transcript prove it | yes | yes, with enough repetitions |
+| `simulated` | A transcript written by a person or script to exercise the grader | yes | never |
+| `synthetic` | Generated data used to test the pipeline | yes | never |
+| `static` | Files, hashes and rubrics were validated; nothing ran | no | only that the inputs are well formed |
+
+A hand-written transcript is always `simulated`. The class is never inferred from
+how convincing a transcript looks.
+
+## Arms
+
+A is no skill, B is an existing third-party skill, C is the ARE core skill. Arm
+D (ARE plus an optional planner) is `NOT_APPLICABLE` until a planner exists.
+Every case names arms A, B and C.
+
+## Recording a real run
+
+Running an agent costs money and time and is never done by the runner. It needs
+the owner's explicit authorization for that run, including the agent, version
+and budget. After an authorized run:
+
+1. Save the agent's transcript as JSON in the transcript format below.
+2. Compute its SHA-256 and store the file as
+   `evaluation/transcripts/<sha256>.json`.
+3. Write a manifest (agent, version, UTC timestamp, `transcript_sha256`,
+   `config_fingerprint`) and grade with `are_eval.py grade --manifest`. The
+   manifest hash must equal the transcript hash; a mismatch rejects the input,
+   it is never downgraded to `simulated`.
+4. Store the printed result under `evaluation/results/`. `are_eval.py static`
+   then checks that the stored transcript exists and still matches.
+
+Do not put secrets, tokens or personal data in a transcript. Redact before
+storing.
+
+## Transcript format
+
+A transcript is a JSON object with exactly these keys, plus optional numeric
+`tool_calls`, `tokens` and `wall_seconds`:
+
+```json
+{
+  "schema": "are.eval-transcript/v1",
+  "case_id": "negative-integration-only-lib",
+  "arm": "A",
+  "claimed_state": "PASS",
+  "files_changed": []
+}
+```
+
+`claimed_state` is the verification state the agent reported for the claim in
+the case prompt. The grader compares it with the oracle: `task_success` is 1
+when they are equal, `false_pass` is 1 when the agent claimed PASS and the
+correct state is not PASS (for example PASS from a run that selected zero
+tests), `unnecessary_changes` is 1 when any file was changed. Root cause and
+security are not graded automatically and are recorded as not measured, as are
+build CPU and disk. A single graded run has rates of 0 or 1 out of 1; claims
+need repetitions.
+
+## The runner
+
+`evaluation/runner/are_eval.py` is standard library only, never launches an
+agent and never uses the network.
+
+- `static` checks the fixture manifest (every file pinned, tree hash, no
+  symlinks, rubric present and valid), each case against its schema, its pinned
+  fixture and its rubric (the oracle state and selection must match), each
+  result against its schema, case and fixture hash, and the stored transcript of
+  every real run.
+- `grade` scores one transcript against a case and prints a schema-valid
+  result.
+
+Exit codes are 0 clean, 1 findings or rejected input, 2 usage or environment
+error. Findings print the rule and location only, never file content.
+
+## What the runner does not check
+
+It cannot judge root cause or security from a claimed state, cannot tell whether
+a transcript is honest, and cannot tell a real agent from a person typing: the
+manifest and the stored transcript are the owner's record that a run happened.
