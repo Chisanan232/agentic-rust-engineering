@@ -62,6 +62,10 @@ Truncated or reformatted output must say so and say where the raw output is.
 | Pattern | Applies to |
 |---|---|
 | [verify-empty-test-selection](references/patterns/verify-empty-test-selection.md) | test-verification: citing a test run as evidence |
+| [separate-tool-failure-from-pass](references/patterns/separate-tool-failure-from-pass.md) | tool-failure: a command's result is about to support a success claim |
+| [read-diagnostics-by-level](references/patterns/read-diagnostics-by-level.md) | build-diagnostics: a Cargo or rustc command failed or warned |
+| [redact-before-storing-output](references/patterns/redact-before-storing-output.md) | output-redaction: output will be stored, quoted or shared |
+| [retry-only-with-a-changed-cause](references/patterns/retry-only-with-a-changed-cause.md) | retry-policy: a failed command is about to be rerun |
 
 ## Without optional tools
 
