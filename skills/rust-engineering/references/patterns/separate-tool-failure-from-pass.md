@@ -7,12 +7,12 @@ applies-to: tool-failure
 ## Principle
 A run counts as clean only when the tool ran to completion and its result was read; a tool, parser, signal, timeout or cancellation failure is never PASS.
 ## Rationale
-Cargo's page documents a `build-finished` message with a `success` field but does not say when it is emitted or how it relates to the exit status, so a parser cannot assume it exists. A build that fails before any test runs can leave no result line at all, and no line is not success. A killed or timed-out process has no meaningful exit status.
+Cargo's page documents a `build-finished` message with a `success` field but does not say when it is emitted or how it relates to the exit status, so a parser cannot assume it exists. The absence of a result line is not evidence of success, and a killed or timed-out process has no exit status of its own to trust.
 ## Applies when
 - A command's output or exit status is about to support a claim of success.
 ## Preconditions
 - The command line, exit status and complete output are available.
-- For a test claim, verify-empty-test-selection must also give PASS; this pattern alone never does.
+- For a test claim, verify-empty-test-selection must also give PASS; the zero_tests field carries that check here.
 ## Exceptions
 - WHEN the tool is not installed THEN BLOCKED(missing_tool): report NOT_RUN and name the missing tool.
 - WHEN the claim involves no tool result THEN NOT_APPLICABLE: nothing was run.
@@ -26,6 +26,7 @@ Cargo's page documents a `build-finished` message with a `success` field but doe
 - [observed] whether the output parsed cleanly, 1 or 0 {fields: parsed}
 - [observed] whether a result or summary was present, 1 or 0 {fields: result_found}
 - [observed] failures the tool reported {fields: failures}
+- [observed] 1 when the result shows zero executed tests, else 0 (0 for a command that runs no tests) {fields: zero_tests}
 ## Verification
 - tool or parser error -> ERROR
 - completed = 0 -> ERROR
@@ -33,7 +34,8 @@ Cargo's page documents a `build-finished` message with a `success` field but doe
 - result_found = 0 -> ERROR
 - failures > 0 -> FAIL
 - exit != 0 -> FAIL
-- exit = 0 and failures = 0 -> PASS
+- exit = 0 and zero_tests = 1 -> EMPTY_SELECTION
+- completed = 1 and parsed = 1 and result_found = 1 and exit = 0 and failures = 0 and zero_tests = 0 -> PASS
 - otherwise -> NOT_VERIFIED
 ## Escalation
 - Report the exit status, what failed to parse and the raw output location; ask only when the claim gates a release.

@@ -7,7 +7,7 @@ applies-to: build-diagnostics
 ## Principle
 Read build and test output at the cheapest level that answers the question, and go deeper only when it does not.
 ## Rationale
-Exit status and counts say whether anything succeeded; codes and primary spans say what failed; surrounding context explains why; raw output settles disputes. Cargo with `--message-format=json` prints one JSON object per line on stdout, and rustc diagnostics carry message, code, level, spans with a primary span, children and an optional rendered text. rustc's page tells parsers to expect new fields and new level values, so a reader must ignore what it does not know instead of failing or passing on it.
+Exit status and counts say whether anything succeeded; codes and primary spans say what failed; surrounding context explains why; raw output settles disputes. Cargo with `--message-format=json` prints one JSON object per line on stdout, and rustc diagnostics carry message, code, level, spans with a primary span, children and an optional rendered text. rustc's page asks parsers to be forwards-compatible with new fields and new level values, so a reader should ignore what it does not know instead of failing or passing on it.
 ## Applies when
 - A Cargo or rustc command failed or printed warnings and the next step depends on why.
 ## Preconditions
@@ -30,7 +30,7 @@ Exit status and counts say whether anything succeeded; codes and primary spans s
 - parsed = 0 -> ERROR
 - exit != 0 and errors = 0 -> NOT_VERIFIED
 - exit != 0 and errors > 0 -> FAIL
-- exit = 0 and errors = 0 -> PASS
+- exit = 0 and errors = 0 and parsed = 1 and summary_found = 1 -> PASS
 - otherwise -> NOT_VERIFIED
 ## Escalation
 - Say which level was reached, what was truncated and where the raw output is; ask only when the raw output is gone.

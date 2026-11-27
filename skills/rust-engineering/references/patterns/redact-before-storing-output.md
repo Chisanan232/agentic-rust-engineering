@@ -7,7 +7,7 @@ applies-to: output-redaction
 ## Principle
 Remove secrets from command output before storing, quoting or sharing it, and keep the raw output only where it was produced.
 ## Rationale
-Build and test output can echo environment values, URLs with tokens, paths and text from dependencies. Output that is copied into a ticket or pull request may be cached or indexed after deletion. OWASP's logging guidance lists access tokens, passwords, connection strings, encryption keys and session identifiers as data to remove, mask, sanitize, hash or encrypt, and lists file paths and internal network names as data needing special treatment.
+Build and test output can echo environment values, URLs with tokens, paths and text from dependencies. Output that is copied into a ticket or pull request may be cached or indexed after deletion. OWASP's logging guidance lists access tokens, passwords, connection strings, encryption keys and session identifiers as data to remove, mask, sanitize, hash or encrypt, and separately flags file paths and internal network names as needing special treatment before they are recorded. PASS here means the scan found no secret-shaped string that remains, not that none exists.
 ## Applies when
 - Output will leave the working directory, or be quoted in a message, ticket, comment or pull request, or attached as evidence.
 ## Preconditions
@@ -27,8 +27,8 @@ Build and test output can echo environment values, URLs with tokens, paths and t
 ## Verification
 - tool or parser error -> ERROR
 - scanned = 0 -> NOT_VERIFIED
-- secrets_found = 0 -> PASS
-- secrets_found > 0 and all_redacted = 1 -> PASS
+- scanned = 1 and secrets_found = 0 -> PASS
+- scanned = 1 and secrets_found > 0 and all_redacted = 1 -> PASS
 - secrets_found > 0 and all_redacted = 0 -> FAIL
 - otherwise -> NOT_VERIFIED
 ## Escalation

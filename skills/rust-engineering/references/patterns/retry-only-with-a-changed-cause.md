@@ -1,11 +1,11 @@
 ---
 id: retry-only-with-a-changed-cause
 version: "1"
-constraint: default
+constraint: invariant
 applies-to: retry-policy
 ---
 ## Principle
-Rerun a failed command only after something that could change the outcome has changed, and never report a pass that needed an unchanged retry as clean.
+Report a rerun honestly: a pass that needed an unchanged retry is NOT_VERIFIED, not clean, and a failed command is rerun only after something that could change the outcome has changed.
 ## Rationale
 An unchanged rerun either repeats the failure or hides nondeterminism. nextest marks a test that passes on a retry as flaky, and by default treats flaky tests as ultimately successful, so a run with a flaky test can exit 0 unless `--flaky-result fail` is set.
 ## Applies when
@@ -22,7 +22,7 @@ An unchanged rerun either repeats the failure or hides nondeterminism. nextest m
 - Fewer blind retries cost an investigation step; a cause-driven retry still may not fix a flaky test.
 ## Required evidence
 - [observed] attempts made, 0 when the command never ran {fields: attempts}
-- [observed] whether something that could change the outcome changed between attempts, 1 or 0 {fields: changed_cause}
+- [observed] whether something that could change the outcome changed before every retry, 1 or 0 {fields: changed_cause}
 - [observed] exit status of the last attempt {fields: exit}
 ## Verification
 - tool or parser error -> ERROR
