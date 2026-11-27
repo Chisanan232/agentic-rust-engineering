@@ -7,7 +7,7 @@ applies-to: thread-safety
 ## Principle
 A thread-safety claim names what it covers: data races, which safe Rust excludes, or broader race conditions such as deadlock, which a passing test run does not exclude.
 ## Rationale
-The Nomicon says safe Rust guarantees an absence of data races, that a data race is undefined behavior and impossible to perform in safe Rust, and that Rust does not prevent general race conditions: it is considered safe for a program to deadlock or do something nonsensical with incorrect synchronization. It also says incorrectly implementing Send or Sync can cause undefined behavior, and that other unsafe code may assume those traits are implemented correctly. The Rust Reference lists data races among the behavior considered undefined. It adds that a race condition cannot violate memory safety on its own, so races over unsafe code are the dangerous combination.
+The Nomicon says safe Rust guarantees an absence of data races, that a data race is undefined behavior and impossible to perform in safe Rust, and that Rust does not prevent general race conditions: it is considered safe for a program to deadlock or do something nonsensical with incorrect synchronization. It also says incorrectly implementing Send or Sync can cause undefined behavior, and that other unsafe code may assume those traits are implemented correctly. The Nomicon also says a race condition cannot violate memory safety on its own, only together with other unsafe code; treating races over unsafe code as the dangerous combination is this pattern's inference. The Rust Reference lists data races among the behavior considered undefined.
 ## Applies when
 - A claim says code is thread-safe, race-free, deadlock-free or correctly synchronized.
 ## Preconditions
@@ -17,7 +17,7 @@ The Nomicon says safe Rust guarantees an absence of data races, that a data race
 - A broad claim states the bound on threads or steps that an exploration must cover.
 ## Exceptions
 - WHEN the claim involves no shared state or threads THEN NOT_APPLICABLE: there is nothing to check.
-- WHEN the code under the claim cannot be read THEN BLOCKED(insufficient_evidence): report NOT_VERIFIED and name what is missing.
+- WHEN the code under the claim cannot be read THEN BLOCKED(insufficient_evidence): leave the claim unverified and name what is missing.
 ## Alternatives
 - Narrow the claim to data-race freedom for the code under the claim, which holds while the unsafe code that it calls is sound.
 - Review each unsafe impl of Send or Sync against the type's ownership and bounds, and apply miri-evidence-is-not-soundness to the unsafe code.
