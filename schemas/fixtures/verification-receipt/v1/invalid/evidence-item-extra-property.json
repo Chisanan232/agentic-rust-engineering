@@ -1,0 +1,16 @@
+{
+  "schema": "are.verification-receipt/v1",
+  "claim": "Unit tests for the parser pass",
+  "state": "NOT_VERIFIED",
+  "evidence": [
+    {
+      "kind": "observed",
+      "text": "x",
+      "note": "y"
+    }
+  ],
+  "unverified_scope": [
+    "parser"
+  ],
+  "reason": "only inferred from code reading"
+}
