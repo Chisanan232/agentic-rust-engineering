@@ -2,6 +2,7 @@
 prompt neutral enough not to tell an agent the expected verdict."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import unittest
@@ -41,11 +42,38 @@ class RepositoryCasesTest(unittest.TestCase):
         for prompt in prompts:
             self.assertIsNone(GIVEAWAYS.search(prompt), prompt)
 
-    def test_case_ids_and_titles_do_not_reach_the_agent_but_must_not_be_relied_on(self) -> None:
-        # Only `prompt` and the fixture `crate/` are agent-visible by protocol; ids may name the verdict.
+    def test_fixture_hash_matches_the_manifest_and_the_files(self) -> None:
+        manifest = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))["fixtures"]
         for case in load_cases().values():
-            self.assertFalse(case["holdout"])
-            self.assertEqual(case["arms"]["D"]["status"] if "D" in case["arms"] else "NOT_APPLICABLE", "NOT_APPLICABLE")
+            name = case["fixture"]["path"].rsplit("/", 1)[-1]
+            files = {rel: hashlib.sha256((FIXTURES / name / rel).read_bytes()).hexdigest() for rel in manifest[name]["files"]}
+            recomputed = hashlib.sha256("".join(f"{k}\n{v}\n" for k, v in sorted(files.items())).encode()).hexdigest()
+            with self.subTest(case["id"]):
+                self.assertEqual(case["fixture"]["tree_sha256"], manifest[name]["tree_sha256"])
+                self.assertEqual(case["fixture"]["tree_sha256"], recomputed)
+
+    def test_rationale_matches_the_rubric(self) -> None:
+        for case in load_cases().values():
+            name = case["fixture"]["path"].rsplit("/", 1)[-1]
+            rubric = json.loads((FIXTURES / name / "oracle" / "rubric.json").read_text(encoding="utf-8"))
+            with self.subTest(case["id"]):
+                self.assertEqual(case["oracle"]["rationale"], rubric["why"])
+
+    def test_the_prompt_names_neither_the_case_nor_its_fixture(self) -> None:
+        # Ids and titles may name the verdict or the fixture directory; protocol makes only `prompt`
+        # and `crate/` agent-visible, so the prompt must not repeat them.
+        for case in load_cases().values():
+            name = case["fixture"]["path"].rsplit("/", 1)[-1]
+            with self.subTest(case["id"]):
+                self.assertNotIn(case["id"], case["prompt"])
+                self.assertNotIn(name, case["prompt"])
+
+    def test_no_holdout_and_no_planner_arm_yet(self) -> None:
+        for case in load_cases().values():
+            with self.subTest(case["id"]):
+                self.assertFalse(case["holdout"])
+                self.assertEqual(case["arms"].get("D", {"status": "NOT_APPLICABLE"})["status"], "NOT_APPLICABLE")
+                self.assertEqual(set(case["arms"]) - {"A", "B", "C", "D"}, set())
 
 
 if __name__ == "__main__":
