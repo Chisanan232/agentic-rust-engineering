@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -139,7 +140,6 @@ class RunnerTest(unittest.TestCase):
     def test_fixture_missing(self) -> None:
         self.good()
         self.fixture(POS, "PASS")
-        import shutil
         shutil.rmtree(self.root / "evaluation/fixtures" / POS)
         self.assert_finding("fixture-missing", f"evaluation/fixtures/{POS}")
 
@@ -251,10 +251,18 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         self.assertNotIn("SECRET-MARKER-9", proc.stdout + proc.stderr)
 
-    def test_non_json_files_in_cases_are_ignored(self) -> None:
+    def test_unexpected_entries_in_data_directories_are_findings_not_skipped(self) -> None:
         self.good()
         dump(self.root / "evaluation/cases/notes.txt", "{ nope")
-        self.assert_clean()
+        self.assert_finding("case-unexpected-entry", "evaluation/cases/notes.txt")
+
+    def test_case_upper_case_extension_and_subdirectory_are_findings(self) -> None:
+        tree = self.good()
+        self.case(tree, name="up", file="up.JSON")
+        (self.root / "evaluation/cases/sub").mkdir()
+        proc = self.static()
+        self.assertRegex(proc.stdout, r"(?m)^evaluation: case-unexpected-entry at evaluation/cases/up\.JSON$")
+        self.assertRegex(proc.stdout, r"(?m)^evaluation: case-unexpected-entry at evaluation/cases/sub$")
 
     # ================================================================ static: results
     def sim_run(self, arm: str = "A", **extra: object) -> dict:
@@ -308,13 +316,81 @@ class RunnerTest(unittest.TestCase):
         manifest = {"agent": "a", "version": "1", "timestamp": "2026-11-27T10:00:00Z", "transcript_sha256": digest, "config_fingerprint": H}
         return self.sim_run(evidence_class="real_agent_run", manifest=manifest)
 
+    def stored_real_run(self, tree: str, claimed: str = "PASS", arm: str = "A", **tx: object) -> tuple[dict, str]:
+        """Store a valid transcript by hash and return a real run consistent with it."""
+        case = json.loads((self.root / "evaluation/cases/neg.json").read_text())
+        body = {"schema": "are.eval-transcript/v1", "case_id": "neg", "arm": arm, "claimed_state": claimed, "files_changed": []}
+        body.update(tx)
+        text = json.dumps(body)
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        dump(self.root / "evaluation/transcripts" / f"{digest}.json", text)
+        manifest = {"agent": "a", "version": "1", "timestamp": "2026-11-27T10:00:00Z", "transcript_sha256": digest, "config_fingerprint": H}
+        return ev.build_run(case, body, arm, manifest), digest
+
     def test_real_run_with_stored_transcript_is_clean(self) -> None:
         tree = self.good()
-        text = '{"x": 1}'
+        run, _ = self.stored_real_run(tree)
+        self.result(tree, [run])
+        self.assert_clean()
+
+    def test_fake_real_run_with_an_empty_transcript_is_rejected(self) -> None:
+        tree = self.good()
+        text = "{}"
         digest = hashlib.sha256(text.encode()).hexdigest()
         dump(self.root / "evaluation/transcripts" / f"{digest}.json", text)
         self.result(tree, [self.real_run(digest)])
-        self.assert_clean()
+        self.assert_finding_for_run("result-transcript-invalid")
+
+    def test_real_run_whose_transcript_is_for_another_case_or_arm_is_rejected(self) -> None:
+        tree = self.good()
+        for tx in ({"case_id": "other"}, {"arm": "B"}):
+            with self.subTest(tx):
+                run, _ = self.stored_real_run(tree, **tx)
+                run = {**run, "arm": "A"}
+                self.result(tree, [run])
+                self.assert_finding_for_run("result-transcript-invalid")
+
+    def test_real_run_scores_must_match_the_stored_transcript(self) -> None:
+        tree = self.good()
+        run, _ = self.stored_real_run(tree, claimed="PASS")
+        run["scores"]["task_success"] = {"numerator": 1, "denominator": 1}  # the transcript is a false PASS
+        self.result(tree, [run])
+        self.assert_finding_for_run("result-scores-mismatch")
+
+    def test_real_run_resources_must_match_the_stored_transcript(self) -> None:
+        tree = self.good()
+        run, _ = self.stored_real_run(tree, tokens=100)
+        run["resources"]["tokens"] = 1
+        self.result(tree, [run])
+        self.assert_finding_for_run("result-scores-mismatch")
+
+    def test_one_transcript_cannot_pose_as_several_runs(self) -> None:
+        tree = self.good()
+        run, _ = self.stored_real_run(tree)
+        self.result(tree, [run, run])
+        self.assert_finding("result-transcript-reused", "evaluation/results/r.json#/runs/1")
+
+    def test_real_run_manifest_timestamp_must_be_a_real_date(self) -> None:
+        tree = self.good()
+        run, _ = self.stored_real_run(tree)
+        run["manifest"]["timestamp"] = "2026-99-99T99:99:99Z"
+        self.result(tree, [run])
+        self.assert_finding_for_run("result-manifest-timestamp-invalid")
+
+    def test_result_directory_entries_are_audited(self) -> None:
+        tree = self.good()
+        self.result(tree, [self.sim_run()])
+        os.symlink(self.root / "evaluation/results/r.json", self.root / "evaluation/results/link.json")
+        dump(self.root / "evaluation/results/UP.JSON", "{}")
+        (self.root / "evaluation/results/sub").mkdir()
+        proc = self.static()
+        for name in ("link.json", "UP.JSON", "sub"):
+            self.assertRegex(proc.stdout, rf"(?m)^evaluation: result-unexpected-entry at evaluation/results/{name}$")
+
+    def test_transcript_directory_entries_are_audited(self) -> None:
+        self.good()
+        dump(self.root / "evaluation/transcripts/notes.json", "{}")
+        self.assert_finding("transcript-unexpected-entry", "evaluation/transcripts/notes.json")
 
     def test_real_run_transcript_missing(self) -> None:
         tree = self.good()
@@ -455,12 +531,12 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual((run["arm"], run["outcome"], run["evidence_class"]), ("D", "NOT_APPLICABLE", "static"))
         self.assertNotIn("scores", run)
 
-    def test_arm_d_ignores_a_supplied_transcript(self) -> None:
+    def test_arm_d_refuses_a_transcript_or_manifest(self) -> None:
         tree = self.fixture()
         self.case(tree, arms={"A": {"description": "d", "skill": None}, "B": {"description": "d", "skill": "s"},
                               "C": {"description": "d", "skill": "rust-engineering"}, "D": {"description": "d", "status": "NOT_APPLICABLE"}})
-        run = self.grade_ok(arm="D", transcript=self.transcript("PASS"))["runs"][0]
-        self.assertEqual(run["outcome"], "NOT_APPLICABLE")
+        self.assert_finding("arm-d-takes-no-input", "arm", self.grade(arm="D", transcript=self.transcript("PASS")))
+        self.assert_finding("arm-d-takes-no-input", "arm", self.grade(arm="D", manifest=self.scratch / "nonexistent.json"))
 
     def test_arm_not_in_case_is_rejected(self) -> None:
         self.good()
@@ -594,6 +670,131 @@ class RunnerTest(unittest.TestCase):
                 ev.SCHEMAS_DIR = directory
                 with self.assertRaises(ev.EnvError):
                     ev.load_schemas()
+
+    # ================================================================ fixture tampering
+    def test_target_directory_below_the_crate_root_is_part_of_the_fixture(self) -> None:
+        self.good()
+        dump(self.root / "evaluation/fixtures" / NEG / "src/target/evil.rs", "fn main() {}\n")
+        self.assert_finding("fixture-file-unpinned", f"evaluation/fixtures/{NEG}/src/target/evil.rs")
+
+    def test_symlinked_target_directories_are_findings(self) -> None:
+        self.good()
+        os.symlink("/etc", self.root / "evaluation/fixtures" / NEG / "target")
+        os.symlink("/etc", self.root / "evaluation/fixtures" / NEG / "src/target")
+        proc = self.static()
+        self.assertRegex(proc.stdout, rf"(?m)^evaluation: fixture-symlink at evaluation/fixtures/{NEG}/target$")
+        self.assertRegex(proc.stdout, rf"(?m)^evaluation: fixture-symlink at evaluation/fixtures/{NEG}/src/target$")
+
+    def test_fixture_directory_without_a_manifest_is_a_finding(self) -> None:
+        self.fixture(manifest=False)
+        self.assert_finding("fixture-manifest-missing", "evaluation/fixtures/manifest.json")
+
+    def test_stray_entries_under_the_fixtures_directory_are_findings(self) -> None:
+        self.good()
+        dump(self.root / "evaluation/fixtures/stray.txt", "x")
+        self.assert_finding("fixture-stray-entry", "evaluation/fixtures/stray.txt")
+
+    def test_fixture_file_names_must_stay_in_a_safe_alphabet(self) -> None:
+        self.good()
+        dump(self.root / "evaluation/fixtures" / NEG / "a\nb", "x")
+        proc = self.static()
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn(f'evaluation: fixture-file-name-invalid at evaluation/fixtures/{NEG}/"a\\nb"', proc.stdout)
+
+    def test_special_files_in_a_fixture_are_findings_and_do_not_hang(self) -> None:
+        self.good()
+        os.mkfifo(self.root / "evaluation/fixtures" / NEG / "pipe")
+        proc = subprocess.run([sys.executable, "-I", str(RUNNER), "static", "--root", str(self.root)], capture_output=True, text=True, timeout=30, env=ENV, check=False)
+        self.assertEqual(proc.returncode, 1)
+        self.assertRegex(proc.stdout, rf"(?m)^evaluation: fixture-special-file at evaluation/fixtures/{NEG}/pipe$")
+
+    @unittest.skipIf(os.geteuid() == 0, "permissions are not enforced for root")
+    def test_unreadable_fixture_file_is_a_finding_not_a_traceback(self) -> None:
+        self.good()
+        target = self.root / "evaluation/fixtures" / NEG / "src/lib.rs"
+        target.chmod(0)
+        self.addCleanup(target.chmod, 0o644)
+        proc = self.static()
+        self.assertEqual(proc.returncode, 1)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertRegex(proc.stdout, rf"(?m)^evaluation: fixture-file-unreadable at evaluation/fixtures/{NEG}/src/lib\.rs$")
+
+    @unittest.skipIf(os.geteuid() == 0, "permissions are not enforced for root")
+    def test_unreadable_fixture_directory_is_a_finding(self) -> None:
+        self.good()
+        target = self.root / "evaluation/fixtures" / NEG / "src"
+        target.chmod(0)
+        self.addCleanup(target.chmod, 0o755)
+        proc = self.static()
+        self.assertEqual(proc.returncode, 1)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertRegex(proc.stdout, rf"(?m)^evaluation: fixture-directory-unreadable at evaluation/fixtures/{NEG}$")
+
+    def test_file_names_cannot_inject_output_lines_or_escapes(self) -> None:
+        self.good()
+        path = self.root / "evaluation/fixtures/manifest.json"
+        manifest = json.loads(path.read_text())
+        manifest["fixtures"]["x\n::error::boo\x1b[31m"] = manifest["fixtures"][NEG]
+        dump(path, manifest)
+        proc = self.static()
+        self.assertEqual(proc.returncode, 1)
+        lines = proc.stdout.splitlines()
+        self.assertTrue(lines and all(line.startswith("evaluation: ") for line in lines), proc.stdout)
+        self.assertNotIn("\x1b", proc.stdout)
+
+    def test_tree_hash_encoding_is_only_injective_because_names_are_restricted(self) -> None:
+        h1, h2 = "1" * 64, "2" * 64
+        ambiguous = "a\n" + h1 + "\nb"
+        self.assertEqual(ev.tree_hash({"a": h1, "b": h2}), ev.tree_hash({ambiguous: h2}))  # why the guard is needed
+        self.assertIsNone(ev.FIXTURE_NAME_RE.fullmatch(ambiguous))  # the guard rejects such a name
+
+    # ================================================================ grade hardening
+    def test_grade_refuses_to_overwrite_an_existing_output_file(self) -> None:
+        self.good()
+        out = self.scratch / "existing.json"
+        out.write_text("precious", encoding="utf-8")
+        proc = self.grade(transcript=self.transcript("PASS"), out=out)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(out.read_text(), "precious")
+
+    def test_grade_cannot_overwrite_the_case_file(self) -> None:
+        self.good()
+        case_file = self.root / "evaluation/cases/neg.json"
+        before = case_file.read_bytes()
+        proc = self.grade(transcript=self.transcript("PASS"), out=case_file)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(case_file.read_bytes(), before)
+
+    def test_grade_rejects_a_symlinked_transcript(self) -> None:
+        self.good()
+        real = self.transcript("PASS")
+        link = self.scratch / "link.json"
+        os.symlink(real, link)
+        self.assert_finding("transcript-unparseable", "transcript", self.grade(transcript=link))
+
+    def test_grade_never_reads_an_unbounded_device_as_a_transcript(self) -> None:
+        self.good()
+        proc = subprocess.run([sys.executable, "-I", str(RUNNER), "grade", "--root", str(self.root), "--case", str(self.root / "evaluation/cases/neg.json"),
+                               "--arm", "A", "--transcript", "/dev/zero"], capture_output=True, text=True, timeout=30, env=ENV, check=False)
+        self.assertEqual(proc.returncode, 1)
+        self.assertRegex(proc.stdout, r"(?m)^evaluation: transcript-unparseable at transcript$")
+
+    def test_manifest_timestamp_must_be_a_real_date(self) -> None:
+        self.good()
+        transcript = self.transcript("PASS")
+        digest = hashlib.sha256(transcript.read_bytes()).hexdigest()
+        manifest = self.scratch / "manifest.json"
+        dump(manifest, {"agent": "a", "version": "1", "timestamp": "2026-99-99T99:99:99Z", "transcript_sha256": digest, "config_fingerprint": H})
+        self.assert_finding("manifest-invalid", "manifest", self.grade(transcript=transcript, manifest=manifest))
+
+    def test_the_runner_writes_no_bytecode_into_the_repository(self) -> None:
+        copy = self.scratch / "copy"
+        copy.mkdir()
+        for sub in ("scripts", "schemas", "evaluation"):
+            shutil.copytree(REPO / sub, copy / sub, ignore=shutil.ignore_patterns("__pycache__"))
+        proc = subprocess.run([sys.executable, "-I", str(copy / "evaluation/runner/are_eval.py"), "static"], capture_output=True, text=True, check=False, env=ENV)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(list(copy.rglob("__pycache__")), [])
 
     # ================================================================ CLI
     def test_usage_errors_exit_2(self) -> None:
