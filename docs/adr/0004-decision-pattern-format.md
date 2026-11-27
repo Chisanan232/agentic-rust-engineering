@@ -13,10 +13,14 @@ agent behavior.
 ## Decision
 
 One pattern per file at `skills/<skill>/references/patterns/<id>.md`, linked from
-the skill's route table (other reference files are free-form; a dedicated
-directory means the checker cannot silently skip a pattern), at most 60 lines counting the whole file (front matter,
-headings and blank lines). A pattern checker, `scripts/check_patterns.py`
-(separate from the layout checker), validates everything in this ADR.
+the skill's route table (other reference files are free-form; anything else under a
+`references/patterns/` directory is a finding, so no pattern can be silently
+skipped). A pattern file is at most 60 lines counting the whole file (front
+matter, headings and blank lines) and no line exceeds 1,000 characters. It
+contains no code fences, NUL bytes or non-UTF-8 text, and no text between the
+front matter and the first section. A pattern checker, `scripts/check_patterns.py`
+(separate from the layout checker), validates the syntax and structure rules in
+this ADR.
 
 Front matter is a strict subset parsed by the checker itself (the standard
 library has no YAML parser): flat `key: value` lines, plain or double-quoted
@@ -24,8 +28,8 @@ values, no block scalars, anchors or flow collections. Required keys: `id`,
 `version`, `constraint` (a class from ADR 0003), `applies-to`. Anything else
 fails closed. `id` is lowercase kebab-case and equals the file name; `version` is
 a quoted positive integer incremented on any change to a Verification or
-Exceptions line; `applies-to` is one lowercase kebab-case token from the list in
-the skill's route table. Quoted values use double quotes and no escapes.
+Exceptions line; `applies-to` is one lowercase kebab-case token, and the route-table line that
+links the pattern must contain it. Quoted values use double quotes and no escapes.
 
 Required H2 sections, in this order: Principle, Rationale, Applies when,
 Preconditions, Exceptions, Alternatives, Trade-offs, Required evidence,
@@ -88,6 +92,17 @@ therefore BLOCKED.
 | `conflicting_policy` | two sources at the same precedence level disagree (ADR 0003) |
 | `missing_tool` | a needed tool is unavailable and no safe fallback exists |
 | `unsafe_scope` | the change would cross an approval-gated boundary without approval |
+
+### Not machine-checked
+
+The checker covers syntax and structure. These rules need review and are not
+enforced by it:
+
+- Whether a verification condition is semantically sound, for example that a
+  PASS line excludes failures and is gated by `[observed]` items.
+- That the missing-evidence pre-check runs after the `tool or parser error` line.
+- That `version` is incremented on any change to Verification or Exceptions.
+- That the evidence kinds are honest and the references support the pattern.
 
 Worked example: `skills/rust-engineering/references/patterns/verify-empty-test-selection.md`.
 It is validated by `scripts/check_patterns.py` in CI, so the example cannot drift

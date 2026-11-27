@@ -21,7 +21,9 @@ Ship at most two entrypoints in `v0.1.0`:
 - **`rust-engineering`** (core, built first). Covers context discovery, decision
   patterns, diagnostics and verification. The completion gate (evidence states,
   empty-selection handling, never PASS without counts) is inline in `SKILL.md`.
-  Diagnostic levels L0 to L3 are reference files reached from a route table.
+  Diagnostic levels L0 to L3 are summarized inline in `SKILL.md` and move to
+  reference files reached from the route table when their detail outgrows the
+  budget.
 - **`rust-performance`** (built with the performance work). A distinct intent
   (slow, faster, binary size, profile, benchmark), a large reference set that
   should not load during ordinary edits, and its own evidence rules
