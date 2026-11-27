@@ -28,8 +28,12 @@ import importlib.util
 import json
 import os
 import re
+import stat
 import sys
+from datetime import datetime
 from pathlib import Path
+
+sys.dont_write_bytecode = True  # importing the validator must not write into the repository
 
 HERE = Path(__file__).resolve()
 REPO = HERE.parents[2]
@@ -40,6 +44,7 @@ MAX_BYTES = 1_000_000
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
 METRICS_MEASURE = ("tokens", "tool_calls", "build_cpu_seconds", "disk_bytes", "wall_seconds")
 NOT_MEASURED = {"not_measured": True}
+FIXTURE_NAME_RE = re.compile(r"[A-Za-z0-9._/@+-]+\Z")  # excludes newline, so the tree hash encoding stays injective
 
 
 class EnvError(Exception):
@@ -67,22 +72,49 @@ def show(path: object) -> str:
     return text if re.fullmatch(r"[A-Za-z0-9._/@+-]+", text) else json.dumps(text)
 
 
-def read_json(path: Path) -> object:
-    """Read bounded UTF-8 JSON, refusing duplicate keys and NaN. Raises ValueError."""
+def read_bounded(path: Path) -> bytes:
+    """Read a regular, non-symlink file of at most MAX_BYTES. Raises ValueError otherwise."""
     try:
-        if path.stat().st_size > MAX_BYTES:
-            raise ValueError("too large")
-        data = path.read_bytes()
+        if path.is_symlink() or not stat.S_ISREG(path.stat().st_mode):
+            raise ValueError("not a regular file")
+        with open(path, "rb") as handle:
+            data = handle.read(MAX_BYTES + 1)
     except OSError as exc:
         raise ValueError("unreadable") from exc
+    if len(data) > MAX_BYTES:
+        raise ValueError("too large")
+    return data
+
+
+def parse_json(data: bytes) -> object:
+    """Parse JSON, refusing duplicate keys and NaN. Raises ValueError."""
     try:
         return CS.load_json(data)
     except (ValueError, UnicodeDecodeError, RecursionError) as exc:
         raise ValueError("unparseable") from exc
 
 
+def read_json(path: Path) -> object:
+    return parse_json(read_bounded(path))
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
 def sha256_file(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    """SHA-256 of a regular file read in full (fixtures are small); raises ValueError."""
+    return sha256_bytes(read_bounded(path))
+
+
+def valid_timestamp(text: object) -> bool:
+    if not isinstance(text, str):
+        return False
+    try:
+        datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return False
+    return True
 
 
 def tree_hash(files: dict[str, str]) -> str:
@@ -112,42 +144,94 @@ def schema_errors(instance: object, schemas: dict[str, object], name: str, ref: 
         raise EnvError("schema validation failed to run") from exc
 
 
-def list_json(directory: Path) -> list[Path]:
-    if not directory.is_dir():
+def list_json(directory: Path, kind: str, findings: list[str], name_re: re.Pattern[str] | None = None) -> list[Path]:
+    """List the .json files of a data directory and report every other entry instead of skipping it."""
+    if not directory.exists() and not directory.is_symlink():
         return []
-    return sorted(p for p in directory.iterdir() if p.is_file() and not p.is_symlink() and p.suffix == ".json")
+    rel = f"evaluation/{directory.name}"
+    if directory.is_symlink() or not directory.is_dir():
+        findings.append(f"evaluation: {kind}-unexpected-entry at {rel}")
+        return []
+    good = []
+    for entry in sorted(directory.iterdir()):
+        regular = entry.is_file() and not entry.is_symlink() and entry.suffix == ".json"
+        if regular and (name_re is None or name_re.fullmatch(entry.name)):
+            good.append(entry)
+        else:
+            findings.append(f"evaluation: {kind}-unexpected-entry at {rel}/{show(entry.name)}")
+    return good
 
 
 # ------------------------------------------------------------------ fixtures
 
 
-def fixture_files(root: Path, name: str) -> tuple[dict[str, str], list[str]]:
-    """Hash every regular file of a fixture crate (skipping `target/`); report symlinks."""
+def fixture_files(root: Path, name: str, report: list[str] | None = None) -> tuple[dict[str, str], list[str]]:
+    """Hash every regular file of a fixture crate; return (hashes, problem findings).
+
+    Only the crate's own top-level `target/` build directory is skipped; a directory
+    named `target` anywhere else is part of the fixture. Symlinks, special files,
+    unreadable entries and names outside a safe alphabet are reported, never hashed.
+    """
     base = root / "evaluation" / "fixtures" / name
+    loc = f"evaluation/fixtures/{show(name)}"
     files: dict[str, str] = {}
-    symlinks: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
-        dirnames[:] = sorted(d for d in dirnames if d != "target")
+    problems: list[str] = []
+
+    def walk_error(exc: OSError) -> None:
+        problems.append(f"evaluation: fixture-directory-unreadable at {loc}")
+
+    for dirpath, dirnames, filenames in os.walk(base, followlinks=False, onerror=walk_error):
+        top = Path(dirpath) == base
+        keep = []
+        for d in sorted(dirnames):
+            full = Path(dirpath) / d
+            rel = full.relative_to(base).as_posix()
+            if full.is_symlink():
+                problems.append(f"evaluation: fixture-symlink at {loc}/{show(rel)}")
+            elif top and d == "target":
+                continue
+            else:
+                keep.append(d)
+        dirnames[:] = keep
         for fname in sorted(filenames):
             full = Path(dirpath) / fname
             rel = full.relative_to(base).as_posix()
             if full.is_symlink():
-                symlinks.append(rel)
+                problems.append(f"evaluation: fixture-symlink at {loc}/{show(rel)}")
+            elif not FIXTURE_NAME_RE.fullmatch(rel):
+                problems.append(f"evaluation: fixture-file-name-invalid at {loc}/{show(rel)}")
+            elif not stat.S_ISREG(os.lstat(full).st_mode):
+                problems.append(f"evaluation: fixture-special-file at {loc}/{show(rel)}")
             else:
-                files[rel] = sha256_file(full)
-        for d in list(dirnames):
-            if (Path(dirpath) / d).is_symlink():
-                symlinks.append(((Path(dirpath) / d).relative_to(base)).as_posix())
-                dirnames.remove(d)
-    return files, symlinks
+                try:
+                    files[rel] = sha256_file(full)
+                except ValueError:
+                    problems.append(f"evaluation: fixture-file-unreadable at {loc}/{show(rel)}")
+    return files, problems
 
 
 def check_fixtures(root: Path, findings: list[str]) -> dict[str, dict]:
     """Return {fixture name: rubric} for fixtures that verified; report the rest."""
-    manifest_path = root / "evaluation" / "fixtures" / "manifest.json"
-    if not manifest_path.exists():
+    fixtures_dir = root / "evaluation" / "fixtures"
+    if not fixtures_dir.exists() and not fixtures_dir.is_symlink():
         return {}
+    if fixtures_dir.is_symlink() or not fixtures_dir.is_dir():
+        findings.append("evaluation: fixture-stray-entry at evaluation/fixtures")
+        return {}
+    manifest_path = fixtures_dir / "manifest.json"
     where = "evaluation/fixtures/manifest.json"
+    on_disk = []
+    for entry in sorted(fixtures_dir.iterdir()):
+        if entry.name == "manifest.json":
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            on_disk.append(entry.name)
+        else:
+            findings.append(f"evaluation: fixture-stray-entry at evaluation/fixtures/{show(entry.name)}")
+    if not manifest_path.exists() and not manifest_path.is_symlink():
+        if on_disk:
+            findings.append(f"evaluation: fixture-manifest-missing at {where}")
+        return {}
     try:
         manifest = read_json(manifest_path)
     except ValueError:
@@ -157,24 +241,20 @@ def check_fixtures(root: Path, findings: list[str]) -> dict[str, dict]:
         findings.append(f"evaluation: fixture-manifest-invalid at {where}")
         return {}
     verified: dict[str, dict] = {}
-    fixtures_dir = root / "evaluation" / "fixtures"
-    on_disk = sorted(p.name for p in fixtures_dir.iterdir() if p.is_dir() and not p.is_symlink())
     for name in on_disk:
         if name not in manifest["fixtures"]:
-            findings.append(f"evaluation: fixture-not-in-manifest at evaluation/fixtures/{name}")
+            findings.append(f"evaluation: fixture-not-in-manifest at evaluation/fixtures/{show(name)}")
     for name, entry in sorted(manifest["fixtures"].items()):
-        loc = f"evaluation/fixtures/{name}"
+        loc = f"evaluation/fixtures/{show(name)}"
         if not (isinstance(entry, dict) and isinstance(entry.get("files"), dict) and isinstance(entry.get("tree_sha256"), str)):
             findings.append(f"evaluation: fixture-manifest-invalid at {where}")
             continue
         if name not in on_disk:
             findings.append(f"evaluation: fixture-missing at {loc}")
             continue
-        files, symlinks = fixture_files(root, name)
-        ok = True
-        for rel in symlinks:
-            findings.append(f"evaluation: fixture-symlink at {loc}/{show(rel)}")
-            ok = False
+        files, problems = fixture_files(root, name)
+        findings.extend(problems)
+        ok = not problems
         for rel in sorted(set(entry["files"]) - set(files)):
             findings.append(f"evaluation: fixture-file-missing at {loc}/{show(rel)}")
             ok = False
@@ -188,7 +268,7 @@ def check_fixtures(root: Path, findings: list[str]) -> dict[str, dict]:
         if ok and tree_hash(files) != entry["tree_sha256"]:
             findings.append(f"evaluation: fixture-tree-hash-mismatch at {loc}")
             ok = False
-        rubric_path = root / "evaluation" / "fixtures" / name / "rubric.json"
+        rubric_path = fixtures_dir / name / "rubric.json"
         try:
             rubric = read_json(rubric_path)
         except ValueError:
@@ -229,7 +309,7 @@ def check_case(case: object, where: str, schemas: dict[str, object], fixtures: d
 
 def load_cases(root: Path, schemas: dict[str, object], fixtures: dict[str, dict], findings: list[str]) -> dict[str, dict]:
     cases: dict[str, dict] = {}
-    for path in list_json(root / "evaluation" / "cases"):
+    for path in list_json(root / "evaluation" / "cases", "case", findings):
         where = f"evaluation/cases/{show(path.name)}"
         try:
             case = read_json(path)
@@ -259,6 +339,7 @@ def check_result(result: object, where: str, root: Path, schemas: dict[str, obje
         return
     if case["fixture"]["tree_sha256"] != result["fixture_tree_sha256"]:
         findings.append(f"evaluation: result-fixture-hash-mismatch at {where}")
+    seen: set[str] = set()
     for i, run in enumerate(result["runs"]):
         loc = f"{where}#/runs/{i}"
         if run["arm"] not in case["arms"]:
@@ -266,17 +347,44 @@ def check_result(result: object, where: str, root: Path, schemas: dict[str, obje
         for metric, rate in (run.get("scores") or {}).items():
             if "numerator" in rate and rate["numerator"] > rate["denominator"]:
                 findings.append(f"evaluation: result-numerator-exceeds-denominator at {loc}/scores/{metric}")
-        if run["evidence_class"] == "real_agent_run":
-            digest = run["manifest"]["transcript_sha256"]
-            stored = root / "evaluation" / "transcripts" / f"{digest}.json"
-            if not stored.is_file() or stored.is_symlink():
-                findings.append(f"evaluation: result-transcript-missing at {loc}")
-            elif sha256_file(stored) != digest:
-                findings.append(f"evaluation: result-transcript-hash-mismatch at {loc}")
+        if run["evidence_class"] != "real_agent_run":
+            continue
+        manifest = run["manifest"]
+        if not valid_timestamp(manifest["timestamp"]):
+            findings.append(f"evaluation: result-manifest-timestamp-invalid at {loc}")
+        digest = manifest["transcript_sha256"]
+        if digest in seen:
+            findings.append(f"evaluation: result-transcript-reused at {loc}")
+        seen.add(digest)
+        stored = root / "evaluation" / "transcripts" / f"{digest}.json"
+        try:
+            data = read_bounded(stored)
+        except ValueError:
+            findings.append(f"evaluation: result-transcript-missing at {loc}")
+            continue
+        if sha256_bytes(data) != digest:
+            findings.append(f"evaluation: result-transcript-hash-mismatch at {loc}")
+            continue
+        try:
+            transcript = parse_json(data)
+        except ValueError:
+            findings.append(f"evaluation: result-transcript-invalid at {loc}")
+            continue
+        if check_transcript(transcript, case, run["arm"]):
+            findings.append(f"evaluation: result-transcript-invalid at {loc}")
+            continue
+        assert isinstance(transcript, dict)
+        expected = build_run(case, transcript, run["arm"], manifest)
+        if run["scores"] != expected["scores"] or run["resources"] != expected["resources"]:
+            findings.append(f"evaluation: result-scores-mismatch at {loc}")
+
+
+def check_transcripts_dir(root: Path, findings: list[str]) -> None:
+    list_json(root / "evaluation" / "transcripts", "transcript", findings, re.compile(r"[0-9a-f]{64}\.json"))
 
 
 def check_results(root: Path, schemas: dict[str, object], cases: dict[str, dict], findings: list[str]) -> None:
-    for path in list_json(root / "evaluation" / "results"):
+    for path in list_json(root / "evaluation" / "results", "result", findings):
         where = f"evaluation/results/{show(path.name)}"
         try:
             result = read_json(path)
@@ -292,6 +400,7 @@ def run_static(root: Path) -> list[str]:
     fixtures = check_fixtures(root, findings)
     cases = load_cases(root, schemas, fixtures, findings)
     check_results(root, schemas, cases, findings)
+    check_transcripts_dir(root, findings)
     return findings
 
 
@@ -372,12 +481,15 @@ def run_grade(root: Path, case_path: Path, arm: str, transcript_path: Path | Non
         return ["evaluation: arm-not-in-case at arm"], None
     base = {"schema": "are.eval-result/v1", "case_id": case["id"], "fixture_tree_sha256": case["fixture"]["tree_sha256"]}
     if arm == "D":
+        if transcript_path is not None or manifest_path is not None:
+            return ["evaluation: arm-d-takes-no-input at arm"], None
         run = {"arm": "D", "evidence_class": "static", "outcome": "NOT_APPLICABLE", "reason": "No planner exists yet, so arm D is not applicable."}
         return [], {**base, "runs": [run]}
     if transcript_path is None:
         return ["evaluation: transcript-missing at transcript"], None
     try:
-        transcript = read_json(transcript_path)
+        data = read_bounded(transcript_path)
+        transcript = parse_json(data)
     except ValueError:
         return ["evaluation: transcript-unparseable at transcript"], None
     bad = check_transcript(transcript, case, arm)
@@ -389,10 +501,10 @@ def run_grade(root: Path, case_path: Path, arm: str, transcript_path: Path | Non
             manifest = read_json(manifest_path)
         except ValueError:
             return ["evaluation: manifest-unparseable at manifest"], None
-        if schema_errors(manifest, schemas, "eval-result.v1.json", "manifest"):
+        if schema_errors(manifest, schemas, "eval-result.v1.json", "manifest") or not valid_timestamp(manifest.get("timestamp")):
             return ["evaluation: manifest-invalid at manifest"], None
         assert isinstance(manifest, dict)
-        if manifest["transcript_sha256"] != sha256_file(transcript_path):
+        if manifest["transcript_sha256"] != sha256_bytes(data):
             return ["evaluation: manifest-hash-mismatch at manifest"], None
     assert isinstance(transcript, dict)
     result = {**base, "runs": [build_run(case, transcript, arm, manifest)]}
@@ -402,6 +514,11 @@ def run_grade(root: Path, case_path: Path, arm: str, transcript_path: Path | Non
 
 
 # ------------------------------------------------------------------------ CLI
+
+
+def printable(line: str) -> str:
+    """Escape anything outside printable ASCII so file names can never inject lines or escapes."""
+    return "".join(c if " " <= c <= "~" else c.encode("unicode_escape").decode("ascii") for c in line)
 
 
 def parse_args(argv: list[str]) -> dict[str, str] | None:
@@ -449,7 +566,7 @@ def main(argv: list[str]) -> int:
         print("evaluation: ERROR input too large or too deeply nested", file=sys.stderr)
         return 2
     for line in findings:
-        print(line)
+        print(printable(line))
     if findings:
         print(f"evaluation: FAIL ({len(findings)} findings)", file=sys.stderr)
         return 1
@@ -457,9 +574,10 @@ def main(argv: list[str]) -> int:
         text = json.dumps(result, indent=2) + "\n"
         if "--out" in opts:
             try:
-                Path(opts["--out"]).write_text(text, encoding="utf-8")
+                with open(opts["--out"], "x", encoding="utf-8") as handle:  # never overwrite an existing file
+                    handle.write(text)
             except OSError:
-                print("evaluation: ERROR cannot write the output file", file=sys.stderr)
+                print("evaluation: ERROR cannot create the output file (it must not exist yet)", file=sys.stderr)
                 return 2
         else:
             sys.stdout.write(text)
