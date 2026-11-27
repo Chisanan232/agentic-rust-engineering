@@ -192,6 +192,18 @@ SCENARIOS = {
         "exploration says complete but claim scope not stated": ({"build_ok": 1, "unsafe_present": 0, "explored_real_code": 1, "exploration_complete": 1, "interleaving_failures": 0}, "NOT_VERIFIED"),
         "tool failure": ({"tool_error": True, "build_ok": 1, "unsafe_present": 0, "claim_is_data_race": 1}, "ERROR"),
     },
+    "verify-against-the-locked-dependency-set": {
+        "locked run against a tracked lock passed": ({"lock_tracked": 1, "locked_flag": 1, "lock_error": 0, "run_passed": 1}, "PASS"),
+        "unlocked run": ({"lock_tracked": 1, "locked_flag": 0, "lock_error": 0, "run_passed": 1}, "NOT_VERIFIED"),
+        "offline alone is not locked": ({"lock_tracked": 1, "locked_flag": 0, "lock_error": 0, "run_passed": 1}, "NOT_VERIFIED"),
+        "lock not tracked": ({"lock_tracked": 0, "locked_flag": 1, "lock_error": 0, "run_passed": 1}, "NOT_VERIFIED"),
+        "locked run stopped because the lock would change": ({"lock_tracked": 1, "locked_flag": 1, "lock_error": 1, "run_passed": 0}, "FAIL"),
+        "locked run stopped because the lock is missing": ({"lock_tracked": 0, "locked_flag": 1, "lock_error": 1, "run_passed": 0}, "FAIL"),
+        "locked run whose tests failed": ({"lock_tracked": 1, "locked_flag": 1, "lock_error": 0, "run_passed": 0}, "NOT_VERIFIED"),
+        "lock error reported by an unlocked run is not this pattern's failure": ({"lock_tracked": 1, "locked_flag": 0, "lock_error": 1, "run_passed": 0}, "NOT_VERIFIED"),
+        "lock error not reported": ({"lock_tracked": 1, "locked_flag": 1, "run_passed": 1}, "NOT_VERIFIED"),
+        "tool failure": ({"tool_error": True, "lock_tracked": 1, "locked_flag": 1, "lock_error": 0, "run_passed": 1}, "ERROR"),
+    },
     "retry-only-with-a-changed-cause": {
         "never ran": ({"attempts": 0, "changed_cause": 0, "exit": 0}, "NOT_RUN"),
         "first attempt passes (no retry, so no cause to report)": ({"attempts": 1, "exit": 0}, "PASS"),
