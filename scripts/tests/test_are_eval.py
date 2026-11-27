@@ -542,6 +542,59 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 2)
         self.assertNotIn("Traceback", proc.stderr)
 
+    def test_corrupted_fixture_makes_its_cases_unknown(self) -> None:
+        tree = self.good()
+        dump(self.root / "evaluation/fixtures" / NEG / "src/lib.rs", "pub fn g() {}\n")
+        proc = self.static()
+        self.assertEqual(proc.returncode, 1)
+        self.assertRegex(proc.stdout, r"(?m)^evaluation: case-fixture-unknown at evaluation/cases/neg\.json$")
+        self.assertNotEqual(tree, "")
+
+    def test_grade_with_a_bad_fixture_prints_only_the_fixture_finding(self) -> None:
+        self.good()
+        dump(self.root / "evaluation/fixtures" / NEG / "src/lib.rs", "pub fn g() {}\n")
+        proc = self.grade(transcript=self.transcript("PASS"))
+        self.assertEqual(proc.stdout.strip().splitlines(), [f"evaluation: fixture-file-hash-mismatch at evaluation/fixtures/{NEG}/src/lib.rs"])
+
+    def test_non_object_transcripts_are_invalid_not_a_crash(self) -> None:
+        self.good()
+        for body in ("5", "null", '"text"', "true", "[1]"):
+            with self.subTest(body):
+                path = self.scratch / "t.json"
+                dump(path, body)
+                proc = self.grade(transcript=path)
+                self.assert_finding("transcript-invalid", "transcript", proc)
+                self.assertNotIn("Traceback", proc.stderr)
+
+    def test_input_size_boundary(self) -> None:
+        exact = self.scratch / "exact.json"
+        exact.write_text("1" + " " * (ev.MAX_BYTES - 1), encoding="utf-8")
+        self.assertEqual(exact.stat().st_size, ev.MAX_BYTES)
+        self.assertEqual(ev.read_json(exact), 1)
+        over = self.scratch / "over.json"
+        over.write_text("1" + " " * ev.MAX_BYTES, encoding="utf-8")
+        with self.assertRaises(ValueError):
+            ev.read_json(over)
+
+    def test_oversized_case_is_unparseable(self) -> None:
+        self.good()
+        (self.root / "evaluation/cases/big.json").write_text("1" + " " * ev.MAX_BYTES, encoding="utf-8")
+        self.assert_finding("case-unparseable", "evaluation/cases/big.json")
+
+    def test_missing_schemas_are_an_environment_error(self) -> None:
+        empty = self.scratch / "no-schemas"
+        empty.mkdir()
+        only_case = self.scratch / "only-case"
+        only_case.mkdir()
+        (only_case / "eval-case.v1.json").write_text("{}", encoding="utf-8")
+        original = ev.SCHEMAS_DIR
+        self.addCleanup(setattr, ev, "SCHEMAS_DIR", original)
+        for directory in (empty, only_case):
+            with self.subTest(directory.name):
+                ev.SCHEMAS_DIR = directory
+                with self.assertRaises(ev.EnvError):
+                    ev.load_schemas()
+
     # ================================================================ CLI
     def test_usage_errors_exit_2(self) -> None:
         for args in ([], ["bogus"], ["static", "--root"], ["static", "--bogus", "x"], ["static", "--root", "a", "--root", "b"],
