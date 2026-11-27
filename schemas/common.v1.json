@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "common.v1.json",
+  "title": "ARE shared vocabularies",
+  "description": "Single source for vocabularies reused by other ARE schemas. Not validated against instances itself.",
+  "$defs": {
+    "verification_state": {
+      "description": "Outcome of verifying one claim.",
+      "enum": [
+        "PASS",
+        "FAIL",
+        "EMPTY_SELECTION",
+        "NOT_VERIFIED",
+        "NOT_RUN",
+        "ERROR"
+      ]
+    },
+    "evidence_kind": {
+      "description": "How a piece of evidence was obtained.",
+      "enum": [
+        "observed",
+        "inferred",
+        "user_reported",
+        "assumed",
+        "unknown"
+      ]
+    },
+    "decision_outcome": {
+      "enum": [
+        "ADOPT",
+        "REJECT",
+        "NOT_APPLICABLE",
+        "BLOCKED"
+      ]
+    },
+    "reason_code": {
+      "description": "Why a decision is BLOCKED.",
+      "enum": [
+        "insufficient_evidence",
+        "conflicting_policy",
+        "missing_tool",
+        "unsafe_scope"
+      ]
+    },
+    "sha256": {
+      "description": "Lowercase hex SHA-256. maxLength guards the trailing newline that `$` tolerates in some regex engines.",
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "tool_invocation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tool",
+        "args",
+        "exit"
+      ],
+      "properties": {
+        "tool": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "args": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "exit": {
+          "type": "integer",
+          "minimum": -255,
+          "maximum": 255
+        }
+      }
+    },
+    "test_counts": {
+      "description": "Counts summed over every result line; ignored tests are excluded from ran.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ran",
+        "passed",
+        "failed"
+      ],
+      "properties": {
+        "ran": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ignored": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "evidence_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "text"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/evidence_kind"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      }
+    }
+  }
+}

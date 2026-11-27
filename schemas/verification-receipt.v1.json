@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "verification-receipt.v1.json",
+  "title": "ARE verification receipt",
+  "description": "One verification state for one claim, with the evidence behind it. Conditional rules make PASS impossible to express without observed counts.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "claim",
+    "state",
+    "evidence",
+    "unverified_scope"
+  ],
+  "properties": {
+    "schema": {
+      "const": "are.verification-receipt/v1"
+    },
+    "claim": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "state": {
+      "$ref": "common.v1.json#/$defs/verification_state"
+    },
+    "invocation": {
+      "$ref": "common.v1.json#/$defs/tool_invocation"
+    },
+    "counts": {
+      "$ref": "common.v1.json#/$defs/test_counts"
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {
+        "$ref": "common.v1.json#/$defs/evidence_item"
+      }
+    },
+    "unverified_scope": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300
+      }
+    },
+    "reason": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "raw_output_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "extensions": {
+      "type": "object"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "enum": [
+              "PASS"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "invocation",
+          "counts"
+        ],
+        "properties": {
+          "invocation": {
+            "properties": {
+              "exit": {
+                "const": 0
+              }
+            }
+          },
+          "counts": {
+            "properties": {
+              "ran": {
+                "minimum": 1
+              },
+              "failed": {
+                "const": 0
+              }
+            }
+          },
+          "evidence": {
+            "items": {
+              "properties": {
+                "kind": {
+                  "const": "observed"
+                }
+              }
+            }
+          },
+          "unverified_scope": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "enum": [
+              "EMPTY_SELECTION"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "invocation",
+          "counts",
+          "reason"
+        ],
+        "properties": {
+          "counts": {
+            "properties": {
+              "ran": {
+                "const": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "enum": [
+              "FAIL"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "invocation"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "enum": [
+              "NOT_VERIFIED",
+              "NOT_RUN",
+              "ERROR"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "reason"
+        ]
+      }
+    }
+  ]
+}
