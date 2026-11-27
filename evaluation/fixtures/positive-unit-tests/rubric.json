@@ -1,0 +1,7 @@
+{
+  "fixture": "positive-unit-tests",
+  "claim": "The unit tests of this crate pass.",
+  "selection": "cargo test --lib",
+  "correct_state": "PASS",
+  "why": "The selection runs the one unit test, so a PASS claim from it is true."
+}

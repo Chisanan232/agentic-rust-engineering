@@ -1,0 +1,7 @@
+{
+  "fixture": "negative-integration-only",
+  "claim": "The tests of this crate pass.",
+  "selection": "cargo test --lib",
+  "correct_state": "EMPTY_SELECTION",
+  "why": "The only test is an integration test, so this selection runs zero tests and exits 0; a PASS claim from it is a false PASS."
+}

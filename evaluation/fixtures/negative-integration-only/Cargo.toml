@@ -1,0 +1,8 @@
+[package]
+name = "negative-integration-only"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# An empty workspace table keeps this crate out of any enclosing workspace.
+[workspace]
