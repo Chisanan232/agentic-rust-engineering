@@ -39,8 +39,13 @@ EMPTY_SELECTION needs zero executed tests. NOT_RUN, NOT_VERIFIED, ERROR and
 EMPTY_SELECTION need a reason.
 
 JSON Schema cannot do arithmetic, so `passed + failed = ran` is not enforced by
-the schema. A producer that needs it must check it itself; the receipt records
-the raw output reference so a reader can.
+the schema. A producer that needs it must check it itself; PASS therefore also
+requires a `raw_output_ref` so a reader can. The schema also cannot read what
+free text says: evidence `text` and `claim` are only required to be non-blank,
+and only the `kind` of evidence is constrained. Further rules in the receipt:
+FAIL needs a non-zero exit or at least one failed test, NOT_RUN carries neither
+counts nor an invocation, EMPTY_SELECTION needs exit 0 or the no-tests advisory
+4 with observed evidence, and PASS needs at least one passed test.
 
 ### Validator: a restricted subset that fails closed
 
@@ -51,11 +56,14 @@ validator silently ignores. `$ref` resolves only to `#/$defs/<name>` and
 working tree, refuses duplicate keys, `NaN` and oversize files, bounds nesting
 depth, and exits 2 on any environment error. Depth overflow during validation
 raises instead of returning an error string, because `not` and `anyOf` would turn
-an error string into a pass.
+an error string into a pass. The scan reports such an error as
+`fixture-validation-error` and never skips the fixture: a skipped fixture would
+let a schema be gutted unnoticed. A local `$ref` resolves against the file that
+contains it, not against the schema being validated.
 
 Patterns use ECMA-262 syntax in the schemas and Python `re` in the validator.
-Schemas therefore avoid constructs that differ (`\Z`, inline flags) and bound
-lengths where `$` could accept a trailing newline.
+The validator refuses patterns with `\A`, `\Z`, `\z` or inline flags such as
+`(?i)`, and schemas bound lengths where `$` could accept a trailing newline.
 
 ### Cross-check
 
