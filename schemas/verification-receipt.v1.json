@@ -19,7 +19,8 @@
     "claim": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 500
+      "maxLength": 500,
+      "pattern": "\\S"
     },
     "state": {
       "$ref": "common.v1.json#/$defs/verification_state"
@@ -50,12 +51,14 @@
     "reason": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 500
+      "maxLength": 500,
+      "pattern": "\\S"
     },
     "raw_output_ref": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 500
+      "maxLength": 500,
+      "pattern": "\\S"
     },
     "extensions": {
       "type": "object"
@@ -78,7 +81,8 @@
       "then": {
         "required": [
           "invocation",
-          "counts"
+          "counts",
+          "raw_output_ref"
         ],
         "properties": {
           "invocation": {
@@ -95,6 +99,9 @@
               },
               "failed": {
                 "const": 0
+              },
+              "passed": {
+                "minimum": 1
               }
             }
           },
@@ -137,6 +144,28 @@
             "properties": {
               "ran": {
                 "const": 0
+              },
+              "failed": {
+                "const": 0
+              }
+            }
+          },
+          "invocation": {
+            "properties": {
+              "exit": {
+                "enum": [
+                  0,
+                  4
+                ]
+              }
+            }
+          },
+          "evidence": {
+            "items": {
+              "properties": {
+                "kind": {
+                  "const": "observed"
+                }
               }
             }
           }
@@ -159,6 +188,35 @@
       "then": {
         "required": [
           "invocation"
+        ],
+        "anyOf": [
+          {
+            "properties": {
+              "invocation": {
+                "properties": {
+                  "exit": {
+                    "not": {
+                      "const": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "required": [
+              "counts"
+            ],
+            "properties": {
+              "counts": {
+                "properties": {
+                  "failed": {
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
         ]
       }
     },
@@ -181,6 +239,34 @@
         "required": [
           "reason"
         ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "state"
+        ],
+        "properties": {
+          "state": {
+            "const": "NOT_RUN"
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "counts"
+              ]
+            },
+            {
+              "required": [
+                "invocation"
+              ]
+            }
+          ]
+        }
       }
     }
   ]

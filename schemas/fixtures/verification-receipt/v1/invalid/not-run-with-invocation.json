@@ -1,0 +1,20 @@
+{
+  "schema": "are.verification-receipt/v1",
+  "claim": "Unit tests for the parser pass",
+  "state": "NOT_RUN",
+  "evidence": [
+    {
+      "kind": "observed",
+      "text": "command not found"
+    }
+  ],
+  "unverified_scope": [
+    "all tests"
+  ],
+  "reason": "cargo is not installed",
+  "invocation": {
+    "tool": "cargo",
+    "args": [],
+    "exit": 0
+  }
+}

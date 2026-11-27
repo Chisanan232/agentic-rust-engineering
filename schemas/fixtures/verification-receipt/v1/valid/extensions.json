@@ -27,5 +27,6 @@
     "x-host": {
       "note": "anything"
     }
-  }
+  },
+  "raw_output_ref": "logs/test.txt"
 }

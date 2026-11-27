@@ -1,0 +1,19 @@
+{
+  "schema": "are.verification-receipt/v1",
+  "claim": "Unit tests for the parser pass",
+  "state": "FAIL",
+  "evidence": [
+    {
+      "kind": "observed",
+      "text": "runner output captured"
+    }
+  ],
+  "unverified_scope": [],
+  "invocation": {
+    "tool": "cargo",
+    "args": [
+      "test"
+    ],
+    "exit": 0
+  }
+}
