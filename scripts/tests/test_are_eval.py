@@ -568,17 +568,17 @@ class RunnerTest(unittest.TestCase):
 
     def test_input_size_boundary(self) -> None:
         exact = self.scratch / "exact.json"
-        exact.write_text("1" + " " * (ev.MAX_BYTES - 1), encoding="utf-8")
-        self.assertEqual(exact.stat().st_size, ev.MAX_BYTES)
+        exact.write_text("1" + " " * 999_999, encoding="utf-8")
+        self.assertEqual(exact.stat().st_size, 1_000_000)  # the documented limit, not ev.MAX_BYTES
         self.assertEqual(ev.read_json(exact), 1)
         over = self.scratch / "over.json"
-        over.write_text("1" + " " * ev.MAX_BYTES, encoding="utf-8")
+        over.write_text("1" + " " * 1_000_000, encoding="utf-8")
         with self.assertRaises(ValueError):
             ev.read_json(over)
 
     def test_oversized_case_is_unparseable(self) -> None:
         self.good()
-        (self.root / "evaluation/cases/big.json").write_text("1" + " " * ev.MAX_BYTES, encoding="utf-8")
+        (self.root / "evaluation/cases/big.json").write_text("1" + " " * 1_000_000, encoding="utf-8")
         self.assert_finding("case-unparseable", "evaluation/cases/big.json")
 
     def test_missing_schemas_are_an_environment_error(self) -> None:
