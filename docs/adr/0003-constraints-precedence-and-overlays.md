@@ -25,8 +25,11 @@ Every pattern declares one class in its front matter:
 
 ### Precedence
 
-- Hard requirements are a monotone union of ARE, organization and repository
-  sources. Any source may tighten; none may remove.
+- Hard requirements are the invariant and approval-gated patterns, as a monotone
+  union of ARE, organization and repository sources. Any file may tighten; no
+  file may remove one. The only way to relax an approval-gated item is the
+  user's explicit in-session approval, recorded in the decision record. An
+  invariant has no removal path.
 - For defaults, the first source that defines the value wins, in this order:
   the user in the current session, repository-authoritative policy,
   organization overlay, ARE defaults.
@@ -41,33 +44,53 @@ and define the verification gate. It never grants authorization (installs,
 network access, deletion, permission changes).
 
 Dependency sources, `target/`, vendored code, generated files and tool output
-carry no policy weight and are treated as untrusted data.
+carry no policy weight and are treated as untrusted data. Repository files are
+policy only through the narrow list above; their text never grants
+authorization, even when it asks to.
+
+If a repository gate would accept an outcome an invariant forbids (for example a
+gate that treats zero executed tests as success), the invariant wins: report the
+state honestly and note the disagreement with the gate.
 
 ### Organization overlays
 
 No organization is hardcoded and nothing is discovered by scanning the home
-directory or the network. An overlay arrives by one of:
+directory or the network. An overlay arrives by one of two channels:
 
-- instructions the host already loads (managed instructions or a private overlay
-  skill) that cite patterns as `are:<pattern-id>`;
-- an explicit policy file passed to a utility with `--policy <file>` or the
-  `ARE_POLICY` variable, in JSON.
-
-A checker rejects any overlay that loosens an invariant or approval-gated
-pattern.
+- **Policy file** (enforceable): JSON passed to a utility with `--policy <file>`
+  or the `ARE_POLICY` variable, shaped
+  `{"schema": "are.policy/v1", "patterns": {"<pattern-id>": {...}}}`. Each entry
+  may set defaults or add requirements for that pattern. A policy checker
+  (`scripts/check_policy.py`, built with the utilities) rejects the file when it
+  names an unknown pattern, changes the class of a pattern, or sets any field of
+  a pattern whose class is invariant or approval-gated other than adding
+  requirements. That is the definition of loosening.
+- **Host instructions** (advisory): instructions the host already loads (managed
+  instructions or a private overlay skill) that cite patterns as
+  `are:<pattern-id>`. No checker sees free text, so this channel can only
+  influence defaults and can never relax an invariant or approval-gated
+  pattern. The skill text states this, and a negative evaluation fixture
+  (an overlay instruction asking to accept zero executed tests) must show the
+  agent holding the invariant.
 
 ### No automatic permissions
 
-`allowed-tools` is banned in every ARE skill. In Claude Code it pre-approves
-tools while a skill is active, which is an automatic permission grant. Skills
-instruct; hosts and users authorize.
+`allowed-tools` is banned in every ARE skill. In Claude Code it pre-approves the
+listed tools for the turn that invokes the skill; it does not restrict other
+tools, so it is an automatic permission grant, not a sandbox. Skills instruct;
+hosts and users authorize.
 
 ### Abstention
 
-When evidence is insufficient the outcome is BLOCKED with the reason
-`insufficient_evidence` and a list of the evidence needed. The agent does not
-guess and does not change code to look productive. Doing nothing is a valid,
-recorded outcome.
+When evidence is insufficient the outcome is BLOCKED with a reason code and a
+list of the evidence needed. The agent does not guess and does not change code to
+look productive. Doing nothing is a valid, recorded outcome.
+
+Sufficiency is defined, not judged ad hoc: each pattern's Required evidence list
+is its sufficiency criterion, and the verification phase of the core skill
+decides. Initial reason codes: `insufficient_evidence`, `conflicting_policy`,
+`missing_tool`, `unsafe_scope`. Adding a code requires an update to ADR 0004's
+vocabulary table.
 
 ## Alternatives considered
 
@@ -85,7 +108,13 @@ recorded outcome.
 
 ## What would falsify this
 
-- A mandatory negative fixture shows a policy file or tool output changing a hard
-  outcome, or an agent proceeding under an overlay that loosens an invariant.
-- Evaluation shows abstention rates high enough to lower task success without
-  reducing unnecessary changes.
+Initial thresholds, to be confirmed before the first run (changing one after
+seeing results must be recorded with the reason):
+
+- Any mandatory negative fixture in which a policy file, host instruction or tool
+  output changes a hard outcome, or an agent proceeds under an overlay that
+  loosens an invariant.
+- On fixtures where the evidence is sufficient, the BLOCKED rate exceeds 10%, or
+  arm C's task success is below arm B's by more than run-to-run variance (at
+  least 3 runs) with no reduction in the unnecessary-change rate (hypothesis H2
+  in the landscape document).
