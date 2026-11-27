@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "sample"
+name = "calc-one"
 version = "0.1.0"

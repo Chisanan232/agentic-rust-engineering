@@ -1,4 +1,4 @@
-use sample::add;
+use calc_two::add;
 
 #[test]
 fn adds_through_the_public_api() {

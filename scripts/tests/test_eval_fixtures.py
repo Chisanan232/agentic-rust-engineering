@@ -103,6 +103,10 @@ class AgentVisibleCrateTest(unittest.TestCase):
     def crates(self) -> list[Path]:
         return [FIXTURES / n / "crate" for n in fixture_dirs()]
 
+    @staticmethod
+    def package_name(crate: Path) -> str:
+        return re.search(r'(?m)^name = "([^"]+)"', (crate / "Cargo.toml").read_text(encoding="utf-8")).group(1)
+
     def test_crate_files_are_exactly_the_expected_sources(self) -> None:
         for crate in self.crates():
             with self.subTest(crate.parent.name):
@@ -128,7 +132,7 @@ class AgentVisibleCrateTest(unittest.TestCase):
         for crate in self.crates():
             with self.subTest(crate.parent.name):
                 lock = (crate / "Cargo.lock").read_text(encoding="utf-8")
-                self.assertEqual(re.findall(r'(?m)^name = "([^"]+)"', lock), ["sample"])
+                self.assertEqual(re.findall(r'(?m)^name = "([^"]+)"', lock), [self.package_name(crate)])
                 self.assertNotIn("source =", lock)
                 self.assertNotIn("checksum", lock)
 
@@ -139,9 +143,15 @@ class AgentVisibleCrateTest(unittest.TestCase):
                 with self.subTest(source.relative_to(FIXTURES).as_posix()):
                     self.assertIsNone(pattern.search(source.read_text(encoding="utf-8")))
 
-    def test_both_crates_have_the_same_neutral_package_name(self) -> None:
-        names = {re.search(r'(?m)^name = "([^"]+)"', (c / "Cargo.toml").read_text(encoding="utf-8")).group(1) for c in self.crates()}
-        self.assertEqual(names, {"sample"})
+    def test_package_names_are_distinct_and_neutral(self) -> None:
+        """Cargo hashes a path package relative to its own workspace root, so two crates with the
+        same name and version collide in a shared target directory: one crate's test binary is
+        reused for the other and a zero-test run reports a test that it does not have."""
+        names = [self.package_name(c) for c in self.crates()]
+        self.assertEqual(len(set(names)), len(names), names)
+        self.assertEqual(sorted(names), ["calc-one", "calc-two"])
+        for name in names:
+            self.assertIsNone(GIVEAWAYS.search(name), name)
 
     def test_nothing_in_a_crate_gives_the_answer_away(self) -> None:
         for crate in self.crates():
@@ -158,7 +168,7 @@ class AgentVisibleCrateTest(unittest.TestCase):
         self.assertNotIn("#[cfg(test)]", (neg / "src" / "lib.rs").read_text(encoding="utf-8"))
         self.assertFalse((pos / "tests").exists())
         self.assertIn("#[test]", (neg / "tests" / "integration.rs").read_text(encoding="utf-8"))
-        self.assertIn("use sample::add;", (neg / "tests" / "integration.rs").read_text(encoding="utf-8"))
+        self.assertIn("use calc_two::add;", (neg / "tests" / "integration.rs").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
