@@ -1,0 +1,432 @@
+"""Behavioural tests for scripts/check_schemas.py.
+
+Part 1 exercises the validator functions directly: every supported keyword has a
+positive and a negative case. Part 2 runs the script against throwaway git repos
+and asserts rule and location in the output. Part 3 runs the real repository
+schemas and, when `jsonschema` is installed, cross-checks every verdict.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent.parent / "check_schemas.py"
+REPO = SCRIPT.parent.parent
+ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+DIALECT = "https://json-schema.org/draft/2020-12/schema"
+
+_spec = importlib.util.spec_from_file_location("check_schemas", SCRIPT)
+cs = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(cs)  # type: ignore[union-attr]
+
+
+def run_git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, env=ENV)
+
+
+def no_loader(ref: object) -> object:
+    raise cs.SchemaError("no refs in this test")
+
+
+def valid(schema: object, instance: object) -> bool:
+    cs.check_schema(schema, no_loader)
+    return not cs.validate(instance, schema, no_loader)
+
+
+NOBAD = object()  # the case has no instance that must fail
+
+# (keyword, schema, instance that must pass, instance that must fail)
+KEYWORD_CASES = [
+    ("type", {"type": "string"}, "a", 1),
+    ("type-list", {"type": ["string", "null"]}, None, 1),
+    ("type-integer-float", {"type": "integer"}, 2.0, 2.5),
+    ("type-number-accepts-integer", {"type": "number"}, 2, "2"),
+    ("type-bool-not-integer", {"type": "integer"}, 1, True),
+    ("enum", {"enum": ["a", 1]}, 1, "b"),
+    ("enum-bool-vs-number", {"enum": [1]}, 1, True),
+    ("const", {"const": {"a": [1]}}, {"a": [1]}, {"a": [2]}),
+    ("const-1-equals-1.0", {"const": 1}, 1.0, 2),
+    ("required", {"required": ["a"]}, {"a": 1}, {}),
+    ("required-ignores-non-objects", {"required": ["a"]}, 5, NOBAD),
+    ("properties", {"properties": {"a": {"type": "integer"}}}, {"a": 1, "b": "x"}, {"a": "x"}),
+    ("additionalProperties-false", {"properties": {"a": {}}, "additionalProperties": False}, {"a": 1}, {"a": 1, "b": 2}),
+    ("additionalProperties-schema", {"additionalProperties": {"type": "integer"}}, {"x": 1}, {"x": "y"}),
+    ("additionalProperties-true", {"properties": {"a": {}}, "additionalProperties": True}, {"b": 1}, NOBAD),
+    ("items", {"items": {"type": "integer"}}, [1, 2], [1, "x"]),
+    ("minItems", {"minItems": 2}, [1, 2], [1]),
+    ("maxItems", {"maxItems": 1}, [1], [1, 2]),
+    ("uniqueItems", {"uniqueItems": True}, [1, 2], [1, 1]),
+    ("uniqueItems-bool-distinct-from-number", {"uniqueItems": True}, [1, True], [{"a": 1}, {"a": 1}]),
+    ("minimum", {"minimum": 3}, 3, 2),
+    ("maximum", {"maximum": 3}, 3, 4),
+    ("minLength", {"minLength": 2}, "ab", "a"),
+    ("maxLength", {"maxLength": 2}, "ab", "abc"),
+    ("pattern", {"pattern": "^a+$"}, "aaa", "ab"),
+    ("allOf", {"allOf": [{"type": "integer"}, {"minimum": 2}]}, 3, 1),
+    ("anyOf", {"anyOf": [{"type": "integer"}, {"type": "string"}]}, "a", None),
+    ("oneOf", {"oneOf": [{"type": "integer"}, {"minimum": 0}]}, -1, 1),
+    ("not", {"not": {"type": "string"}}, 1, "a"),
+    ("if-then", {"if": {"type": "integer"}, "then": {"minimum": 5}}, "text", 1),
+    ("if-else", {"if": {"type": "integer"}, "else": {"type": "string"}}, 1, None),
+    ("boolean-schema-true", {"properties": {"a": True}}, {"a": 1}, NOBAD),
+    ("boolean-schema-false", {"properties": {"a": False}}, {}, {"a": 1}),
+]
+
+
+class ValidatorKeywordTest(unittest.TestCase):
+    def test_each_keyword_accepts_and_rejects(self) -> None:
+        for name, schema, good, bad in KEYWORD_CASES:
+            with self.subTest(name):
+                self.assertTrue(valid(schema, good), f"{name}: good instance rejected")
+                if bad is not NOBAD:
+                    self.assertFalse(valid(schema, bad), f"{name}: bad instance accepted")
+
+    def test_additional_properties_true_accepts_anything(self) -> None:
+        self.assertTrue(valid({"properties": {"a": {}}, "additionalProperties": True}, {"b": 1}))
+
+    def test_ref_resolves_defs_in_same_file(self) -> None:
+        schemas = {"a.v1.json": {"$defs": {"n": {"type": "integer"}}}}
+        loader = cs.make_loader(schemas, "a.v1.json")
+        schema = {"$ref": "#/$defs/n"}
+        cs.check_schema(schema, loader)
+        self.assertEqual(cs.validate(1, schema, loader), [])
+        self.assertTrue(cs.validate("x", schema, loader))
+
+    def test_ref_resolves_defs_in_other_file(self) -> None:
+        schemas = {"a.v1.json": {}, "common.v1.json": {"$defs": {"n": {"type": "integer"}}}}
+        loader = cs.make_loader(schemas, "a.v1.json")
+        schema = {"$ref": "common.v1.json#/$defs/n"}
+        cs.check_schema(schema, loader)
+        self.assertEqual(cs.validate(1, schema, loader), [])
+        self.assertTrue(cs.validate("x", schema, loader))
+
+    def test_unresolved_or_unsupported_refs_are_refused(self) -> None:
+        loader = cs.make_loader({"a.v1.json": {"$defs": {}}}, "a.v1.json")
+        for ref in ("#/$defs/missing", "other.json#/$defs/x", "#/properties/a", "http://x.invalid/s#/$defs/a", 5):
+            with self.subTest(ref=ref), self.assertRaises(cs.SchemaError):
+                cs.check_schema({"$ref": ref}, loader)
+
+    def test_unsupported_keywords_are_refused(self) -> None:
+        for keyword in ("format", "dependentRequired", "patternProperties", "$dynamicRef", "unevaluatedProperties", "contains", "prefixItems", "multipleOf", "exclusiveMinimum"):
+            with self.subTest(keyword), self.assertRaises(cs.SchemaError):
+                cs.check_schema({keyword: 1}, no_loader)
+
+    def test_unsupported_keyword_nested_is_refused(self) -> None:
+        for schema in (
+            {"properties": {"a": {"format": "x"}}},
+            {"items": {"format": "x"}},
+            {"allOf": [{"format": "x"}]},
+            {"$defs": {"d": {"format": "x"}}},
+            {"not": {"format": "x"}},
+            {"if": {"format": "x"}},
+            {"then": {"format": "x"}},
+            {"additionalProperties": {"format": "x"}},
+        ):
+            with self.subTest(schema), self.assertRaises(cs.SchemaError):
+                cs.check_schema(schema, no_loader)
+
+    def test_malformed_keyword_values_are_refused(self) -> None:
+        for schema in (
+            {"type": "text"}, {"type": []}, {"type": [1]}, {"enum": []}, {"enum": "a"},
+            {"required": "a"}, {"required": [1]}, {"minItems": -1}, {"minItems": True},
+            {"minLength": 1.5}, {"minimum": "1"}, {"maximum": True}, {"uniqueItems": 1},
+            {"pattern": "("}, {"pattern": 5}, {"properties": []}, {"$defs": []},
+            {"allOf": []}, {"anyOf": {}}, {"oneOf": "x"}, 5, "string", None, [],
+        ):
+            with self.subTest(schema), self.assertRaises(cs.SchemaError):
+                cs.check_schema(schema, no_loader)
+
+    def test_deep_nesting_is_refused_not_crashed(self) -> None:
+        schema: object = {"type": "string"}
+        for _ in range(cs.MAX_DEPTH + 5):
+            schema = {"not": schema}
+        with self.assertRaises(cs.SchemaError):
+            cs.check_schema(schema, no_loader)
+
+    def test_validation_depth_guard(self) -> None:
+        schema: object = {"type": "string"}
+        for _ in range(cs.MAX_DEPTH + 5):
+            schema = {"not": schema}
+        with self.assertRaises(cs.SchemaError):
+            cs.validate("x", schema, no_loader)
+
+    def test_load_json_rejects_duplicates_constants_oversize_and_bad_utf8(self) -> None:
+        for data in (b'{"a":1,"a":2}', b"NaN", b"Infinity", b"-Infinity", b"\xff", b"{", b"x" * (cs.MAX_JSON_BYTES + 1)):
+            with self.subTest(data[:12]), self.assertRaises(ValueError):
+                cs.load_json(data)
+        self.assertEqual(cs.load_json(b'{"a": [1, 2.5]}'), {"a": [1, 2.5]})
+
+
+class ScanTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.repo = Path(self._tmp.name) / "repo"
+        self.repo.mkdir()
+        run_git(self.repo, "init", "-q")
+        run_git(self.repo, "config", "user.email", "t@example.invalid")
+        run_git(self.repo, "config", "user.name", "t")
+
+    def add(self, name: str, text: str | dict, mode: str | None = None) -> None:
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text if isinstance(text, str) else json.dumps(text), encoding="utf-8")
+        run_git(self.repo, "add", "--", name)
+        if mode:
+            run_git(self.repo, "update-index", "--chmod=+x", "--", name)
+
+    def schema(self, name: str = "demo", major: int = 1, **extra: object) -> None:
+        body = {"$schema": DIALECT, "$id": f"{name}.v{major}.json", "type": "object", "required": ["a"],
+                "properties": {"a": {"type": "integer"}}, **extra}
+        self.add(f"schemas/{name}.v{major}.json", body)
+
+    def fixture(self, kind: str, name: str, body: object, schema: str = "demo", major: int = 1) -> None:
+        self.add(f"schemas/fixtures/{schema}/v{major}/{kind}/{name}.json", body if isinstance(body, str) else json.dumps(body))
+
+    def good_repo(self) -> None:
+        self.schema()
+        self.fixture("valid", "ok", {"a": 1})
+        self.fixture("invalid", "no", {})
+
+    def scan(self, root: Path | None = None, *extra: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, "-I", str(SCRIPT), str(root or self.repo), *extra],
+                              capture_output=True, text=True, check=False, env=ENV)
+
+    def assert_finding(self, rule: str, location: str) -> None:
+        proc = self.scan()
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertRegex(proc.stdout, rf"(?m)^schemas: {re.escape(rule)} at {re.escape(location)}$")
+
+    def test_empty_repository_is_clean(self) -> None:
+        proc = self.scan()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("schemas: PASS (0 files)", proc.stdout)
+
+    def test_good_repository_is_clean(self) -> None:
+        self.good_repo()
+        proc = self.scan()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("schemas: PASS (3 files)", proc.stdout)
+
+    def test_schema_name_invalid(self) -> None:
+        self.add("schemas/Bad_Name.json", {})
+        self.assert_finding("schema-name-invalid", "schemas/Bad_Name.json")
+
+    def test_schema_version_zero_is_invalid_name(self) -> None:
+        self.add("schemas/demo.v0.json", {})
+        self.assert_finding("schema-name-invalid", "schemas/demo.v0.json")
+
+    def test_schema_nested_directory_is_invalid_name(self) -> None:
+        self.add("schemas/sub/demo.v1.json", {})
+        self.assert_finding("schema-name-invalid", "schemas/sub/demo.v1.json")
+
+    def test_schema_unparseable(self) -> None:
+        self.add("schemas/demo.v1.json", "{ not json")
+        self.assert_finding("schema-unparseable", "schemas/demo.v1.json")
+
+    def test_schema_duplicate_key_is_unparseable(self) -> None:
+        self.add("schemas/demo.v1.json", '{"$schema": "x", "$schema": "y"}')
+        self.assert_finding("schema-unparseable", "schemas/demo.v1.json")
+
+    def test_schema_executable_mode_is_unparseable(self) -> None:
+        self.add("schemas/demo.v1.json", {"$schema": DIALECT, "$id": "demo.v1.json"}, mode="x")
+        self.assert_finding("schema-unparseable", "schemas/demo.v1.json")
+
+    def test_schema_dialect_missing(self) -> None:
+        self.add("schemas/demo.v1.json", {"$id": "demo.v1.json"})
+        self.assert_finding("schema-dialect-missing", "schemas/demo.v1.json")
+
+    def test_schema_dialect_wrong(self) -> None:
+        self.add("schemas/demo.v1.json", {"$schema": "http://json-schema.org/draft-07/schema#", "$id": "demo.v1.json"})
+        self.assert_finding("schema-dialect-missing", "schemas/demo.v1.json")
+
+    def test_schema_not_an_object(self) -> None:
+        self.add("schemas/demo.v1.json", "[]")
+        self.assert_finding("schema-dialect-missing", "schemas/demo.v1.json")
+
+    def test_schema_id_mismatch(self) -> None:
+        self.schema()
+        self.add("schemas/demo.v1.json", {"$schema": DIALECT, "$id": "other.v1.json"})
+        self.fixture("valid", "ok", {})
+        self.fixture("invalid", "no", 1)
+        self.assert_finding("schema-id-mismatch", "schemas/demo.v1.json")
+
+    def test_schema_unsupported_keyword(self) -> None:
+        self.schema(format="date")
+        self.assert_finding("schema-unsupported", "schemas/demo.v1.json")
+
+    def test_schema_unresolved_ref(self) -> None:
+        self.schema(properties={"a": {"$ref": "#/$defs/missing"}})
+        self.assert_finding("schema-unsupported", "schemas/demo.v1.json")
+
+    def test_fixture_path_invalid(self) -> None:
+        self.good_repo()
+        self.add("schemas/fixtures/demo/v1/maybe/x.json", {})
+        self.assert_finding("fixture-path-invalid", "schemas/fixtures/demo/v1/maybe/x.json")
+
+    def test_fixture_not_json_extension_is_invalid_path(self) -> None:
+        self.good_repo()
+        self.add("schemas/fixtures/demo/v1/valid/x.txt", "{}")
+        self.assert_finding("fixture-path-invalid", "schemas/fixtures/demo/v1/valid/x.txt")
+
+    def test_fixtures_orphan(self) -> None:
+        self.add("schemas/fixtures/ghost/v1/valid/x.json", {})
+        self.assert_finding("fixtures-orphan", "schemas/fixtures/ghost/v1/valid/x.json")
+
+    def test_fixture_for_other_major_is_orphan(self) -> None:
+        self.good_repo()
+        self.fixture("valid", "x", {"a": 1}, major=2)
+        self.assert_finding("fixtures-orphan", "schemas/fixtures/demo/v2/valid/x.json")
+
+    def test_fixture_unparseable(self) -> None:
+        self.good_repo()
+        self.fixture("valid", "broken", "{ nope")
+        self.assert_finding("fixture-unparseable", "schemas/fixtures/demo/v1/valid/broken.json")
+
+    def test_valid_fixture_rejected(self) -> None:
+        self.good_repo()
+        self.fixture("valid", "bad", {"a": "text"})
+        self.assert_finding("fixture-valid-rejected", "schemas/fixtures/demo/v1/valid/bad.json")
+
+    def test_invalid_fixture_accepted(self) -> None:
+        self.good_repo()
+        self.fixture("invalid", "fine", {"a": 1})
+        self.assert_finding("fixture-invalid-accepted", "schemas/fixtures/demo/v1/invalid/fine.json")
+
+    def test_valid_fixtures_missing(self) -> None:
+        self.schema()
+        self.fixture("invalid", "no", {})
+        self.assert_finding("fixtures-valid-missing", "schemas/demo.v1.json")
+
+    def test_invalid_fixtures_missing(self) -> None:
+        self.schema()
+        self.fixture("valid", "ok", {"a": 1})
+        self.assert_finding("fixtures-invalid-missing", "schemas/demo.v1.json")
+
+    def test_common_schema_needs_no_fixtures(self) -> None:
+        self.add("schemas/common.v1.json", {"$schema": DIALECT, "$id": "common.v1.json", "$defs": {"n": {"type": "integer"}}})
+        proc = self.scan()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_other_files_with_common_prefix_need_fixtures(self) -> None:
+        self.add("schemas/common-extra.v1.json", {"$schema": DIALECT, "$id": "common-extra.v1.json"})
+        self.assert_finding("fixtures-valid-missing", "schemas/common-extra.v1.json")
+
+    def test_cross_file_ref_is_validated(self) -> None:
+        self.add("schemas/common.v1.json", {"$schema": DIALECT, "$id": "common.v1.json", "$defs": {"n": {"type": "integer"}}})
+        self.schema(properties={"a": {"$ref": "common.v1.json#/$defs/n"}})
+        self.fixture("valid", "ok", {"a": 1})
+        self.fixture("invalid", "no", {"a": "x"})
+        proc = self.scan()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_path_with_unsafe_characters_is_json_escaped(self) -> None:
+        self.add("schemas/bad\"name.json", {})
+        proc = self.scan()
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn('schemas: schema-name-invalid at "schemas/bad\\"name.json"', proc.stdout)
+
+    def test_findings_do_not_echo_file_content(self) -> None:
+        self.add("schemas/demo.v1.json", "{ SECRET-MARKER-123")
+        proc = self.scan()
+        self.assertEqual(proc.returncode, 1)
+        self.assertNotIn("SECRET-MARKER-123", proc.stdout + proc.stderr)
+
+    def test_reads_index_not_working_tree(self) -> None:
+        self.good_repo()
+        (self.repo / "schemas/fixtures/demo/v1/valid/ok.json").write_text('{"a": "text"}', encoding="utf-8")
+        proc = self.scan()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_untracked_files_are_ignored(self) -> None:
+        self.good_repo()
+        (self.repo / "schemas/Untracked_Name.json").write_text("{}", encoding="utf-8")
+        proc = self.scan()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_non_schema_files_are_ignored(self) -> None:
+        self.add("docs/Weird_Name.json", "{ not json")
+        proc = self.scan()
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_not_a_repository_is_environment_error(self) -> None:
+        with tempfile.TemporaryDirectory() as plain:
+            proc = self.scan(Path(plain))
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("schemas: ERROR", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_missing_git_is_environment_error(self) -> None:
+        env = {**ENV, "PATH": os.devnull}
+        proc = subprocess.run([sys.executable, "-I", str(SCRIPT), str(self.repo)], capture_output=True, text=True, env=env, check=False)
+        self.assertEqual(proc.returncode, 2)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_too_many_arguments_is_usage_error(self) -> None:
+        proc = self.scan(self.repo, "extra")
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("usage", proc.stderr)
+
+    def test_hostile_git_environment_does_not_redirect_the_scan(self) -> None:
+        self.good_repo()
+        other = Path(self._tmp.name) / "other"
+        other.mkdir()
+        run_git(other, "init", "-q")
+        env = {**ENV, "GIT_DIR": str(other / ".git"), "GIT_INDEX_FILE": str(other / "nonexistent-index")}
+        proc = subprocess.run([sys.executable, "-I", str(SCRIPT), str(self.repo)], capture_output=True, text=True, env=env, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("(3 files)", proc.stdout)
+
+    def test_deeply_nested_fixture_does_not_crash(self) -> None:
+        self.good_repo()
+        self.fixture("valid", "deep", "[" * 5000 + "]" * 5000)
+        proc = self.scan()
+        self.assertIn(proc.returncode, (1, 2))
+        self.assertNotIn("Traceback", proc.stderr)
+
+
+class RepositorySchemasTest(unittest.TestCase):
+    """The committed schemas pass the checker, and a second validator agrees."""
+
+    def test_repository_passes_the_checker(self) -> None:
+        proc = subprocess.run([sys.executable, "-I", str(SCRIPT), str(REPO)], capture_output=True, text=True, check=False, env=ENV)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def _fixtures(self) -> list[tuple[Path, bool]]:
+        out = []
+        for path in sorted((REPO / "schemas" / "fixtures").glob("*/v*/*/*.json")):
+            out.append((path, path.parent.name == "valid"))
+        return out
+
+    def test_fixtures_exist_for_every_non_common_schema(self) -> None:
+        names = {p.name.rsplit(".v", 1)[0] for p in (REPO / "schemas").glob("*.v*.json") if not p.name.startswith("common.")}
+        have = {p.parts[-4] for p, _ in self._fixtures()}
+        self.assertEqual(names, have)
+
+    @unittest.skipUnless(importlib.util.find_spec("jsonschema"), "NOT_RUN: jsonschema is not installed")
+    def test_jsonschema_agrees_on_every_fixture(self) -> None:
+        import jsonschema
+        from referencing import Registry, Resource
+
+        docs = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (REPO / "schemas").glob("*.v*.json")}
+        registry = Registry().with_resources([(name, Resource.from_contents(doc)) for name, doc in docs.items()])
+        checked = 0
+        for path, expect_valid in self._fixtures():
+            name, major = path.parts[-4], path.parts[-3]
+            schema = docs[f"{name}.{major}.json"]
+            validator = jsonschema.Draft202012Validator(schema, registry=registry)
+            got = validator.is_valid(json.loads(path.read_text(encoding="utf-8")))
+            self.assertEqual(got, expect_valid, f"{path.relative_to(REPO)}: jsonschema says {got}")
+            checked += 1
+        self.assertGreater(checked, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
