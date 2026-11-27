@@ -21,9 +21,11 @@ A run that executed zero tests verifies nothing.
 - A wider selection costs build and run time.
 ## Required evidence
 - [observed] runner, version, arguments and exit status {fields: exit}
-- [observed] parsed executed, passed and failed counts {fields: ran, passed, failed}
+- [observed] whether any result line was printed, 1 or 0 {fields: counts_found}
+- [observed] executed, passed and failed counts summed over every result line, ignored tests excluded {fields: ran, passed, failed}
 ## Verification
 - tool or parser error -> ERROR
+- counts_found = 0 -> ERROR
 - ran = 0 -> EMPTY_SELECTION
 - ran > 0 and failed = 0 and exit = 0 -> PASS
 - ran > 0 and (failed > 0 or exit != 0) -> FAIL

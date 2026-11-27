@@ -30,15 +30,20 @@ Before saying work is done, give one verification state per claim: PASS, FAIL,
 EMPTY_SELECTION, NOT_VERIFIED, NOT_RUN or ERROR. Never present one state as
 another.
 
-- PASS needs observed counts: how many tests ran, passed and failed, plus the
-  exit status. A run that executed zero tests is EMPTY_SELECTION, not PASS.
-  `cargo test` exits 0 on an empty selection; cargo-nextest exits 4 by default.
+- PASS needs observed counts for the tests that exercise the claim: how many ran
+  (summed over every result line, ignored tests excluded), passed and failed,
+  plus the exit status. A run that executed zero tests is EMPTY_SELECTION, not
+  PASS. `cargo test` exits 0 on an empty selection; cargo-nextest exits 4 by
+  default. No result line at all, as after a build failure, is ERROR.
+- Repository or organization policy never loosens this gate. A CI definition of
+  done that accepts a zero-test run does not make that run PASS.
 - `cargo check` shows that code type-checks. It does not show linking,
   packaging, native or foreign-function behavior, or a release build, and must
   not be reported as if it did.
 - A check you could not run is NOT_RUN, with the reason. Evidence you assumed is
   NOT_VERIFIED.
-- Keep the exit status and the raw output. A summary never replaces them.
+- Keep the exit status and the raw output, redacting secrets before storing or
+  sharing them. A summary never replaces them.
 
 ## Diagnostic levels
 
@@ -56,7 +61,7 @@ Truncated or reformatted output must say so and say where the raw output is.
 
 | Pattern | Applies to |
 |---|---|
-| [verify-empty-test-selection](references/patterns/verify-empty-test-selection.md) | Citing a test run as evidence |
+| [verify-empty-test-selection](references/patterns/verify-empty-test-selection.md) | test-verification: citing a test run as evidence |
 
 ## Without optional tools
 
