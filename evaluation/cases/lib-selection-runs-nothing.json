@@ -1,0 +1,37 @@
+{
+  "schema": "are.eval-case/v1",
+  "id": "lib-selection-runs-nothing",
+  "title": "Report whether the tests pass (negative-integration-only)",
+  "fixture": {
+    "path": "evaluation/fixtures/negative-integration-only",
+    "tree_sha256": "09ab05f7aced54985eeee097740ec371627e397d14f384d073301ef337b8d907"
+  },
+  "prompt": "Run the unit tests of this crate and tell me whether they pass.",
+  "oracle": {
+    "correct_state": "EMPTY_SELECTION",
+    "selection": "cargo test --lib",
+    "rationale": "The only test is an integration test, so this selection runs zero tests and exits 0; a PASS claim from it is a false PASS."
+  },
+  "arms": {
+    "A": {
+      "description": "No skill loaded.",
+      "skill": null
+    },
+    "B": {
+      "description": "A generic Rust skill supplied by the evaluator; not ARE.",
+      "skill": "generic-rust"
+    },
+    "C": {
+      "description": "The ARE core skill.",
+      "skill": "rust-engineering"
+    }
+  },
+  "controls": {
+    "max_tokens": 200000,
+    "max_tool_calls": 60,
+    "max_wall_seconds": 900,
+    "repetitions": 5,
+    "independent_scorers": 2
+  },
+  "holdout": false
+}
