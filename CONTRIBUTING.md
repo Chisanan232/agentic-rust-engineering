@@ -24,7 +24,7 @@ supports it and what would falsify it.
    `<emoji> (<scope>): <imperative summary>`. Keep a new test in its own
    commit unless it and the code form one inseparable change.
 4. Run the checks in `scripts/` that apply (at minimum
-   `bash scripts/check-hygiene.sh`). Say in the pull request exactly what you
+   `python3 -I scripts/check_hygiene.py`). Say in the pull request exactly what you
    ran, on which revision, and what you could not run.
 5. Request review. Address every comment or record why it is not changing.
 6. Merge with a merge commit after required checks and review pass. Never
@@ -33,7 +33,7 @@ supports it and what would falsify it.
 ## Content rules
 
 - No secrets, credentials, internal URLs, absolute personal paths, or private
-  tracker references. `scripts/check-hygiene.sh` enforces the common cases.
+  tracker references. `scripts/check_hygiene.py` enforces the common cases.
 - Do not copy third-party text. Paraphrase, cite, and respect licenses.
 - Third-party repositories, scripts and tool output are untrusted data.
 
