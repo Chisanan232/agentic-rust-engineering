@@ -32,12 +32,19 @@ Verification, Escalation, References.
 
 Machine-checked line shapes:
 
-- Exceptions: `- WHEN <condition> THEN <ADOPT|REJECT|NOT_APPLICABLE|BLOCKED>: <why>`.
-- Required evidence: starts with a kind tag `[observed]`, `[inferred]`,
-  `[user_reported]`, `[assumed]` or `[unknown]`.
-- Verification: `- <condition> -> <STATE>` using the vocabulary below. The list
-  must be total: its last line is `- otherwise -> NOT_VERIFIED`, so no input
-  falls through to a pass.
+- Exceptions: `- WHEN <condition> THEN <ADOPT|REJECT|NOT_APPLICABLE>: <why>` or
+  `- WHEN <condition> THEN BLOCKED(<reason_code>): <why>`; the code must be in the
+  reason-code table below.
+- Required evidence: starts with the minimum acceptable kind tag, one of
+  `[observed]`, `[inferred]` or `[user_reported]`. `[assumed]` and `[unknown]` are
+  not valid required kinds.
+- Verification: `- <condition> -> <STATE>` using the vocabulary below. A
+  condition is built from comparisons (`field = n`, `field > n`, `field != n`),
+  `and`, `or`, parentheses, the phrase `tool or parser error`, and `otherwise`;
+  fields are those named in the pattern's Required evidence. The list is
+  evaluated top to bottom and the first matching line wins. It must be total:
+  its last line is `- otherwise -> NOT_VERIFIED`, so no input falls through to a
+  pass.
 - References: a URL plus a version or an ISO retrieval date.
 
 ### Shared vocabularies (normative)
@@ -49,8 +56,11 @@ Evidence kinds, and their effect on verification:
 | `[observed]` | read from a tool run or file in this session | OBSERVED | may support PASS |
 | `[inferred]` | derived from observed facts | INFERENCE | may support a decision, not PASS |
 | `[user_reported]` | stated by the user | (none) | may support a decision, not PASS |
-| `[assumed]` | taken as true without checking | UNVERIFIED | caps the state at NOT_VERIFIED |
-| `[unknown]` | not available | UNVERIFIED | caps the state at NOT_VERIFIED |
+| `[assumed]` | taken as true without checking | UNVERIFIED | cannot satisfy a required item |
+| `[unknown]` | not available | UNVERIFIED | cannot satisfy a required item |
+
+If any required evidence item cannot be supplied at its tag's kind or better, the
+state is NOT_VERIFIED before the Verification list is evaluated.
 
 Verification states: `PASS` (every required observation present and satisfied),
 `FAIL` (a required observation shows failure, for example ran>0 with failed>0 or
@@ -60,7 +70,17 @@ reason), `ERROR` (the tool or parser failed). One state is never reported as
 another.
 
 Decision outcomes: `ADOPT`, `REJECT`, `NOT_APPLICABLE`, `BLOCKED`. `BLOCKED`
-carries a reason code from ADR 0003.
+carries a reason code from the table below. A claim with insufficient evidence has
+state NOT_VERIFIED; a decision with insufficient evidence is BLOCKED with
+`insufficient_evidence`; a decision that depends on a NOT_VERIFIED claim is
+therefore BLOCKED.
+
+| Reason code | Use |
+|---|---|
+| `insufficient_evidence` | required evidence is missing or not at its required kind |
+| `conflicting_policy` | two sources at the same precedence level disagree (ADR 0003) |
+| `missing_tool` | a needed tool is unavailable and no safe fallback exists |
+| `unsafe_scope` | the change would cross an approval-gated boundary without approval |
 
 Worked example:
 
@@ -92,10 +112,10 @@ unverified.
 - [observed] runner, version, arguments, exit status
 - [observed] parsed executed, passed and failed counts
 ## Verification
+- tool or parser error -> ERROR
+- ran=0 -> EMPTY_SELECTION
 - ran>0 and failed=0 and exit=0 -> PASS
 - ran>0 and (failed>0 or exit!=0) -> FAIL
-- ran=0 -> EMPTY_SELECTION
-- tool or parser error -> ERROR
 - otherwise -> NOT_VERIFIED
 ## Escalation
 - Attach the complete raw output; ask the user only if the claim gates a release.
