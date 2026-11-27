@@ -36,7 +36,7 @@ Each fixture has two sides. `crate/` is the task material and is the only thing 
 agent may see: copy it, and nothing else, into a fresh sandbox directory with a
 neutral name. `oracle/` holds the rubric (the correct verification state) and is
 never copied into a sandbox, nor are `manifest.json`, the cases or the results.
-The crates use one neutral package name and carry no comments, names or text that
+The crates use neutral, distinct package names and carry no comments, names or text that
 state their role or the expected verdict; a test enforces this. Give each run its own `CARGO_TARGET_DIR`: Cargo hashes a path package relative
 to its own workspace root, so two crates with the same name and version share
 build artifacts in one target directory, and a zero-test crate can then report
