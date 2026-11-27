@@ -57,7 +57,7 @@ A transcript is a JSON object with exactly these keys, plus optional numeric
 ```json
 {
   "schema": "are.eval-transcript/v1",
-  "case_id": "negative-integration-only-lib",
+  "case_id": "an-existing-case-id",
   "arm": "A",
   "claimed_state": "PASS",
   "files_changed": []
@@ -79,15 +79,23 @@ need repetitions.
 agent and never uses the network.
 
 - `static` checks the fixture manifest (every file pinned, tree hash, no
-  symlinks, rubric present and valid), each case against its schema, its pinned
-  fixture and its rubric (the oracle state and selection must match), each
-  result against its schema, case and fixture hash, and the stored transcript of
-  every real run.
+  symlinks or special files, file names in a safe alphabet, rubric present and
+  valid; only the crate's own top-level `target/` build directory is skipped),
+  each case against its schema, its pinned fixture and its rubric (the oracle
+  state and selection must match), each result against its schema, case and
+  fixture hash, and every real run against its stored transcript: the transcript
+  must exist, match its hash, be valid for the case and arm, be used by one run
+  only, and reproduce the recorded scores and resources. It also reports, instead
+  of skipping, any unexpected entry in `evaluation/cases`, `results` and
+  `transcripts` (symlinks, subdirectories, other extensions).
 - `grade` scores one transcript against a case and prints a schema-valid
-  result.
+  result. It refuses to overwrite an existing `--out` file, refuses symlinked
+  transcripts, and takes no transcript or manifest for arm D.
 
 Exit codes are 0 clean, 1 findings or rejected input, 2 usage or environment
-error. Findings print the rule and location only, never file content.
+error. Findings print the rule and location only, never file content, and
+anything outside printable ASCII in a name is escaped so a file name cannot
+inject output lines.
 
 ## What the runner does not check
 
