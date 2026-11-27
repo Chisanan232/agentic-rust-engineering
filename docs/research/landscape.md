@@ -36,7 +36,7 @@ All pins are default-branch commit SHAs at survey time.
 | huiali/rust-skills | 947bf77509d9b421035037e983da6662d08cbb8e | MIT / yes | 2026-02-09 | Large mixed-language skill set |
 | udapy/rust-agentic-skills | 447eee0e2380c593bfcd14f91211524a57a8db92 | MIT / yes | 2026-02-12 | Small skills with helper scripts |
 | actionbook/rust-skills | 5c40d3ad785193231b7d0dbfb8e1eb447e5edd94 | none / no file (README badge only) | 2026-08-23 | Layered mental-model skills |
-| mohitmishra786/low-level-dev-skills | 18f29518a47fda070e6ec1268cb577692fae9a10 | MIT / API | 2026-11-20 | Broad low-level suite, about 15 Rust-relevant |
+| mohitmishra786/low-level-dev-skills | 18f29518a47fda070e6ec1268cb577692fae9a10 | MIT / yes | 2026-11-20 | Broad low-level suite, about 15 Rust-relevant |
 | Betreazen/rust-knowledge-skill | c4a2617a3f40ec3a03b7faa646bd88764ca002fe | MIT / yes | 2026-10-21 | Toolchain and performance references |
 | anthropics/skills | e4bb5d960d87126ff3b3a8af1a104b7db67560ba | none in API (per-skill terms UNVERIFIED) | 2026-11-16 | Official collection, no Rust content observed |
 | openai/skills | 49f948faa9258a0c61caceaf225e179651397431 | none in API (UNVERIFIED) | 2026-10-28 | Official collection, no Rust content observed |
@@ -49,7 +49,7 @@ Rust-specific and were not inspected in depth.
 
 | Project | Shape | Utilities that act on a user project | Eval evidence | Multi-agent content |
 |---|---|---|---|---|
-| apollo skill | 94-line entrypoint, 9 chapters, `allowed-tools` limited to cargo tooling | none | none observed | none |
+| apollo skill | 94-line entrypoint, 9 chapters, `allowed-tools` restricts Bash to cargo, rustc, rustfmt and clippy | none | none observed | none |
 | leonardomso | 423-line index (~38 KB), 268 rule files, 26 categories | none (maintainer-side compile checks of rule examples in CI) | none behavioural | none |
 | BeautifulRust | 3 skills (write, review, port), best-practices body 511 lines | clippy lint config, an optional server (not inspected) | 8-task, two-agent, with/without, blind-graded benchmark, author-run | none |
 | blazing-rust | 57-line entrypoint, 1 reference | none | 4 tasks, 27 checks, 3 models, author-run single runs | none |
