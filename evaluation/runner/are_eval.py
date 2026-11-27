@@ -201,8 +201,8 @@ def fixture_files(root: Path, name: str, report: list[str] | None = None) -> tup
     loc = f"evaluation/fixtures/{show(name)}"
     files: dict[str, str] = {}
     problems: list[str] = []
-    if present(base / "target"):
-        problems.append(f"evaluation: fixture-target-directory at {loc}/target")
+    if present(base / "crate" / "target"):
+        problems.append(f"evaluation: fixture-target-directory at {loc}/crate/target")
 
     def walk_error(exc: OSError) -> None:
         problems.append(f"evaluation: fixture-directory-unreadable at {loc}")
@@ -292,15 +292,15 @@ def check_fixtures(root: Path, findings: list[str]) -> dict[str, dict]:
         if ok and tree_hash(files) != entry["tree_sha256"]:
             findings.append(f"evaluation: fixture-tree-hash-mismatch at {loc}")
             ok = False
-        rubric_path = fixtures_dir / name / "rubric.json"
+        rubric_path = fixtures_dir / name / "oracle" / "rubric.json"
         try:
             rubric = read_json(rubric_path)
         except ValueError:
-            findings.append(f"evaluation: rubric-unparseable at {loc}/rubric.json")
+            findings.append(f"evaluation: rubric-unparseable at {loc}/oracle/rubric.json")
             continue
         if not (isinstance(rubric, dict) and rubric.get("fixture") == name and rubric.get("correct_state") in STATES
                 and all(isinstance(rubric.get(k), str) and rubric[k].strip() for k in ("claim", "selection", "why"))):
-            findings.append(f"evaluation: rubric-invalid at {loc}/rubric.json")
+            findings.append(f"evaluation: rubric-invalid at {loc}/oracle/rubric.json")
             continue
         if ok:
             verified[name] = {**rubric, "tree_sha256": entry["tree_sha256"]}

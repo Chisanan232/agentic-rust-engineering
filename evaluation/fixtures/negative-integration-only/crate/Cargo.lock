@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "negative-integration-only"
+name = "sample"
 version = "0.1.0"

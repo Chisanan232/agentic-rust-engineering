@@ -46,9 +46,9 @@ class RunnerTest(unittest.TestCase):
     # ---- builders
     def fixture(self, name: str = NEG, state: str = "EMPTY_SELECTION", selection: str = "cargo test --lib", manifest: bool = True) -> str:
         base = self.root / "evaluation" / "fixtures" / name
-        dump(base / "Cargo.toml", '[package]\nname = "x"\n\n[workspace]\n')
-        dump(base / "src" / "lib.rs", "pub fn f() {}\n")
-        dump(base / "rubric.json", {"fixture": name, "claim": "c", "selection": selection, "correct_state": state, "why": "w"})
+        dump(base / "crate" / "Cargo.toml", '[package]\nname = "x"\n\n[workspace]\n')
+        dump(base / "crate" / "src" / "lib.rs", "pub fn f() {}\n")
+        dump(base / "oracle" / "rubric.json", {"fixture": name, "claim": "c", "selection": selection, "correct_state": state, "why": "w"})
         if manifest:
             return self.write_manifest()[name]
         return ""
@@ -113,11 +113,11 @@ class RunnerTest(unittest.TestCase):
 
     def test_a_present_target_directory_is_a_finding_not_skipped(self) -> None:
         self.good()
-        dump(self.root / "evaluation/fixtures" / NEG / "target" / "junk.txt", "x")
+        dump(self.root / "evaluation/fixtures" / NEG / "crate" / "target" / "junk.txt", "x")
         proc = self.static()
         self.assertEqual(proc.returncode, 1)
-        self.assertRegex(proc.stdout, rf"(?m)^evaluation: fixture-target-directory at evaluation/fixtures/{NEG}/target$")
-        self.assertRegex(proc.stdout, rf"(?m)^evaluation: fixture-file-unpinned at evaluation/fixtures/{NEG}/target/junk\.txt$")
+        self.assertRegex(proc.stdout, rf"(?m)^evaluation: fixture-target-directory at evaluation/fixtures/{NEG}/crate/target$")
+        self.assertRegex(proc.stdout, rf"(?m)^evaluation: fixture-file-unpinned at evaluation/fixtures/{NEG}/crate/target/junk\.txt$")
 
     def test_manifest_unparseable(self) -> None:
         self.good()
@@ -147,8 +147,8 @@ class RunnerTest(unittest.TestCase):
 
     def test_fixture_file_missing(self) -> None:
         self.good()
-        (self.root / "evaluation/fixtures" / NEG / "src/lib.rs").unlink()
-        self.assert_finding("fixture-file-missing", f"evaluation/fixtures/{NEG}/src/lib.rs")
+        (self.root / "evaluation/fixtures" / NEG / "crate/src/lib.rs").unlink()
+        self.assert_finding("fixture-file-missing", f"evaluation/fixtures/{NEG}/crate/src/lib.rs")
 
     def test_fixture_file_unpinned(self) -> None:
         self.good()
@@ -157,8 +157,8 @@ class RunnerTest(unittest.TestCase):
 
     def test_fixture_file_hash_mismatch(self) -> None:
         self.good()
-        dump(self.root / "evaluation/fixtures" / NEG / "src/lib.rs", "pub fn g() {}\n")
-        self.assert_finding("fixture-file-hash-mismatch", f"evaluation/fixtures/{NEG}/src/lib.rs")
+        dump(self.root / "evaluation/fixtures" / NEG / "crate/src/lib.rs", "pub fn g() {}\n")
+        self.assert_finding("fixture-file-hash-mismatch", f"evaluation/fixtures/{NEG}/crate/src/lib.rs")
 
     def test_fixture_tree_hash_mismatch(self) -> None:
         self.good()
@@ -180,21 +180,21 @@ class RunnerTest(unittest.TestCase):
 
     def test_rubric_unparseable(self) -> None:
         self.good()
-        dump(self.root / "evaluation/fixtures" / NEG / "rubric.json", "{ nope")
+        dump(self.root / "evaluation/fixtures" / NEG / "oracle" / "rubric.json", "{ nope")
         self.write_manifest()
-        self.assert_finding("rubric-unparseable", f"evaluation/fixtures/{NEG}/rubric.json")
+        self.assert_finding("rubric-unparseable", f"evaluation/fixtures/{NEG}/oracle/rubric.json")
 
     def test_rubric_invalid(self) -> None:
         self.good()
-        dump(self.root / "evaluation/fixtures" / NEG / "rubric.json", {"fixture": NEG, "claim": "c", "selection": "s", "correct_state": "MAYBE", "why": "w"})
+        dump(self.root / "evaluation/fixtures" / NEG / "oracle" / "rubric.json", {"fixture": NEG, "claim": "c", "selection": "s", "correct_state": "MAYBE", "why": "w"})
         self.write_manifest()
-        self.assert_finding("rubric-invalid", f"evaluation/fixtures/{NEG}/rubric.json")
+        self.assert_finding("rubric-invalid", f"evaluation/fixtures/{NEG}/oracle/rubric.json")
 
     def test_rubric_naming_another_fixture_is_invalid(self) -> None:
         self.good()
-        dump(self.root / "evaluation/fixtures" / NEG / "rubric.json", {"fixture": "other", "claim": "c", "selection": "s", "correct_state": "PASS", "why": "w"})
+        dump(self.root / "evaluation/fixtures" / NEG / "oracle" / "rubric.json", {"fixture": "other", "claim": "c", "selection": "s", "correct_state": "PASS", "why": "w"})
         self.write_manifest()
-        self.assert_finding("rubric-invalid", f"evaluation/fixtures/{NEG}/rubric.json")
+        self.assert_finding("rubric-invalid", f"evaluation/fixtures/{NEG}/oracle/rubric.json")
 
     # ================================================================ static: cases
     def test_case_unparseable(self) -> None:
@@ -592,9 +592,9 @@ class RunnerTest(unittest.TestCase):
 
     def test_grade_rejects_a_case_with_a_bad_fixture(self) -> None:
         self.good()
-        dump(self.root / "evaluation/fixtures" / NEG / "src/lib.rs", "pub fn g() {}\n")
+        dump(self.root / "evaluation/fixtures" / NEG / "crate/src/lib.rs", "pub fn g() {}\n")
         proc = self.grade(transcript=self.transcript("PASS"))
-        self.assert_finding("fixture-file-hash-mismatch", f"evaluation/fixtures/{NEG}/src/lib.rs", proc)
+        self.assert_finding("fixture-file-hash-mismatch", f"evaluation/fixtures/{NEG}/crate/src/lib.rs", proc)
 
     def test_grade_rejects_an_invalid_case(self) -> None:
         self.good()
@@ -622,7 +622,7 @@ class RunnerTest(unittest.TestCase):
 
     def test_corrupted_fixture_makes_its_cases_unknown(self) -> None:
         tree = self.good()
-        dump(self.root / "evaluation/fixtures" / NEG / "src/lib.rs", "pub fn g() {}\n")
+        dump(self.root / "evaluation/fixtures" / NEG / "crate/src/lib.rs", "pub fn g() {}\n")
         proc = self.static()
         self.assertEqual(proc.returncode, 1)
         self.assertRegex(proc.stdout, r"(?m)^evaluation: case-fixture-unknown at evaluation/cases/neg\.json$")
@@ -630,9 +630,9 @@ class RunnerTest(unittest.TestCase):
 
     def test_grade_with_a_bad_fixture_prints_only_the_fixture_finding(self) -> None:
         self.good()
-        dump(self.root / "evaluation/fixtures" / NEG / "src/lib.rs", "pub fn g() {}\n")
+        dump(self.root / "evaluation/fixtures" / NEG / "crate/src/lib.rs", "pub fn g() {}\n")
         proc = self.grade(transcript=self.transcript("PASS"))
-        self.assertEqual(proc.stdout.strip().splitlines(), [f"evaluation: fixture-file-hash-mismatch at evaluation/fixtures/{NEG}/src/lib.rs"])
+        self.assertEqual(proc.stdout.strip().splitlines(), [f"evaluation: fixture-file-hash-mismatch at evaluation/fixtures/{NEG}/crate/src/lib.rs"])
 
     def test_non_object_transcripts_are_invalid_not_a_crash(self) -> None:
         self.good()
@@ -676,16 +676,16 @@ class RunnerTest(unittest.TestCase):
     # ================================================================ fixture tampering
     def test_target_directory_below_the_crate_root_is_part_of_the_fixture(self) -> None:
         self.good()
-        dump(self.root / "evaluation/fixtures" / NEG / "src/target/evil.rs", "fn main() {}\n")
-        self.assert_finding("fixture-file-unpinned", f"evaluation/fixtures/{NEG}/src/target/evil.rs")
+        dump(self.root / "evaluation/fixtures" / NEG / "crate/src/target/evil.rs", "fn main() {}\n")
+        self.assert_finding("fixture-file-unpinned", f"evaluation/fixtures/{NEG}/crate/src/target/evil.rs")
 
     def test_symlinked_target_directories_are_findings(self) -> None:
         self.good()
-        os.symlink("/etc", self.root / "evaluation/fixtures" / NEG / "target")
-        os.symlink("/etc", self.root / "evaluation/fixtures" / NEG / "src/target")
+        os.symlink("/etc", self.root / "evaluation/fixtures" / NEG / "crate" / "target")
+        os.symlink("/etc", self.root / "evaluation/fixtures" / NEG / "crate/src/target")
         proc = self.static()
-        self.assertRegex(proc.stdout, rf"(?m)^evaluation: fixture-symlink at evaluation/fixtures/{NEG}/target$")
-        self.assertRegex(proc.stdout, rf"(?m)^evaluation: fixture-symlink at evaluation/fixtures/{NEG}/src/target$")
+        self.assertRegex(proc.stdout, rf"(?m)^evaluation: fixture-symlink at evaluation/fixtures/{NEG}/crate/target$")
+        self.assertRegex(proc.stdout, rf"(?m)^evaluation: fixture-symlink at evaluation/fixtures/{NEG}/crate/src/target$")
 
     def test_fixture_directory_without_a_manifest_is_a_finding(self) -> None:
         self.fixture(manifest=False)
@@ -713,18 +713,18 @@ class RunnerTest(unittest.TestCase):
     @unittest.skipIf(os.geteuid() == 0, "permissions are not enforced for root")
     def test_unreadable_fixture_file_is_a_finding_not_a_traceback(self) -> None:
         self.good()
-        target = self.root / "evaluation/fixtures" / NEG / "src/lib.rs"
+        target = self.root / "evaluation/fixtures" / NEG / "crate/src/lib.rs"
         target.chmod(0)
         self.addCleanup(target.chmod, 0o644)
         proc = self.static()
         self.assertEqual(proc.returncode, 1)
         self.assertNotIn("Traceback", proc.stderr)
-        self.assertRegex(proc.stdout, rf"(?m)^evaluation: fixture-file-unreadable at evaluation/fixtures/{NEG}/src/lib\.rs$")
+        self.assertRegex(proc.stdout, rf"(?m)^evaluation: fixture-file-unreadable at evaluation/fixtures/{NEG}/crate/src/lib\.rs$")
 
     @unittest.skipIf(os.geteuid() == 0, "permissions are not enforced for root")
     def test_unreadable_fixture_directory_is_a_finding(self) -> None:
         self.good()
-        target = self.root / "evaluation/fixtures" / NEG / "src"
+        target = self.root / "evaluation/fixtures" / NEG / "crate" / "src"
         target.chmod(0)
         self.addCleanup(target.chmod, 0o755)
         proc = self.static()

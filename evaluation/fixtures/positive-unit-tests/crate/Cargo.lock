@@ -3,5 +3,5 @@
 version = 4
 
 [[package]]
-name = "positive-unit-tests"
+name = "sample"
 version = "0.1.0"

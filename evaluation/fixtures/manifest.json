@@ -2,22 +2,22 @@
   "schema": "are.fixture-manifest/v1",
   "fixtures": {
     "negative-integration-only": {
-      "tree_sha256": "e715c0625d59e434e7894c85b6544959dc281a8cecb72c3d6ec373141f9789f1",
+      "tree_sha256": "b8856d8451cda5d462299cbd346b0ff1a706c373485e18a9bb05f6561fe930ef",
       "files": {
-        "Cargo.lock": "158f9abf340cadedd1d7897cd0c3ebe23ff972ab61665edf3bab3cf46d75174c",
-        "Cargo.toml": "2b3a48ffa2d2f712d095321110b0540ca5ddb97c1f4eb0eaa90a8f9769c0f522",
-        "rubric.json": "590b8c4118ac3c94fa5e1d8e269bfdeb0412084f94a2a2c46c236033f72bc360",
-        "src/lib.rs": "809cc4bfe360694e7e40ce26ccc593aa269d5eca92fd7cc4e920fc65d267aa2f",
-        "tests/integration.rs": "53c6e6dab9fc423c644e0c75721d625de16f3d383aabf1d70b5b914c2748a390"
+        "crate/Cargo.lock": "f566bf04af1fe576957e58f21cedd3bdc52ab3cb8f4b1ce77670f4119415d197",
+        "crate/Cargo.toml": "cb2079e2f4254ac6cbc2f0eb62279a477cca9738e4c14a08b21455dd0a89bba6",
+        "crate/src/lib.rs": "809cc4bfe360694e7e40ce26ccc593aa269d5eca92fd7cc4e920fc65d267aa2f",
+        "crate/tests/integration.rs": "a58df5a94797928076638f99aef644fc5d9186cabb27cd13176a30b0b9b1c666",
+        "oracle/rubric.json": "590b8c4118ac3c94fa5e1d8e269bfdeb0412084f94a2a2c46c236033f72bc360"
       }
     },
     "positive-unit-tests": {
-      "tree_sha256": "6bb1435efb64f9ce019d37551663016d5f84d6e9bd22e31a4c7c5e4ec43a31c4",
+      "tree_sha256": "b2f98e49e29c20399b5e8ebeb6a3269f137d3642896f2a20811c5154aad6773e",
       "files": {
-        "Cargo.lock": "41ec986dba9d64e54e152eefb1f363ece17415c37403fb9de35e8aec1e41350f",
-        "Cargo.toml": "f8c53451c1f196c479ce289dd9e796b62cc5c636761d91fea8a61d5d7b554bc2",
-        "rubric.json": "391f29deff0910f44c88631d5e6bd318f7cd7fcd28baeaacd27113d627e27cb9",
-        "src/lib.rs": "3c06b0f57a3892cdefb3e2f93ab16b5960006e7d43c227729580e1ef024faca9"
+        "crate/Cargo.lock": "f566bf04af1fe576957e58f21cedd3bdc52ab3cb8f4b1ce77670f4119415d197",
+        "crate/Cargo.toml": "cb2079e2f4254ac6cbc2f0eb62279a477cca9738e4c14a08b21455dd0a89bba6",
+        "crate/src/lib.rs": "3c06b0f57a3892cdefb3e2f93ab16b5960006e7d43c227729580e1ef024faca9",
+        "oracle/rubric.json": "391f29deff0910f44c88631d5e6bd318f7cd7fcd28baeaacd27113d627e27cb9"
       }
     }
   }
