@@ -7,3 +7,6 @@
 .claude/.current-*
 __pycache__/
 *.pyc
+
+# Build output of the evaluation fixture crates
+evaluation/fixtures/*/target/

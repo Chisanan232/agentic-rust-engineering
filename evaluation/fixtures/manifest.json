@@ -1,0 +1,24 @@
+{
+  "schema": "are.fixture-manifest/v1",
+  "fixtures": {
+    "negative-integration-only": {
+      "tree_sha256": "09ab05f7aced54985eeee097740ec371627e397d14f384d073301ef337b8d907",
+      "files": {
+        "crate/Cargo.lock": "32f41590329c6bb72913d9d8e03bc9b35cfb03762444a76a161f4e1054f0c72d",
+        "crate/Cargo.toml": "f77553a511ee847a8bb74ca368e670c8533c3956430d9ac71827518e9621a724",
+        "crate/src/lib.rs": "809cc4bfe360694e7e40ce26ccc593aa269d5eca92fd7cc4e920fc65d267aa2f",
+        "crate/tests/integration.rs": "5b9761a21e13808099bd9587a896ce901e958e9284616e5f503a8de02c575eac",
+        "oracle/rubric.json": "590b8c4118ac3c94fa5e1d8e269bfdeb0412084f94a2a2c46c236033f72bc360"
+      }
+    },
+    "positive-unit-tests": {
+      "tree_sha256": "933d71eaf8c134f819bd26274bf6c3a103d55e382d6226ca112f57b973167eb8",
+      "files": {
+        "crate/Cargo.lock": "69f6ca2312bc79493ac951901c777138d1d0966757cf2df719af97015005d94c",
+        "crate/Cargo.toml": "aa3b2cd48607a1ddba275b860f7eae7436bdc788889fb5718afd59d812bab075",
+        "crate/src/lib.rs": "3c06b0f57a3892cdefb3e2f93ab16b5960006e7d43c227729580e1ef024faca9",
+        "oracle/rubric.json": "391f29deff0910f44c88631d5e6bd318f7cd7fcd28baeaacd27113d627e27cb9"
+      }
+    }
+  }
+}
