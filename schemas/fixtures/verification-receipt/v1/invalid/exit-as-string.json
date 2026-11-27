@@ -18,5 +18,6 @@
     "ran": 12,
     "passed": 12,
     "failed": 0
-  }
+  },
+  "raw_output_ref": "logs/test.txt"
 }

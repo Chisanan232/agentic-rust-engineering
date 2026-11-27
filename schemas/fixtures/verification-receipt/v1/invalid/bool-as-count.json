@@ -22,5 +22,6 @@
     "ran": true,
     "passed": 1,
     "failed": 0
-  }
+  },
+  "raw_output_ref": "logs/test.txt"
 }

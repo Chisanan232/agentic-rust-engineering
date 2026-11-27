@@ -1,0 +1,18 @@
+{
+  "schema": "are.verification-receipt/v1",
+  "claim": "Unit tests for the parser pass",
+  "state": "EMPTY_SELECTION",
+  "evidence": [
+    {
+      "kind": "observed",
+      "text": "runner output captured"
+    }
+  ],
+  "unverified_scope": [],
+  "counts": {
+    "ran": 0,
+    "passed": 0,
+    "failed": 0
+  },
+  "reason": "filter matched no tests"
+}

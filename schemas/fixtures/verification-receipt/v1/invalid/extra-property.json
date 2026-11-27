@@ -23,5 +23,6 @@
     "passed": 12,
     "failed": 0
   },
-  "verdict": "ok"
+  "verdict": "ok",
+  "raw_output_ref": "logs/test.txt"
 }

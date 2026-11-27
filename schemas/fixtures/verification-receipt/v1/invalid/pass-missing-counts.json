@@ -17,5 +17,6 @@
       "--lib"
     ],
     "exit": 0
-  }
+  },
+  "raw_output_ref": "logs/test.txt"
 }
