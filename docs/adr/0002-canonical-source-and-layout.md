@@ -1,16 +1,23 @@
 # ADR 0002: Canonical source, repository-as-plugin and drift checks
 
-Status: accepted for M0. Several host discovery facts are UNVERIFIED (below).
+Status: provisional. Accepted for M0 implementation; confirmed only after the
+probes below. Several host discovery facts are UNVERIFIED.
 
 ## Context
 
 Skills must reach Claude Code and Codex without maintaining parallel copies.
-Per the official documentation fetched on 2026-11-27: both hosts read
+Per official documentation retrieved 2026-11-27: both hosts read
 `skills/<name>/SKILL.md` at a plugin root; Codex documents `.agents/skills` for
 direct discovery; Claude Code documents `.claude/skills` and plugins. Committed
 copies in a host's discovery directory would make the skill fire while
 contributors edit it and would contaminate evaluation arms run inside the
 checkout.
+
+Sources: https://agentskills.io/specification,
+https://code.claude.com/docs/en/skills,
+https://code.claude.com/docs/en/plugins-reference,
+https://developers.openai.com/codex/plugins/build,
+https://learn.chatgpt.com/docs/build-skills.
 
 ## Decision
 
@@ -30,6 +37,12 @@ arrive with the adapter work, not before. No `.claude/skills`, `.agents/skills`
 or `.codex` directory is committed. Users who copy skills manually do so
 themselves; that path is documented with the adapters.
 
+Tradeoff: Codex's documented repository marketplace path is
+`.agents/plugins/marketplace.json`, which this ban also blocks. M0 relies on the
+Claude-compatible marketplace file, which the Codex documentation ties to the
+desktop app. The adapter work decides whether to exempt `.agents/plugins/`; until
+then the ban stands.
+
 Accepted cost: the whole root is copied into a host's plugin cache, so fixtures
 ship to users. They are small inert text and a size cap is checked.
 
@@ -39,16 +52,26 @@ ship to users. They are small inert text and a size cap is checked.
 
 - a `SKILL.md` outside `skills/<name>/`;
 - a tracked `.claude/`, `.agents/` or `.codex/` directory;
-- a root `bin/`, `hooks/`, `agents/`, `commands/`, `monitors/`, `evals/`,
-  `.mcp.json` or `CLAUDE.md`. Claude Code treats several of these as live
-  components (for example `bin/` is added to the executable path), so with none
-  present nothing runs automatically;
+- a root entry outside an explicit allowlist (README, licenses, security,
+  contributing and changelog files, `.gitignore`, `.github/`, `.claude-plugin/`,
+  `plugin.json`, `skills/`, `schemas/`, `evaluation/`, `docs/`, `scripts/`).
+  An allowlist, not a denylist, because hosts add component locations over time
+  (observed in the plugin reference: `bin/`, `hooks/`, `agents/`, `commands/`,
+  `monitors/`, `.mcp.json`, `.lsp.json`, `output-styles/`, `themes/`,
+  `workflows/`, `settings.json`, any of which can run or load automatically).
+  Adding a root entry requires changing the checker and this ADR;
+- a plugin or marketplace manifest declaring any component key (`hooks`,
+  `mcpServers`, `lspServers`, `monitors`, `agents`, `commands`, `workflows`,
+  `outputStyles`, `themes`, `experimental`);
 - a front matter key outside `name`, `description`, `license`, `compatibility`,
-  `metadata` (some hosts reject other keys on upload);
-- any `allowed-tools` (see ADR 0003);
-- a `name` that does not match the specification pattern and its directory, or
-  a description over 1,024 characters;
-- a `SKILL.md` over its size budget;
+  `metadata` (claude.ai upload, the Skills API and the packaging script reject
+  other keys with a hard error; Claude Code ignores unknown keys);
+- any `allowed-tools` (see ADR 0003; this is project policy, the specification
+  permits the key);
+- a `name` that does not match the specification pattern and its directory, a
+  description over 1,024 characters (specification) or 600 characters (ADR 0001
+  budget);
+- a `SKILL.md` over 250 lines or 16 KiB (ADR 0001 budget);
 - a relative link that is broken or leaves the skill's directory;
 - once manifests exist: manifests disagreeing on name, version or description.
 
@@ -62,12 +85,18 @@ a skill named `probe-<nonce>` whose description holds a unique nonce, placed
 only at the location under test, a fresh session asked to list its skills and
 then given a trigger prompt. Record CLI version, OS, command and transcript hash.
 
-1. Whether Claude Code reads `.agents/skills`.
-2. Whether Claude Code follows symlinks for skills and inside the plugin cache.
-3. Whether the Codex CLI (the documentation only states the desktop app) reads
-   `.claude-plugin/marketplace.json`.
-4. Whether Codex accepts a `.claude-plugin/plugin.json` alone.
-5. How Codex treats optional front matter keys and its description limit.
+1. Whether Claude Code reads `.agents/skills`. Not stated in the pages read.
+2. Whether Claude Code follows symlinks inside the plugin cache. Documented for
+   personal and project skills; the documentation says plugin skills handle
+   symlinks differently.
+3. Whether the Codex CLI (the documentation names the desktop app) reads
+   `.claude-plugin/marketplace.json`. Documented: a root `plugin.json` with
+   `skills/` at the plugin root is the portable form, and Claude-compatible
+   manifests are accepted.
+4. Whether the Codex CLI accepts a `.claude-plugin/plugin.json` alone.
+5. How Codex treats optional front matter keys. Documented: `.agents/skills` is
+   scanned from the working directory up to the repository root and symlinked
+   skill folders are followed; no description maximum is stated.
 
 ## Alternatives considered
 
@@ -85,5 +114,8 @@ then given a trigger prompt. Record CLI version, OS, command and transcript hash
 
 ## What would falsify this
 
-- A probe shows a host cannot load the skill from the plugin layout, or the
-  manifests cannot be kept in agreement by the checker.
+- A nonce probe on Claude Code or the Codex CLI (record the CLI version) fails to
+  list the skill when it is loaded from the plugin layout.
+- The manifest consistency check reports disagreement between manifests on name,
+  version or description in more than 1 of the first 5 releases, which would show
+  two manifests cannot be kept in sync without generation.
