@@ -488,6 +488,13 @@ class RepositorySchemasTest(unittest.TestCase):
         ("properties", "reason", "minLength"): "pattern \\S already rejects the empty string",
         ("properties", "raw_output_ref", "minLength"): "pattern \\S already rejects the empty string",
     }
+    # Same rule for the common definitions the receipt depends on (keyed by def, then path).
+    COMMON_EQUIVALENT_DELETIONS = {
+        ("tool_invocation", "properties", "tool", "minLength"): "pattern \\S already rejects the empty string",
+        ("evidence_item", "properties", "text", "minLength"): "pattern \\S already rejects the empty string",
+    }
+    COMMON_DEFS_USED_BY_RECEIPT = ("evidence_item", "test_counts", "tool_invocation", "evidence_kind", "verification_state")
+    ANNOTATIONS = ("description", "title", "$comment")
 
     @staticmethod
     def _paths(node: object, prefix: tuple = ()):
@@ -541,6 +548,19 @@ class RepositorySchemasTest(unittest.TestCase):
             if self._fixtures_reject_or_accept_correctly(mutated):
                 unpinned.append("/".join(map(str, path)))
         self.assertEqual(unpinned, [], "keyword deletions no fixture notices")
+
+    def test_every_keyword_of_the_common_defs_the_receipt_uses_is_pinned(self) -> None:
+        """PASS rules are vacuous if `kind`, `passed` or `tool` may be absent, so these defs are pinned too."""
+        schemas = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (REPO / "schemas").glob("*.v*.json")}
+        defs = schemas["common.v1.json"]["$defs"]
+        unpinned = []
+        for path in self._paths(defs):
+            if path[0] not in self.COMMON_DEFS_USED_BY_RECEIPT or path[-1] in self.ANNOTATIONS or path in self.COMMON_EQUIVALENT_DELETIONS:
+                continue
+            common = {**schemas["common.v1.json"], "$defs": self._without(defs, path)}
+            if self._fixtures_reject_or_accept_correctly({**schemas, "common.v1.json": common}):
+                unpinned.append("/".join(map(str, path)))
+        self.assertEqual(unpinned, [], "common-definition deletions no fixture notices")
 
     def test_common_vocabularies_accept_and_reject(self) -> None:
         schemas = {"common.v1.json": json.loads((REPO / "schemas" / "common.v1.json").read_text(encoding="utf-8"))}
