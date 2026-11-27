@@ -5,3 +5,5 @@
 .env.*
 *.log
 .claude/.current-*
+__pycache__/
+*.pyc
