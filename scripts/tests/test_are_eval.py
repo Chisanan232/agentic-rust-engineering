@@ -748,6 +748,41 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(ev.tree_hash({"a": h1, "b": h2}), ev.tree_hash({ambiguous: h2}))  # why the guard is needed
         self.assertIsNone(ev.FIXTURE_NAME_RE.fullmatch(ambiguous))  # the guard rejects such a name
 
+    def test_one_transcript_cannot_back_runs_in_two_result_files(self) -> None:
+        tree = self.good()
+        run, _ = self.stored_real_run(tree)
+        self.result(tree, [run], file="a.json")
+        self.result(tree, [run], file="b.json")
+        self.assert_finding("result-transcript-reused", "evaluation/results/b.json#/runs/0")
+
+    def test_oversized_fixture_file_is_reported_not_hashed(self) -> None:
+        self.good()
+        (self.root / "evaluation/fixtures" / NEG / "big.bin").write_bytes(b"x" * 1_000_001)
+        self.assert_finding("fixture-file-unreadable", f"evaluation/fixtures/{NEG}/big.bin")
+
+    def test_data_directories_that_are_symlinks_or_files_are_findings(self) -> None:
+        self.good()
+        os.symlink(self.root / "evaluation/cases", self.root / "evaluation/results")
+        dump(self.root / "evaluation/transcripts", "not a directory")
+        proc = self.static()
+        self.assertRegex(proc.stdout, r"(?m)^evaluation: result-unexpected-entry at evaluation/results$")
+        self.assertRegex(proc.stdout, r"(?m)^evaluation: transcript-unexpected-entry at evaluation/transcripts$")
+
+    def test_fixtures_path_that_is_a_file_or_symlink_is_a_finding(self) -> None:
+        shutil.rmtree(self.root / "evaluation", ignore_errors=True)
+        dump(self.root / "evaluation/fixtures", "not a directory")
+        self.assert_finding("fixture-stray-entry", "evaluation/fixtures")
+
+    def test_empty_fixtures_directory_without_manifest_is_clean(self) -> None:
+        (self.root / "evaluation/fixtures").mkdir(parents=True)
+        self.assert_clean()
+
+    def test_timestamp_validator_rejects_non_strings_and_bad_dates(self) -> None:
+        self.assertTrue(ev.valid_timestamp("2026-11-27T10:00:00Z"))
+        for bad in (5, None, ["2026-11-27T10:00:00Z"], "2026-13-01T00:00:00Z", "2026-02-30T00:00:00Z", "2026-11-27T10:00:00", "2026-11-27T25:00:00Z"):
+            with self.subTest(bad):
+                self.assertFalse(ev.valid_timestamp(bad))
+
     # ================================================================ grade hardening
     def test_grade_refuses_to_overwrite_an_existing_output_file(self) -> None:
         self.good()
