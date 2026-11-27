@@ -66,6 +66,8 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [read-diagnostics-by-level](references/patterns/read-diagnostics-by-level.md) | build-diagnostics: a Cargo or rustc command failed or warned |
 | [redact-before-storing-output](references/patterns/redact-before-storing-output.md) | output-redaction: output will be stored, quoted or shared |
 | [retry-only-with-a-changed-cause](references/patterns/retry-only-with-a-changed-cause.md) | retry-policy: a failed command is about to be rerun |
+| [miri-evidence-is-not-soundness](references/patterns/miri-evidence-is-not-soundness.md) | unsafe-soundness: a claim says unsafe code is sound or Miri-checked |
+| [check-overflow-in-the-claimed-profile](references/patterns/check-overflow-in-the-claimed-profile.md) | overflow-profile: a result is cited for arithmetic overflow behavior |
 
 ## Without optional tools
 
