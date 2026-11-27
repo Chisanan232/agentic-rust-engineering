@@ -39,8 +39,9 @@ themselves; that path is documented with the adapters.
 
 Tradeoff: Codex's documented repository marketplace path is
 `.agents/plugins/marketplace.json`, which this ban also blocks. M0 relies on the
-Claude-compatible marketplace file, which the Codex documentation ties to the
-desktop app. The adapter work decides whether to exempt `.agents/plugins/`; until
+Claude-compatible marketplace file, which the Codex documentation lists as a
+legacy-compatible marketplace path; whether the Codex CLI reads it is UNVERIFIED
+(below). The adapter work decides whether to exempt `.agents/plugins/`; until
 then the ban stands.
 
 Accepted cost: the whole root is copied into a host's plugin cache, so fixtures
@@ -52,17 +53,25 @@ ship to users. They are small inert text and a size cap is checked.
 
 - a `SKILL.md` outside `skills/<name>/`;
 - a tracked `.claude/`, `.agents/` or `.codex/` directory;
-- a root entry outside an explicit allowlist (README, licenses, security,
-  contributing and changelog files, `.gitignore`, `.github/`, `.claude-plugin/`,
-  `plugin.json`, `skills/`, `schemas/`, `evaluation/`, `docs/`, `scripts/`).
-  An allowlist, not a denylist, because hosts add component locations over time
-  (observed in the plugin reference: `bin/`, `hooks/`, `agents/`, `commands/`,
-  `monitors/`, `.mcp.json`, `.lsp.json`, `output-styles/`, `themes/`,
-  `workflows/`, `settings.json`, any of which can run or load automatically).
-  Adding a root entry requires changing the checker and this ADR;
-- a plugin or marketplace manifest declaring any component key (`hooks`,
-  `mcpServers`, `lspServers`, `monitors`, `agents`, `commands`, `workflows`,
-  `outputStyles`, `themes`, `experimental`);
+- a root entry outside an explicit allowlist: `README.md`, `LICENSE-MIT`,
+  `LICENSE-APACHE`, `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`,
+  `.gitignore`, `.github/`, `.claude-plugin/`, `plugin.json`, `skills/`,
+  `schemas/`, `evaluation/`, `docs/`, `scripts/`. An allowlist, not a denylist,
+  because hosts add component locations over time (observed in the plugin
+  reference: `bin/`, `hooks/`, `agents/`, `commands/`, `monitors/`, `.mcp.json`,
+  `.lsp.json`, `output-styles/`, `themes/`, `workflows/`, any of which can run or
+  load automatically). Adding a root entry requires changing the checker and
+  this ADR;
+- a plugin or marketplace manifest key outside an allowlist. Plugin manifests:
+  `name`, `version`, `description`, `author`, `license`, `homepage`,
+  `repository`, `keywords`. Marketplace file: `name`, `owner`, `plugins`,
+  `description`; marketplace entries: `name`, `source`, `description`,
+  `version`, `author`, `license`, `homepage`, `repository`, `keywords`,
+  `category`. Everything else (including `skills`, `dependencies`, `channels`,
+  `hooks`, `mcpServers`, `lspServers`, `monitors`, `agents`, `commands`,
+  `workflows`, `outputStyles`, `themes`, `experimental`) fails closed, because a
+  key can load components or other plugins. The adapter work may extend an
+  allowlist with a recorded reason;
 - a front matter key outside `name`, `description`, `license`, `compatibility`,
   `metadata` (claude.ai upload, the Skills API and the packaging script reject
   other keys with a hard error; Claude Code ignores unknown keys);
@@ -116,6 +125,7 @@ then given a trigger prompt. Record CLI version, OS, command and transcript hash
 
 - A nonce probe on Claude Code or the Codex CLI (record the CLI version) fails to
   list the skill when it is loaded from the plugin layout.
-- The manifest consistency check reports disagreement between manifests on name,
-  version or description in more than 1 of the first 5 releases, which would show
-  two manifests cannot be kept in sync without generation.
+- The manifest consistency check fails CI on more than 1 of the first 5 release
+  preparations, or more than 2 manual manifest corrections are needed in that
+  period, which would show two manifests cannot be kept in sync without
+  generation.
