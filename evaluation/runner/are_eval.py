@@ -328,7 +328,7 @@ def load_cases(root: Path, schemas: dict[str, object], fixtures: dict[str, dict]
 # ------------------------------------------------------------------- results
 
 
-def check_result(result: object, where: str, root: Path, schemas: dict[str, object], cases: dict[str, dict], findings: list[str]) -> None:
+def check_result(result: object, where: str, root: Path, schemas: dict[str, object], cases: dict[str, dict], findings: list[str], seen: set[str]) -> None:
     if schema_errors(result, schemas, "eval-result.v1.json"):
         findings.append(f"evaluation: result-schema-invalid at {where}")
         return
@@ -339,7 +339,6 @@ def check_result(result: object, where: str, root: Path, schemas: dict[str, obje
         return
     if case["fixture"]["tree_sha256"] != result["fixture_tree_sha256"]:
         findings.append(f"evaluation: result-fixture-hash-mismatch at {where}")
-    seen: set[str] = set()
     for i, run in enumerate(result["runs"]):
         loc = f"{where}#/runs/{i}"
         if run["arm"] not in case["arms"]:
@@ -384,6 +383,7 @@ def check_transcripts_dir(root: Path, findings: list[str]) -> None:
 
 
 def check_results(root: Path, schemas: dict[str, object], cases: dict[str, dict], findings: list[str]) -> None:
+    seen: set[str] = set()  # transcript hashes already used by any run in any result file
     for path in list_json(root / "evaluation" / "results", "result", findings):
         where = f"evaluation/results/{show(path.name)}"
         try:
@@ -391,7 +391,7 @@ def check_results(root: Path, schemas: dict[str, object], cases: dict[str, dict]
         except ValueError:
             findings.append(f"evaluation: result-unparseable at {where}")
             continue
-        check_result(result, where, root, schemas, cases, findings)
+        check_result(result, where, root, schemas, cases, findings, seen)
 
 
 def run_static(root: Path) -> list[str]:
