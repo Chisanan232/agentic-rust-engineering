@@ -80,12 +80,14 @@ agent and never uses the network.
 
 - `static` checks the fixture manifest (every file pinned, tree hash, no
   symlinks or special files, file names in a safe alphabet, rubric present and
-  valid; only the crate's own top-level `target/` build directory is skipped),
+  valid, and no `target/` directory at all: build fixtures with `CARGO_TARGET_DIR`
+  pointing elsewhere),
   each case against its schema, its pinned fixture and its rubric (the oracle
   state and selection must match), each result against its schema, case and
   fixture hash, and every real run against its stored transcript: the transcript
   must exist, match its hash, be valid for the case and arm, be used by one run
-  only, and reproduce the recorded scores and resources. It also reports, instead
+  only (the same content with different spacing or key order counts as the same
+  run), and reproduce the recorded scores and resources. It also reports, instead
   of skipping, any unexpected entry in `evaluation/cases`, `results` and
   `transcripts` (symlinks, subdirectories, other extensions).
 - `grade` scores one transcript against a case and prints a schema-valid
@@ -93,12 +95,14 @@ agent and never uses the network.
   transcripts, and takes no transcript or manifest for arm D.
 
 Exit codes are 0 clean, 1 findings or rejected input, 2 usage or environment
-error. Findings print the rule and location only, never file content, and
+error. An unreadable directory or an I/O error is an environment error, never an
+empty tree, so an unreadable `evaluation/` can not pass. Findings print the rule and location only, never file content, and
 anything outside printable ASCII in a name is escaped so a file name cannot
 inject output lines.
 
 ## What the runner does not check
 
-It cannot judge root cause or security from a claimed state, cannot tell whether
+It reads the working tree, not the git index, and does not pin empty
+directories or executable bits. It cannot judge root cause or security from a claimed state, cannot tell whether
 a transcript is honest, and cannot tell a real agent from a person typing: the
 manifest and the stored transcript are the owner's record that a run happened.
