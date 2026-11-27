@@ -165,8 +165,10 @@ def check_schema(schema: object, loader, where: str = "#", depth: int = 0) -> No
             re.compile(schema["pattern"])
         except (re.error, TypeError) as exc:
             raise SchemaError(f"{where}: invalid pattern") from exc
+        if re.search(r"\\[AZz]|\(\?[A-Za-z-]", schema["pattern"]):
+            raise SchemaError(f"{where}: pattern uses a construct ECMA-262 lacks")
     if "$ref" in schema:
-        loader(schema["$ref"])  # raises SchemaError when unresolved
+        loader(schema["$ref"], None)  # raises SchemaError when unresolved
     for key in ("properties", "$defs"):
         if key in schema:
             if not isinstance(schema[key], dict):
@@ -184,7 +186,7 @@ def check_schema(schema: object, loader, where: str = "#", depth: int = 0) -> No
                 check_schema(sub, loader, f"{where}/{key}/{i}", depth + 1)
 
 
-def validate(instance: object, schema: object, loader, depth: int = 0) -> list[str]:
+def validate(instance: object, schema: object, loader, depth: int = 0, cur: str | None = None) -> list[str]:
     """Return a list of error strings; empty means valid. `schema` must be checked."""
     if depth > MAX_DEPTH:
         # Raise instead of returning an error string: `not`, `if` and `anyOf` would
@@ -197,7 +199,8 @@ def validate(instance: object, schema: object, loader, depth: int = 0) -> list[s
     assert isinstance(schema, dict)
     errors: list[str] = []
     if "$ref" in schema:
-        errors += validate(instance, loader(schema["$ref"]), loader, depth + 1)
+        target, target_file = loader(schema["$ref"], cur)
+        errors += validate(instance, target, loader, depth + 1, target_file)
     if "type" in schema:
         names = schema["type"] if isinstance(schema["type"], list) else [schema["type"]]
         actual = type_of(instance)
@@ -214,7 +217,7 @@ def validate(instance: object, schema: object, loader, depth: int = 0) -> list[s
         props = schema.get("properties", {})
         for name, sub in props.items():
             if name in instance:
-                errors += [f"{name}/{e}" for e in validate(instance[name], sub, loader, depth + 1)]
+                errors += [f"{name}/{e}" for e in validate(instance[name], sub, loader, depth + 1, cur)]
         if "additionalProperties" in schema:
             extra = schema["additionalProperties"]
             for name in instance:
@@ -222,7 +225,7 @@ def validate(instance: object, schema: object, loader, depth: int = 0) -> list[s
                     if extra is False:
                         errors.append(f"additional:{name}")
                     elif extra is not True:
-                        errors += [f"{name}/{e}" for e in validate(instance[name], extra, loader, depth + 1)]
+                        errors += [f"{name}/{e}" for e in validate(instance[name], extra, loader, depth + 1, cur)]
     if isinstance(instance, list):
         if "minItems" in schema and len(instance) < schema["minItems"]:
             errors.append("minItems")
@@ -235,7 +238,7 @@ def validate(instance: object, schema: object, loader, depth: int = 0) -> list[s
                     break
         if "items" in schema:
             for i, item in enumerate(instance):
-                errors += [f"{i}/{e}" for e in validate(item, schema["items"], loader, depth + 1)]
+                errors += [f"{i}/{e}" for e in validate(item, schema["items"], loader, depth + 1, cur)]
     if is_number(instance):
         if "minimum" in schema and instance < schema["minimum"]:
             errors.append("minimum")
@@ -249,34 +252,39 @@ def validate(instance: object, schema: object, loader, depth: int = 0) -> list[s
         if "pattern" in schema and not re.search(schema["pattern"], instance):
             errors.append("pattern")
     for sub in schema.get("allOf", []):
-        errors += validate(instance, sub, loader, depth + 1)
-    if "anyOf" in schema and not any(not validate(instance, s, loader, depth + 1) for s in schema["anyOf"]):
+        errors += validate(instance, sub, loader, depth + 1, cur)
+    if "anyOf" in schema and not any(not validate(instance, s, loader, depth + 1, cur) for s in schema["anyOf"]):
         errors.append("anyOf")
     if "oneOf" in schema:
-        matches = sum(1 for s in schema["oneOf"] if not validate(instance, s, loader, depth + 1))
+        matches = sum(1 for s in schema["oneOf"] if not validate(instance, s, loader, depth + 1, cur))
         if matches != 1:
             errors.append("oneOf")
-    if "not" in schema and not validate(instance, schema["not"], loader, depth + 1):
+    if "not" in schema and not validate(instance, schema["not"], loader, depth + 1, cur):
         errors.append("not")
     if "if" in schema:
-        branch = "then" if not validate(instance, schema["if"], loader, depth + 1) else "else"
+        branch = "then" if not validate(instance, schema["if"], loader, depth + 1, cur) else "else"
         if branch in schema:
-            errors += validate(instance, schema[branch], loader, depth + 1)
+            errors += validate(instance, schema[branch], loader, depth + 1, cur)
     return errors
 
 
 # ------------------------------------------------------------------- repo scan
 
 def make_loader(schemas: dict[str, object], current: str):
-    """Resolve `#/$defs/x` and `<file>#/$defs/x` against the schemas in schemas/."""
-    def load(ref: object) -> object:
+    """Resolve `#/$defs/x` and `<file>#/$defs/x`; return (schema, file that holds it).
+
+    A local ref resolves against the file that contains the `$ref`, so `cur` must
+    follow every hop; defaulting to `current` is only right for the root schema.
+    """
+    def load(ref: object, cur: str | None = None) -> tuple[object, str]:
         if not isinstance(ref, str) or "#/$defs/" not in ref:
             raise SchemaError(f"unsupported $ref {ref!r}")
         file, _, name = ref.partition("#/$defs/")
-        doc = schemas.get(file or current)
+        file = file or cur or current
+        doc = schemas.get(file)
         if not isinstance(doc, dict) or not isinstance(doc.get("$defs"), dict) or name not in doc["$defs"]:
             raise SchemaError(f"unresolved $ref {ref!r}")
-        return doc["$defs"][name]
+        return doc["$defs"][name], file
     return load
 
 
@@ -356,8 +364,12 @@ def scan(root: str) -> tuple[list[str], int]:
         loader = make_loader(schemas, file)
         try:
             check_schema(doc, loader)
+        except SchemaError:
+            continue  # already reported as schema-unsupported
+        try:
             errors = validate(instance, doc, loader)
         except SchemaError:
+            report("fixture-validation-error", path)
             continue
         if kind == "valid" and errors:
             report("fixture-valid-rejected", path)
