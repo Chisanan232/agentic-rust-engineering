@@ -363,7 +363,7 @@ class ScanTest(unittest.TestCase):
                                            "properties": {"n": {"$ref": "#/$defs/node"}},
                                            "$defs": {"node": {"type": "array", "items": {"$ref": "#/$defs/node"}}}})
         self.fixture("valid", "ok", {"n": []})
-        self.fixture("invalid", "deep", {"n": json.loads("[" * 100 + "]" * 100), "x": 1} if False else "{\"n\": " + "[" * 100 + "1" + "]" * 100 + "}")
+        self.fixture("invalid", "deep", "{\"n\": " + "[" * 100 + "1" + "]" * 100 + "}")
         self.assert_finding("fixture-validation-error", "schemas/fixtures/demo/v1/invalid/deep.json")
 
     def test_path_with_unsafe_characters_is_json_escaped(self) -> None:
@@ -480,6 +480,89 @@ class RepositorySchemasTest(unittest.TestCase):
     def test_dropping_the_common_vocabulary_check_is_caught(self) -> None:
         proc = self._scan_weakened(lambda doc: doc["properties"].update(state={}))
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+
+    # Deleting any one of these keywords changes nothing, because another keyword in
+    # the same schema already implies it. Everything else must be pinned by a fixture.
+    EQUIVALENT_DELETIONS = {
+        ("properties", "claim", "minLength"): "pattern \\S already rejects the empty string",
+        ("properties", "reason", "minLength"): "pattern \\S already rejects the empty string",
+        ("properties", "raw_output_ref", "minLength"): "pattern \\S already rejects the empty string",
+    }
+
+    @staticmethod
+    def _paths(node: object, prefix: tuple = ()):
+        if isinstance(node, dict):
+            for key in node:
+                yield prefix + (key,)
+                yield from RepositorySchemasTest._paths(node[key], prefix + (key,))
+        elif isinstance(node, list):
+            for i in range(len(node)):
+                yield prefix + (i,)
+                yield from RepositorySchemasTest._paths(node[i], prefix + (i,))
+
+    @staticmethod
+    def _without(doc: dict, path: tuple) -> dict:
+        doc = json.loads(json.dumps(doc))
+        cur = doc
+        for part in path[:-1]:
+            cur = cur[part]
+        if isinstance(cur, list):
+            cur.pop(path[-1])
+        else:
+            del cur[path[-1]]
+        return doc
+
+    def _fixtures_reject_or_accept_correctly(self, schemas: dict) -> bool:
+        """True when every fixture gets its expected verdict from the given schemas."""
+        loader = cs.make_loader(schemas, "verification-receipt.v1.json")
+        doc = schemas["verification-receipt.v1.json"]
+        try:
+            cs.check_schema(doc, loader)
+            for path, expect_valid in self._fixtures():
+                instance = json.loads(path.read_text(encoding="utf-8"))
+                if bool(cs.validate(instance, doc, loader)) == expect_valid:
+                    return False
+        except cs.SchemaError:
+            return False
+        return True
+
+    def test_every_receipt_keyword_is_pinned_by_a_fixture(self) -> None:
+        """Deleting any single keyword of the receipt schema must change some fixture's verdict."""
+        schemas = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (REPO / "schemas").glob("*.v*.json")}
+        doc = schemas["verification-receipt.v1.json"]
+        self.assertTrue(self._fixtures_reject_or_accept_correctly(schemas), "unmutated schemas must be consistent")
+        unpinned = []
+        for path in self._paths(doc):
+            if path[0] not in ("allOf", "properties", "required") or path in self.EQUIVALENT_DELETIONS:
+                continue
+            if "if" in path and "required" in path:
+                continue  # `if.required` is implied by the top-level `required: [state]`
+            mutated = {**schemas, "verification-receipt.v1.json": self._without(doc, path)}
+            if self._fixtures_reject_or_accept_correctly(mutated):
+                unpinned.append("/".join(map(str, path)))
+        self.assertEqual(unpinned, [], "keyword deletions no fixture notices")
+
+    def test_common_vocabularies_accept_and_reject(self) -> None:
+        schemas = {"common.v1.json": json.loads((REPO / "schemas" / "common.v1.json").read_text(encoding="utf-8"))}
+        loader = cs.make_loader(schemas, "common.v1.json")
+        digest = "a" * 64
+        cases = [
+            ("sha256", digest, ["A" * 64, "a" * 63, digest + "\n", 5]),
+            ("decision_outcome", "BLOCKED", ["blocked", "MAYBE"]),
+            ("reason_code", "missing_tool", ["unknown_code", ""]),
+            ("evidence_kind", "user_reported", ["guessed", "OBSERVED"]),
+            ("verification_state", "EMPTY_SELECTION", ["empty", "PASSED"]),
+            ("test_counts", {"ran": 1, "passed": 1, "failed": 0}, [{"ran": 1}, {"ran": -1, "passed": 0, "failed": 0}, {"ran": 1, "passed": 1, "failed": 0, "extra": 1}]),
+            ("tool_invocation", {"tool": "cargo", "args": ["test"], "exit": 0}, [{"tool": "cargo", "args": ["test"]}, {"tool": "", "args": [], "exit": 0}, {"tool": "cargo", "args": [1], "exit": 0}, {"tool": "cargo", "args": [], "exit": 300}]),
+            ("evidence_item", {"kind": "observed", "text": "ok"}, [{"kind": "observed"}, {"kind": "observed", "text": "   "}, {"kind": "x", "text": "ok"}]),
+        ]
+        for name, good, bad_values in cases:
+            schema = {"$ref": f"#/$defs/{name}"}
+            with self.subTest(name, value="good"):
+                self.assertEqual(cs.validate(good, schema, loader), [])
+            for bad in bad_values:
+                with self.subTest(name, bad=repr(bad)[:40]):
+                    self.assertTrue(cs.validate(bad, schema, loader))
 
     def _fixtures(self) -> list[tuple[Path, bool]]:
         out = []
