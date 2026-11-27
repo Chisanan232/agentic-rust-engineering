@@ -22,11 +22,14 @@ A run that executed zero tests verifies nothing.
 ## Required evidence
 - [observed] runner, version, arguments and exit status {fields: exit}
 - [observed] whether any result line was printed, 1 or 0 {fields: counts_found}
-- [observed] executed, passed and failed counts summed over every result line, ignored tests excluded {fields: ran, passed, failed}
+- [observed] executed, passed and failed counts from one `test result:` line per cargo target and doctest, or from the single nextest `Summary` line (never both), summed, ignored tests excluded {fields: ran, passed, failed}
+- [observed] whether the runner documents the exit status as a no-tests advisory (nextest exit 4), 1 or 0 {fields: advisory_empty}
 ## Verification
 - tool or parser error -> ERROR
 - counts_found = 0 -> ERROR
-- ran = 0 -> EMPTY_SELECTION
+- ran = 0 and exit = 0 -> EMPTY_SELECTION
+- ran = 0 and advisory_empty = 1 -> EMPTY_SELECTION
+- ran = 0 -> ERROR
 - ran > 0 and failed = 0 and exit = 0 -> PASS
 - ran > 0 and (failed > 0 or exit != 0) -> FAIL
 - otherwise -> NOT_VERIFIED

@@ -17,7 +17,7 @@ the skill's route table (other reference files are free-form; anything else unde
 `references/patterns/` directory is a finding, so no pattern can be silently
 skipped). A pattern file is at most 60 lines counting the whole file (front
 matter, headings and blank lines) and no line exceeds 1,000 characters. It
-contains no code fences, NUL bytes or non-UTF-8 text, and no text between the
+contains no code fences, HTML comments, NUL bytes or non-UTF-8 text, and no text between the
 front matter and the first section. A pattern checker, `scripts/check_patterns.py`
 (separate from the layout checker), validates the syntax and structure rules in
 this ADR.
@@ -26,7 +26,7 @@ Front matter is a strict subset parsed by the checker itself (the standard
 library has no YAML parser): flat `key: value` lines, plain or double-quoted
 values, no block scalars, anchors or flow collections. Required keys: `id`,
 `version`, `constraint` (a class from ADR 0003), `applies-to`. Anything else
-fails closed. `id` is lowercase kebab-case and equals the file name; `version` is
+fails closed. `id` is lowercase kebab-case, equals the file name and is unique across all skills; `version` is
 a quoted positive integer incremented on any change to a Verification or
 Exceptions line; `applies-to` is one lowercase kebab-case token, and the route-table line that
 links the pattern must contain it. Quoted values use double quotes and no escapes.
