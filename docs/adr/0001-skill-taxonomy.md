@@ -37,9 +37,12 @@ Not separate skills: verification and diagnostics. They are phases of every
 change, and a separate diagnostics skill would compete with the core skill for
 the same prompts ("fix this error in my crate").
 
-Budgets, enforced by a checker: `SKILL.md` at most 250 lines and about 3,000
-tokens; description at most 600 characters (hosts truncate longer ones and the
-skill listing has a shared budget).
+Budgets are project choices, not host limits, enforced by `scripts/check_skills.py`:
+`SKILL.md` at most 250 lines and 16 KiB (a proxy for about 3,000 tokens; no
+tokenizer is used); description at most 600 characters. The Agent Skills
+specification allows 1,024 characters and Claude Code truncates the combined
+`description` and `when_to_use` text at 1,536 characters in its listing; 600
+keeps room in the shared listing budget.
 
 Rule for adding any skill: it needs a distinct trigger and a trigger-evaluation
 result showing no collision with existing skills.
@@ -73,9 +76,14 @@ Single owner per concern, to prevent overlapping work:
 
 ## What would falsify this
 
-- Trigger evaluation (N prompts per intent, on each supported host) shows core
-  recall below a split-skill variant's.
-- `rust-performance` fires on ordinary prompts or takes them from core: merge it
-  back.
-- Core median loaded tokens exceed the budget, or cost more than the baseline
-  with no rubric gain.
+Initial thresholds, to be confirmed before the first run (changing one after
+seeing results must be recorded with the reason):
+
+- Trigger evaluation with at least 20 prompts per intent, on each supported host,
+  repeated at least 3 times: core recall more than 10 percentage points below a
+  split-skill variant's.
+- `rust-performance` fires on more than 10% of ordinary, non-performance prompts
+  or takes prompts that core handled correctly: merge it back.
+- Core median loaded tokens exceed the budget, or arm C costs more tokens per
+  successful task than arm B without a rubric gain of at least one level (the
+  rubric is defined with the evaluation harness).
