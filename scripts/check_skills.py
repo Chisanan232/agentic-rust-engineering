@@ -8,8 +8,10 @@ valid clean state.
 Usage: check_skills.py [repo-root]
 Exit:  0 clean, 1 findings, 2 usage or environment error.
 
-Limits: only inline Markdown links are checked (not reference-style links);
-host validators are not run here and must be reported NOT_RUN when absent.
+Limits: only inline Markdown links are checked (not reference-style link
+definitions); host validators are not run here and must be reported NOT_RUN
+when absent. A pull request can edit this checker, so branch protection and
+review are what make it binding.
 """
 from __future__ import annotations
 
@@ -22,41 +24,46 @@ import sys
 from urllib.parse import unquote
 
 HOST_DIRS = {".claude", ".agents", ".codex"}
-# ADR 0002: an allowlist, because hosts add auto-loading component locations
-# over time. Adding a root entry means changing this set and the ADR.
-ALLOWED_ROOT = {
+# ADR 0002: allowlists, because hosts add auto-loading component locations over
+# time. Adding an entry means changing these sets and the ADR.
+ROOT_FILES = {
     "README.md", "LICENSE-MIT", "LICENSE-APACHE", "SECURITY.md", "CONTRIBUTING.md",
-    "CHANGELOG.md", ".gitignore", ".github", ".claude-plugin", "plugin.json",
-    "skills", "schemas", "evaluation", "docs", "scripts",
+    "CHANGELOG.md", ".gitignore", "plugin.json",
 }
+ROOT_DIRS = {".github", ".claude-plugin", "skills", "schemas", "evaluation", "docs", "scripts"}
+PLUGIN_DIR_FILES = {".claude-plugin/plugin.json", ".claude-plugin/marketplace.json"}
 MANIFESTS = ("plugin.json", ".claude-plugin/plugin.json", ".claude-plugin/marketplace.json")
-# Manifest key allowlists (ADR 0002). Any other key can load components or other
-# plugins, so unknown keys fail closed instead of being enumerated.
 PLUGIN_KEYS = {"name", "version", "description", "author", "license", "homepage", "repository", "keywords"}
 MARKET_KEYS = {"name", "owner", "plugins", "description"}
 ENTRY_KEYS = {
     "name", "source", "description", "version", "author", "license", "homepage",
     "repository", "keywords", "category",
 }
+STRING_PLUGIN_KEYS = ("name", "version", "description", "license", "homepage", "repository")
+ENTRY_STRING_KEYS = ("description", "version", "license", "homepage", "repository", "category")
 MANIFEST_SHARED = ("name", "version", "description")
 ALLOWED_KEYS = {"name", "description", "license", "compatibility", "metadata"}
 NAME_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 KEY_RE = re.compile(r"([A-Za-z][A-Za-z0-9_-]*):(?: (.*))?\Z")
 META_RE = re.compile(r"  [A-Za-z0-9_.-]+: .+\Z")
-LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 SKILL_PATH_RE = re.compile(r"skills/([^/]+)/SKILL\.md\Z")
 SAFE_PATH = re.compile(r"[A-Za-z0-9._/@+-]+\Z")
+FENCE_RE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)\Z")
+CODE_SPAN_RE = re.compile(r"(`+)(?:(?!\1)[\s\S])+?\1")
+LINE_SEP_RE = re.compile(r"\r(?!\n)|[\u0085  ]")
 NAME_MAX = 64
 DESCRIPTION_SPEC_MAX = 1024
 DESCRIPTION_BUDGET = 600  # ADR 0001
 SKILL_MAX_LINES = 250  # ADR 0001
-SKILL_MAX_BYTES = 16384  # approximates the ~3k token budget
-UNSUPPORTED_START = ("|", ">", "[", "{", "&", "*", "!")
+SKILL_MAX_BYTES = 16384  # approximates the ~4k token budget
+UNSUPPORTED_START = ("|", ">", "[", "{", "&", "*", "!", "@", "`", "%")
+NULL_SCALARS = {"~", "null", "Null", "NULL"}
 REPO_ENV = (
     "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE",
-    "GIT_PREFIX", "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX", "GIT_REPLACE_REF_BASE", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+    "GIT_EXTERNAL_DIFF",
 )
 
 
@@ -66,9 +73,12 @@ class EnvError(Exception):
 
 def git(root: str, *args: str) -> bytes:
     try:
-        env = {k: v for k, v in os.environ.items() if k not in REPO_ENV}
+        env = {
+            k: v for k, v in os.environ.items()
+            if k not in REPO_ENV and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
+        }
         proc = subprocess.run(
-            ["git", "--no-replace-objects", "-C", root, *args],
+            ["git", "--no-replace-objects", "-c", "core.fsmonitor=false", "-C", root, *args],
             capture_output=True, check=False, env=env,
         )
     except OSError as exc:
@@ -80,6 +90,19 @@ def git(root: str, *args: str) -> bytes:
 
 def show(path: str) -> str:
     return path if SAFE_PATH.match(path) else json.dumps(path)
+
+
+def bad_scalar(value: str) -> bool:
+    """True for values a strict YAML parser could read differently or reject."""
+    if value in NULL_SCALARS:
+        return True
+    if value.startswith(UNSUPPORTED_START):
+        return True
+    if value[:1] in ("'", '"'):
+        quote = value[0]
+        inner = value[1:-1]
+        return len(value) < 2 or value[-1] != quote or quote in inner or "\\" in inner
+    return ": " in value or " #" in value or value.endswith(":")
 
 
 def parse_front_matter(lines: list[str]) -> tuple[dict[str, tuple[str, int]], list[tuple[str, int]]]:
@@ -108,7 +131,7 @@ def parse_front_matter(lines: list[str]) -> tuple[dict[str, tuple[str, int]], li
         key, value = m.group(1), (m.group(2) or "").strip()
         if key in data:
             problems.append(("frontmatter-duplicate-key", lineno))
-        if value.startswith(UNSUPPORTED_START):
+        if value and bad_scalar(value):
             problems.append(("frontmatter-unsupported-syntax", lineno))
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
             value = value[1:-1]
@@ -117,10 +140,11 @@ def parse_front_matter(lines: list[str]) -> tuple[dict[str, tuple[str, int]], li
     return data, problems
 
 
-def check_skill_md(path: str, text: str, name_dir: str) -> list[tuple[str, int]]:
+def check_skill_md(text: str, name_dir: str) -> list[tuple[str, int]]:
     out: list[tuple[str, int]] = []
     lines = text.replace("\r\n", "\n").split("\n")
-    if len(lines) > SKILL_MAX_LINES + 1 or len(text.encode("utf-8")) > SKILL_MAX_BYTES:
+    count = len(lines) - (1 if lines and lines[-1] == "" else 0)
+    if count > SKILL_MAX_LINES or len(text.encode("utf-8")) > SKILL_MAX_BYTES:
         out.append(("skill-md-over-budget", 1))
     data, problems = parse_front_matter(lines)
     out.extend(problems)
@@ -148,33 +172,193 @@ def check_skill_md(path: str, text: str, name_dir: str) -> list[tuple[str, int]]
     return out
 
 
+def blank_fenced_lines(lines: list[str]) -> list[str]:
+    """Blank fenced code block lines (CommonMark fences), keeping line numbers."""
+    out: list[str] = []
+    fence: tuple[str, int] | None = None
+    for line in lines:
+        m = FENCE_RE.match(line)
+        if fence is None:
+            if m and not (m.group(2)[0] == "`" and "`" in m.group(3)):
+                fence = (m.group(2)[0], len(m.group(2)))
+                out.append("")
+            else:
+                out.append(line)
+        else:
+            if m and m.group(2)[0] == fence[0] and len(m.group(2)) >= fence[1] and not m.group(3).strip():
+                fence = None
+            out.append("")
+    return out
+
+
+def parse_destination(text: str, pos: int) -> tuple[str | None, int]:
+    """Parse the inside of `](`...`)`. Returns (destination or None, next index).
+
+    None means unparseable. An empty destination returns "".
+    """
+    n = len(text)
+    while pos < n and text[pos] in " \t\n":
+        pos += 1
+    if pos >= n:
+        return None, pos
+    if text[pos] == "<":
+        end = pos + 1
+        while end < n and text[end] not in ">\n<":
+            end += 1
+        if end >= n or text[end] != ">":
+            return None, end
+        dest, pos = text[pos + 1:end], end + 1
+    else:
+        depth, end = 0, pos
+        while end < n and text[end] not in " \t\n":
+            if text[end] == "(":
+                depth += 1
+            elif text[end] == ")":
+                if depth == 0:
+                    break
+                depth -= 1
+            end += 1
+        dest, pos = text[pos:end], end
+    while pos < n and text[pos] in " \t\n":
+        pos += 1
+    if pos < n and text[pos] in "\"'(":
+        close = ")" if text[pos] == "(" else text[pos]
+        end = pos + 1
+        while end < n and text[end] != close:
+            end += 2 if text[end] == "\\" else 1
+        if end >= n:
+            return None, end
+        pos = end + 1
+        while pos < n and text[pos] in " \t\n":
+            pos += 1
+    if pos >= n or text[pos] != ")":
+        return None, pos
+    return dest, pos + 1
+
+
 def check_links(path: str, text: str, paths: set[str]) -> list[tuple[str, int]]:
     out: list[tuple[str, int]] = []
     skill_dir = "/".join(path.split("/")[:2])
-    in_fence = False
-    for lineno, line in enumerate(text.replace("\r\n", "\n").split("\n"), start=1):
-        if line.lstrip().startswith(("```", "~~~")):
-            in_fence = not in_fence
+    visible = "\n".join(blank_fenced_lines(text.replace("\r\n", "\n").split("\n")))
+    visible = CODE_SPAN_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), visible)
+    start = 0
+    while True:
+        idx = visible.find("](", start)
+        if idx < 0:
+            break
+        lineno = visible.count("\n", 0, idx) + 1
+        target, end = parse_destination(visible, idx + 2)
+        start = max(end, idx + 2)
+        if target is None:
+            out.append(("link-unparseable", lineno))
             continue
-        if in_fence:
+        if not target or target.startswith("#") or SCHEME_RE.match(target):
             continue
-        for target in LINK_RE.findall(line):
-            if target.startswith("#") or SCHEME_RE.match(target):
-                continue
-            rel = unquote(re.split(r"[#?]", target, maxsplit=1)[0])
-            if not rel:
-                continue
-            if rel.startswith("/"):
-                out.append(("link-escapes-skill", lineno))
-                continue
-            resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), rel))
-            if resolved == ".." or resolved.startswith("../") or not (
-                resolved == skill_dir or resolved.startswith(skill_dir + "/")
-            ):
-                out.append(("link-escapes-skill", lineno))
-            elif resolved not in paths and not any(p.startswith(resolved + "/") for p in paths):
-                out.append(("link-broken", lineno))
+        rel = unquote(re.split(r"[#?]", target, maxsplit=1)[0])
+        if not rel:
+            continue
+        if rel.startswith("/"):
+            out.append(("link-escapes-skill", lineno))
+            continue
+        resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), rel))
+        if resolved == ".." or resolved.startswith("../") or not (
+            resolved == skill_dir or resolved.startswith(skill_dir + "/")
+        ):
+            out.append(("link-escapes-skill", lineno))
+        elif resolved not in paths and not any(p.startswith(resolved + "/") for p in paths):
+            out.append(("link-broken", lineno))
     return out
+
+
+def _no_duplicates(pairs: list[tuple[str, object]]) -> dict:
+    keys = [k for k, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise ValueError("duplicate key")
+    return dict(pairs)
+
+
+def _reject_constant(name: str) -> None:
+    raise ValueError(name)
+
+
+def is_str_list(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
+
+
+def author_ok(value: object) -> bool:
+    return isinstance(value, str) or (
+        isinstance(value, dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
+    )
+
+
+def check_marketplace(path: str, doc: dict, report) -> None:
+    plugins = doc.get("plugins", [])
+    bad_keys = any(k not in MARKET_KEYS for k in doc)
+    if not isinstance(plugins, list):
+        bad_keys = True
+        plugins = []
+    for entry in plugins:
+        if not isinstance(entry, dict) or any(k not in ENTRY_KEYS for k in entry):
+            bad_keys = True
+    if bad_keys:
+        report("manifest-key-not-allowed", path)
+    if any(k in doc and not isinstance(doc[k], str) for k in ("name", "description")) or (
+        "owner" in doc and not author_ok(doc["owner"])
+    ):
+        report("manifest-value-invalid", path)
+    for entry in plugins:
+        if not isinstance(entry, dict):
+            continue
+        if not isinstance(entry.get("name"), str) or any(
+            k in entry and not isinstance(entry[k], str) for k in ENTRY_STRING_KEYS
+        ) or ("author" in entry and not author_ok(entry["author"])) or (
+            "keywords" in entry and not is_str_list(entry["keywords"])
+        ):
+            report("manifest-value-invalid", path)
+        if entry.get("source") not in ("./", "."):
+            report("marketplace-source-invalid", path)
+
+
+def check_manifests(root: str, entries: list[tuple[str, str, str]], report) -> None:
+    docs: dict[str, dict] = {}
+    for mode, sha, path in entries:
+        if path not in MANIFESTS:
+            continue
+        if mode != "100644":
+            report("manifest-not-regular", path)
+            continue
+        try:
+            doc = json.loads(
+                git(root, "cat-file", "blob", sha).decode("utf-8"),
+                object_pairs_hook=_no_duplicates, parse_constant=_reject_constant,
+            )
+        except (ValueError, UnicodeDecodeError):
+            report("manifest-unparseable", path)
+            continue
+        if not isinstance(doc, dict):
+            report("manifest-unparseable", path)
+            continue
+        docs[path] = doc
+        if path.endswith("marketplace.json"):
+            check_marketplace(path, doc, report)
+            continue
+        if any(k not in PLUGIN_KEYS for k in doc):
+            report("manifest-key-not-allowed", path)
+        if any(k in doc and not isinstance(doc[k], str) for k in STRING_PLUGIN_KEYS) or (
+            "author" in doc and not author_ok(doc["author"])
+        ) or ("keywords" in doc and not is_str_list(doc["keywords"])):
+            report("manifest-value-invalid", path)
+    plugin_docs = [docs[p] for p in ("plugin.json", ".claude-plugin/plugin.json") if p in docs]
+    if len(plugin_docs) == 2:
+        for key in MANIFEST_SHARED:
+            if key in plugin_docs[0] and key in plugin_docs[1] and plugin_docs[0][key] != plugin_docs[1][key]:
+                report("manifest-disagree", ".claude-plugin/plugin.json")
+    market = docs.get(".claude-plugin/marketplace.json")
+    names = {d["name"] for d in plugin_docs if isinstance(d.get("name"), str)}
+    if market is not None and names and isinstance(market.get("plugins"), list):
+        for entry in market["plugins"]:
+            if isinstance(entry, dict) and entry.get("name") not in names:
+                report("marketplace-name-mismatch", ".claude-plugin/marketplace.json")
 
 
 def scan(root: str) -> tuple[list[str], int]:
@@ -194,67 +378,52 @@ def scan(root: str) -> tuple[list[str], int]:
         loc = f"{show(path)}:{line}" if line else show(path)
         findings.append(f"skills: {rule} at {loc}")
 
+    folded: dict[str, set[str]] = {}
     for mode, sha, path in entries:
+        folded.setdefault(path.casefold(), set()).add(path)
         parts = path.split("/")
-        if parts[0] not in ALLOWED_ROOT:
+        if mode == "120000":
+            report("symlink-tracked", path)
+        elif mode == "160000":
+            report("gitlink-tracked", path)
+        if len(parts) == 1:
+            if parts[0] not in ROOT_FILES:
+                report("root-entry-not-allowed", path)
+        elif parts[0] not in ROOT_DIRS:
             report("root-entry-not-allowed", path)
-        if any(c in HOST_DIRS for c in parts[:-1]):
+        elif parts[0] == ".claude-plugin" and path not in PLUGIN_DIR_FILES:
+            report("plugin-dir-entry-not-allowed", path)
+        if any(c in HOST_DIRS for c in parts[:-1]) or (len(parts) == 1 and parts[0] in HOST_DIRS):
             report("host-dir-tracked", path)
-        base = parts[-1]
-        if base.lower() == "skill.md" and not SKILL_PATH_RE.match(path):
+        if parts[-1].lower() == "skill.md" and not SKILL_PATH_RE.match(path):
             report("skill-md-outside-skills", path)
-        if parts[0] != "skills":
+        if parts[0] != "skills" or mode in ("120000", "160000"):
             continue
         if len(parts) == 2:
             report("skills-stray-file", path)
             continue
-        if mode == "120000":
-            report("symlink-in-skills", path)
+        if not path.endswith(".md"):
             continue
-        if mode == "160000":
-            report("gitlink-in-skills", path)
+        blob = git(root, "cat-file", "blob", sha)
+        try:
+            text = blob.decode("utf-8")
+        except UnicodeDecodeError:
+            report("skill-md-not-utf8", path)
             continue
-        is_skill = SKILL_PATH_RE.match(path) is not None
-        if not is_skill and not path.endswith(".md"):
+        sep = LINE_SEP_RE.search(text)
+        if sep:
+            report("line-separator-unsupported", path, text.count("\n", 0, sep.start()) + 1)
             continue
-        text = git(root, "cat-file", "blob", sha).decode("utf-8", "replace")
-        if is_skill:
-            for rule, line in check_skill_md(path, text, parts[1]):
+        if SKILL_PATH_RE.match(path):
+            for rule, line in check_skill_md(text, parts[1]):
                 report(rule, path, line)
         for rule, line in check_links(path, text, paths):
             report(rule, path, line)
-    manifests: dict[str, dict] = {}
-    for mode, sha, path in entries:
-        if path in MANIFESTS and mode == "100644":
-            try:
-                doc = json.loads(git(root, "cat-file", "blob", sha).decode("utf-8"))
-            except (ValueError, UnicodeDecodeError):
-                report("manifest-unparseable", path)
-                continue
-            if not isinstance(doc, dict):
-                report("manifest-unparseable", path)
-                continue
-            manifests[path] = doc
-            is_market = path.endswith("marketplace.json")
-            bad = any(k not in (MARKET_KEYS if is_market else PLUGIN_KEYS) for k in doc)
-            plugins = doc.get("plugins", [])
-            if is_market:
-                if not isinstance(plugins, list):
-                    bad = True
-                else:
-                    bad = bad or any(not isinstance(e, dict) or any(k not in ENTRY_KEYS for k in e) for e in plugins)
-            if bad:
-                report("manifest-key-not-allowed", path)
-    plugin_docs = [manifests[p] for p in ("plugin.json", ".claude-plugin/plugin.json") if p in manifests]
-    if len(plugin_docs) == 2:
-        for key in MANIFEST_SHARED:
-            if key in plugin_docs[0] and key in plugin_docs[1] and plugin_docs[0][key] != plugin_docs[1][key]:
-                report("manifest-disagree", ".claude-plugin/plugin.json")
-    market = manifests.get(".claude-plugin/marketplace.json")
-    if market is not None and plugin_docs and "name" in plugin_docs[0]:
-        for entry in market.get("plugins", []) if isinstance(market.get("plugins"), list) else []:
-            if isinstance(entry, dict) and entry.get("name") != plugin_docs[0]["name"]:
-                report("marketplace-name-mismatch", ".claude-plugin/marketplace.json")
+    for variants in folded.values():
+        if len(variants) > 1:
+            for variant in sorted(variants):
+                report("path-case-collision", variant)
+    check_manifests(root, entries, report)
     for name in sorted({p.split("/")[1] for p in paths if p.startswith("skills/") and p.count("/") >= 2}):
         if f"skills/{name}/SKILL.md" not in paths:
             report("skill-md-missing", f"skills/{name}")

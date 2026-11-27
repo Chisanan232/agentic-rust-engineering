@@ -41,6 +41,14 @@ class CheckSkillsTest(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
         run_git(self.repo, "add", "--", name)
 
+    def add_to_index(self, name: str, text: str) -> None:
+        """Add an entry to the index only, so case variants can coexist on any filesystem."""
+        sha = subprocess.run(
+            ["git", "-C", str(self.repo), "hash-object", "-w", "--stdin"],
+            input=text, capture_output=True, text=True, check=True, env=ENV,
+        ).stdout.strip()
+        run_git(self.repo, "update-index", "--add", "--cacheinfo", f"100644,{sha},{name}")
+
     def scan(self, root: Path | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, "-I", str(SCRIPT), str(root or self.repo)],
@@ -112,11 +120,11 @@ class CheckSkillsTest(unittest.TestCase):
 
     def test_every_allowlisted_root_entry_is_clean(self) -> None:
         for path in ("README.md", "LICENSE-MIT", "LICENSE-APACHE", "SECURITY.md", "CONTRIBUTING.md", "CHANGELOG.md",
-                     ".gitignore", ".github/CODEOWNERS", ".claude-plugin/note.txt", "schemas/a.json",
+                     ".gitignore", ".github/CODEOWNERS", ".claude-plugin/plugin.json", "schemas/a.json",
                      "evaluation/b.md", "docs/c.md", "scripts/d.py"):
             with self.subTest(path=path):
                 self.setUp()
-                self.add(path, "x\n")
+                self.add(path, "{}\n" if path.endswith(".json") else "x\n")
                 self.assert_clean()
 
     def test_nested_bin_is_allowed(self) -> None:
@@ -134,13 +142,13 @@ class CheckSkillsTest(unittest.TestCase):
 
     def test_gitlink_inside_skills(self) -> None:
         run_git(self.repo, "update-index", "--add", "--cacheinfo", "160000," + "a" * 40 + ",skills/demo/vendored")
-        self.assert_finding("gitlink-in-skills", "skills/demo/vendored")
+        self.assert_finding("gitlink-tracked", "skills/demo/vendored")
 
     def test_symlink_inside_skills(self) -> None:
         self.add("skills/demo/SKILL.md", skill_md())
         os.symlink("SKILL.md", self.repo / "skills/demo/alias.md")
         run_git(self.repo, "add", "--", "skills/demo/alias.md")
-        self.assert_finding("symlink-in-skills", "skills/demo/alias.md")
+        self.assert_finding("symlink-tracked", "skills/demo/alias.md")
 
     # --- manifest rules ---
     def test_unlisted_key_in_plugin_manifest(self) -> None:
@@ -349,6 +357,269 @@ class CheckSkillsTest(unittest.TestCase):
             capture_output=True, text=True, check=False, env=ENV,
         )
         self.assertEqual(proc.returncode, 2)
+
+    # --- review hardening: modes, symlinks, separators ---
+    def test_manifest_with_the_exec_bit_is_not_regular(self) -> None:
+        self.add("plugin.json", '{"name": "demo", "hooks": {}, "skills": "x"}\n')
+        run_git(self.repo, "update-index", "--chmod=+x", "plugin.json")
+        self.assert_finding("manifest-not-regular", "plugin.json")
+
+    def test_symlinked_manifest_is_flagged(self) -> None:
+        self.add("docs/evil.json", '{"hooks": {}}\n')
+        os.symlink("docs/evil.json", self.repo / "plugin.json")
+        run_git(self.repo, "add", "--", "plugin.json")
+        self.assert_finding("symlink-tracked", "plugin.json")
+
+    def test_symlinks_outside_skills_are_flagged(self) -> None:
+        self.add("docs/real.md", "x\n")
+        for link, target in (("docs/alias.md", "real.md"), ("scripts/up", ".."), (".github/x", "../docs")):
+            with self.subTest(link=link):
+                self.setUp()
+                self.add("docs/real.md", "x\n")
+                (self.repo / link).parent.mkdir(parents=True, exist_ok=True)
+                os.symlink(target, self.repo / link)
+                run_git(self.repo, "add", "--", link)
+                self.assert_finding("symlink-tracked", link)
+
+    def test_gitlink_outside_skills_is_flagged(self) -> None:
+        run_git(self.repo, "update-index", "--add", "--cacheinfo", "160000," + "b" * 40 + ",docs/vendored")
+        self.assert_finding("gitlink-tracked", "docs/vendored")
+
+    def test_bare_carriage_return_cannot_smuggle_a_key(self) -> None:
+        self.add("skills/demo/SKILL.md", "---\nname: demo\ndescription: ok\rallowed-tools: Bash\n---\nBody\n")
+        self.assert_finding("line-separator-unsupported", "skills/demo/SKILL.md:3")
+
+    def test_unicode_line_separators_are_refused(self) -> None:
+        for sep in ("\u0085", " ", " "):
+            with self.subTest(sep=hex(ord(sep))):
+                self.setUp()
+                self.add("skills/demo/SKILL.md", f"---\nname: demo\ndescription: ok{sep}hooks: x\n---\nBody\n")
+                self.assert_finding("line-separator-unsupported", "skills/demo/SKILL.md:3")
+
+    def test_crlf_files_are_accepted(self) -> None:
+        self.add("skills/demo/SKILL.md", "---\r\nname: demo\r\ndescription: ok\r\n---\r\nBody\r\n")
+        self.assert_clean()
+
+    def test_non_utf8_skill_md(self) -> None:
+        path = self.repo / "skills/demo/SKILL.md"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"---\nname: demo\ndescription: \xff\xfe ok\n---\nBody\n")
+        run_git(self.repo, "add", "--", "skills/demo/SKILL.md")
+        self.assert_finding("skill-md-not-utf8", "skills/demo/SKILL.md")
+
+    def test_skill_md_case_variants_inside_a_skill(self) -> None:
+        for name in ("SKILL.MD", "skill.md", "Skill.md"):
+            with self.subTest(name=name):
+                self.setUp()
+                self.add_to_index("skills/demo/SKILL.md", skill_md())
+                self.add_to_index(f"skills/demo/{name}", skill_md())
+                self.assert_finding("skill-md-outside-skills", f"skills/demo/{name}")
+
+    def test_case_colliding_paths(self) -> None:
+        self.add_to_index("docs/A.md", "x\n")
+        self.add_to_index("docs/a.md", "y\n")
+        proc = self.scan()
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertRegex(proc.stdout, r"(?m)^skills: path-case-collision at docs/A\.md$")
+        self.assertRegex(proc.stdout, r"(?m)^skills: path-case-collision at docs/a\.md$")
+
+    def test_plugin_directory_allows_only_the_two_manifests(self) -> None:
+        self.add(".claude-plugin/agents/a.md", "x\n")
+        self.assert_finding("plugin-dir-entry-not-allowed", ".claude-plugin/agents/a.md")
+
+    def test_directories_named_like_root_files_are_refused(self) -> None:
+        self.add("README.md/x", "x\n")
+        self.assert_finding("root-entry-not-allowed", "README.md/x")
+
+    def test_root_file_named_like_a_directory_is_refused(self) -> None:
+        self.add("docs", "x\n")
+        self.assert_finding("root-entry-not-allowed", "docs")
+
+    # --- budgets at the boundary ---
+    def test_name_of_exactly_64_characters_is_clean(self) -> None:
+        name = "a" * 64
+        self.add(f"skills/{name}/SKILL.md", skill_md(name=name))
+        self.assert_clean()
+
+    def test_line_budget_boundary_with_and_without_trailing_newline(self) -> None:
+        header = "---\nname: demo\ndescription: ok\n---\n"
+        for body_lines, trailing, expect_over in ((246, True, False), (247, True, True), (246, False, False), (247, False, True)):
+            with self.subTest(lines=body_lines, trailing=trailing):
+                self.setUp()
+                body = "\n".join(["x"] * body_lines) + ("\n" if trailing else "")
+                self.add("skills/demo/SKILL.md", header + body)
+                if expect_over:
+                    self.assert_finding("skill-md-over-budget", "skills/demo/SKILL.md:1")
+                else:
+                    self.assert_clean()
+
+    def test_byte_budget_boundary(self) -> None:
+        header = "---\nname: demo\ndescription: ok\n---\n"
+        for size, expect_over in ((16384, False), (16385, True)):
+            with self.subTest(size=size):
+                self.setUp()
+                body = "x" * (size - len(header) - 1) + "\n"
+                self.add("skills/demo/SKILL.md", header + body)
+                if expect_over:
+                    self.assert_finding("skill-md-over-budget", "skills/demo/SKILL.md:1")
+                else:
+                    self.assert_clean()
+
+    def test_description_budget_counts_characters_not_bytes(self) -> None:
+        self.add("skills/demo/SKILL.md", skill_md(description="é" * 600))
+        self.assert_clean()
+
+    # --- scalars the YAML parsers of hosts could reject or read differently ---
+    def test_scalars_that_strict_yaml_rejects(self) -> None:
+        for bad in ("Use when: foo", '"unterminated', "'unterminated", "@leading", "`tick", "%percent",
+                    "text #comment", "ends with colon:", "~", "null", "Null", "NULL", '"a"b"', '"back\\slash"'):
+            with self.subTest(bad=bad):
+                self.setUp()
+                self.add("skills/demo/SKILL.md", f"---\nname: demo\ndescription: {bad}\n---\nBody\n")
+                self.assert_finding("frontmatter-unsupported-syntax", "skills/demo/SKILL.md:3")
+
+    def test_quoted_scalars_may_contain_colons_and_hashes(self) -> None:
+        self.add("skills/demo/SKILL.md", '---\nname: demo\ndescription: "Use when: foo # bar"\n---\nBody\n')
+        self.assert_clean()
+
+    def test_single_quoted_name_is_unquoted_before_validation(self) -> None:
+        self.add("skills/demo/SKILL.md", "---\nname: 'demo'\ndescription: ok\n---\nBody\n")
+        self.assert_clean()
+
+    def test_empty_description_is_missing(self) -> None:
+        self.add("skills/demo/SKILL.md", "---\nname: demo\ndescription:\n---\nBody\n")
+        self.assert_finding("description-missing", "skills/demo/SKILL.md:3")
+
+    def test_metadata_nesting_only_applies_under_metadata(self) -> None:
+        self.add("skills/demo/SKILL.md", "---\nname: demo\ndescription: ok\n  nested: value\n---\nBody\n")
+        self.assert_finding("frontmatter-unsupported-syntax", "skills/demo/SKILL.md:4")
+
+    # --- commonmark links ---
+    def test_escaping_links_in_every_inline_form_are_caught(self) -> None:
+        forms = {
+            "padded": "[a]( ../../../README.md )",
+            "single-quoted title": "[a](../../../README.md 't')",
+            "paren title": "[a](../../../README.md (t))",
+            "double-quoted title": '[a](../../../README.md "t")',
+            "angle brackets": "[a](<../../../README.md>)",
+            "angle brackets with space": "[a](<../../../x y.md>)",
+            "destination on next line": "[a](\n../../../README.md)",
+            "image": "![a](../../../README.md)",
+        }
+        for label, link in forms.items():
+            with self.subTest(form=label):
+                self.setUp()
+                self.add("skills/demo/SKILL.md", skill_md(body=f"{link}\n"))
+                self.assert_finding("link-escapes-skill", "skills/demo/SKILL.md:5")
+
+    def test_unparseable_links_fail_closed(self) -> None:
+        for bad in ("[a](<unterminated", "[a](x \"unterminated title", "[a](x y)", "[a](", "[a](x (t)"):
+            with self.subTest(bad=bad):
+                self.setUp()
+                self.add("skills/demo/SKILL.md", skill_md(body=f"{bad}\n"))
+                self.assert_finding("link-unparseable", "skills/demo/SKILL.md:5")
+
+    def test_link_with_parentheses_in_destination(self) -> None:
+        self.add("skills/demo/SKILL.md", skill_md(body="[a](references/a(1).md)\n"))
+        self.add("skills/demo/references/a(1).md", "# A\n")
+        self.assert_clean()
+
+    def test_code_spans_do_not_create_links(self) -> None:
+        self.add("skills/demo/SKILL.md", skill_md(body="use `](` literally and `[a](missing.md)` here\n"))
+        self.assert_clean()
+
+    def test_sibling_directory_prefix_is_not_the_skill_directory(self) -> None:
+        self.valid_skill("demo-evil")
+        self.add("skills/demo/SKILL.md", skill_md(body="[x](../demo-evil/references/a.md)\n"))
+        self.assert_finding("link-escapes-skill", "skills/demo/SKILL.md:5")
+
+    def test_dot_dot_normalisation_inside_the_skill_is_fine(self) -> None:
+        self.add("skills/demo/SKILL.md", skill_md(body="[x](references/../references/a.md)\n"))
+        self.add("skills/demo/references/a.md", "# A\n")
+        self.assert_clean()
+
+    def test_fence_rules_follow_commonmark(self) -> None:
+        escape = "[x](../../../README.md)"
+        cases = {
+            "four-space indented fence is not a fence": f"    ```\n{escape}\n",
+            "tilde inside a backtick fence does not close it": f"```\n~~~\n```\n{escape}\n",
+            "inline span at line start is not a fence": f"```a``` text\n{escape}\n",
+            "backtick fence info string with backtick is not a fence": f"``` js `x`\n{escape}\n",
+        }
+        for label, body in cases.items():
+            with self.subTest(case=label):
+                self.setUp()
+                self.add("skills/demo/SKILL.md", skill_md(body=body))
+                proc = self.scan()
+                self.assertEqual(proc.returncode, 1, proc.stdout)
+                self.assertRegex(proc.stdout, r"(?m)^skills: link-escapes-skill at skills/demo/SKILL\.md:\d+$")
+
+    def test_fences_hide_links_only_while_open(self) -> None:
+        body = ("````\n[a](missing.md)\n````\n```\n[b](missing.md)\n```\n~~~~\n[c](missing.md)\n~~~~\n"
+                "````\n```\n[d](missing.md)\n")  # last fence never closes, so it hides the rest
+        self.add("skills/demo/SKILL.md", skill_md(body=body))
+        self.assert_clean()
+
+    # --- manifests ---
+    def test_duplicate_manifest_keys_are_unparseable(self) -> None:
+        self.add("plugin.json", '{"name": "a", "name": "b"}\n')
+        self.assert_finding("manifest-unparseable", "plugin.json")
+
+    def test_nan_in_manifest_is_unparseable(self) -> None:
+        self.add("plugin.json", '{"name": "a", "version": NaN}\n')
+        self.assert_finding("manifest-unparseable", "plugin.json")
+
+    def test_manifest_values_must_be_strings(self) -> None:
+        for doc in ('{"name": "a", "version": 1}', '{"name": ["a"]}', '{"name": "a", "keywords": "k"}',
+                    '{"name": "a", "author": 3}', '{"name": "a", "author": {"name": 3}}'):
+            with self.subTest(doc=doc):
+                self.setUp()
+                self.add("plugin.json", doc + "\n")
+                self.assert_finding("manifest-value-invalid", "plugin.json")
+
+    def test_author_object_with_strings_is_clean(self) -> None:
+        self.add("plugin.json", '{"name": "a", "author": {"name": "n", "email": "e"}}\n')
+        self.assert_clean()
+
+    def test_marketplace_source_must_be_the_repository_root(self) -> None:
+        for source in ('"../../x"', '{"source": "github", "repo": "x/y"}', '"./sub"', '"https://example.invalid/x.git"', "null"):
+            with self.subTest(source=source):
+                self.setUp()
+                self.add(".claude-plugin/plugin.json", '{"name": "demo"}\n')
+                self.add(".claude-plugin/marketplace.json", f'{{"name": "m", "plugins": [{{"name": "demo", "source": {source}}}]}}\n')
+                self.assert_finding("marketplace-source-invalid", ".claude-plugin/marketplace.json")
+
+    def test_marketplace_source_accepts_dot_and_dot_slash(self) -> None:
+        for source in ("./", "."):
+            with self.subTest(source=source):
+                self.setUp()
+                self.add(".claude-plugin/plugin.json", '{"name": "demo"}\n')
+                self.add(".claude-plugin/marketplace.json", f'{{"name": "m", "plugins": [{{"name": "demo", "source": "{source}"}}]}}\n')
+                self.assert_clean()
+
+    def test_marketplace_values_must_be_strings(self) -> None:
+        self.add(".claude-plugin/marketplace.json", '{"name": 1, "plugins": []}\n')
+        self.assert_finding("manifest-value-invalid", ".claude-plugin/marketplace.json")
+
+    def test_marketplace_entry_name_is_checked_against_either_manifest(self) -> None:
+        self.add(".claude-plugin/plugin.json", '{"name": "demo"}\n')
+        self.add(".claude-plugin/marketplace.json", '{"name": "m", "plugins": [{"name": "other", "source": "./"}]}\n')
+        self.assert_finding("marketplace-name-mismatch", ".claude-plugin/marketplace.json")
+
+    # --- environment ---
+    def test_git_environment_cannot_redirect_the_check(self) -> None:
+        self.add("CLAUDE.md", "x\n")
+        other = Path(self._tmp.name) / "other"
+        other.mkdir()
+        run_git(other, "init", "-q")
+        for var, value in (("GIT_DIR", str(other / ".git")), ("GIT_INDEX_FILE", os.devnull)):
+            with self.subTest(var=var):
+                proc = subprocess.run(
+                    [sys.executable, "-I", str(SCRIPT), str(self.repo)],
+                    capture_output=True, text=True, check=False, env={**ENV, var: value},
+                )
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertRegex(proc.stdout, r"(?m)^skills: root-entry-not-allowed at CLAUDE\.md$")
 
 
 if __name__ == "__main__":
