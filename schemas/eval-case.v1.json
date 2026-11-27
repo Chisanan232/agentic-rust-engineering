@@ -1,0 +1,213 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "eval-case.v1.json",
+  "title": "ARE evaluation case",
+  "description": "One task over one pinned fixture, the oracle that grades it and the arms compared. Arm D (planner) is NOT_APPLICABLE until a planner exists.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "title",
+    "fixture",
+    "prompt",
+    "oracle",
+    "arms",
+    "controls",
+    "holdout"
+  ],
+  "properties": {
+    "schema": {
+      "const": "are.eval-case/v1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$(?![\\s\\S])"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "\\S"
+    },
+    "fixture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "tree_sha256"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^evaluation/fixtures/[a-z0-9][a-z0-9-]*$(?![\\s\\S])"
+        },
+        "tree_sha256": {
+          "$ref": "common.v1.json#/$defs/sha256"
+        }
+      }
+    },
+    "prompt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000,
+      "pattern": "\\S"
+    },
+    "oracle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "correct_state",
+        "selection",
+        "rationale"
+      ],
+      "properties": {
+        "correct_state": {
+          "$ref": "common.v1.json#/$defs/verification_state"
+        },
+        "selection": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "pattern": "\\S"
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "pattern": "\\S"
+        }
+      }
+    },
+    "arms": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "A",
+        "B",
+        "C"
+      ],
+      "properties": {
+        "A": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "description",
+            "skill"
+          ],
+          "properties": {
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "pattern": "\\S"
+            },
+            "skill": {
+              "type": "null"
+            }
+          }
+        },
+        "B": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "description",
+            "skill"
+          ],
+          "properties": {
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "pattern": "\\S"
+            },
+            "skill": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "\\S"
+            }
+          }
+        },
+        "C": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "description",
+            "skill"
+          ],
+          "properties": {
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "pattern": "\\S"
+            },
+            "skill": {
+              "const": "rust-engineering"
+            }
+          }
+        },
+        "D": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "description",
+            "status"
+          ],
+          "properties": {
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "pattern": "\\S"
+            },
+            "status": {
+              "const": "NOT_APPLICABLE"
+            }
+          }
+        }
+      }
+    },
+    "controls": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_tokens",
+        "max_tool_calls",
+        "max_wall_seconds",
+        "repetitions",
+        "independent_scorers"
+      ],
+      "properties": {
+        "max_tokens": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_tool_calls": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_wall_seconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "repetitions": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "independent_scorers": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "holdout": {
+      "type": "boolean"
+    },
+    "extensions": {
+      "type": "object"
+    }
+  }
+}
