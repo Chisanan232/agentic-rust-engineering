@@ -38,11 +38,12 @@ change, and a separate diagnostics skill would compete with the core skill for
 the same prompts ("fix this error in my crate").
 
 Budgets are project choices, not host limits, enforced by `scripts/check_skills.py`:
-`SKILL.md` at most 250 lines and 16 KiB (a proxy for about 3,000 tokens; no
-tokenizer is used); description at most 600 characters. The Agent Skills
-specification allows 1,024 characters and Claude Code truncates the combined
-`description` and `when_to_use` text at 1,536 characters in its listing; 600
-keeps room in the shared listing budget.
+`SKILL.md` at most 250 lines and 16 KiB (a proxy for about 4,000 tokens, under
+the specification's recommended 5,000; no tokenizer is used); description at
+most 600 characters. The Agent Skills specification allows 1,024 characters;
+Claude Code truncates a listing entry (the description, plus `when_to_use`,
+which ARE does not use) at 1,536 characters and Codex shortens descriptions
+under a shared listing budget; 600 keeps room in that budget.
 
 Rule for adding any skill: it needs a distinct trigger and a trigger-evaluation
 result showing no collision with existing skills.
