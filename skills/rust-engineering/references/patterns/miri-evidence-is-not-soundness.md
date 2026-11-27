@@ -14,7 +14,7 @@ The Miri README says Miri tests one of the possible executions of a program and 
 - The `cargo miri` command line, its exit status and its complete output are available.
 - The unsafe code under the claim is named, and whether the run executed it is known.
 ## Exceptions
-- WHEN the claim is only that the observed run reported no undefined behavior THEN ADOPT: the PASS line can apply; state the executed paths, target and flags.
+- WHEN the claim is only that the observed run reported no undefined behavior THEN ADOPT: the PASS line can apply; state the executed paths, target and flags (the default_checks field gates the flags).
 - WHEN the claim involves no unsafe code THEN NOT_APPLICABLE: nothing needs a soundness check.
 - WHEN Miri is not installed or needs a toolchain that is not present THEN BLOCKED(missing_tool): report NOT_RUN and name what is missing; do not install anything unasked.
 ## Alternatives
@@ -23,11 +23,12 @@ The Miri README says Miri tests one of the possible executions of a program and 
 ## Trade-offs
 - Miri runs are slow and cover few executions, so the answer is often NOT_VERIFIED; that is honest, and cheaper than a false soundness claim.
 ## Required evidence
-- [observed] whether `cargo miri` ran to completion, 1 or 0 {fields: miri_ran}
+- [observed] 1 when `cargo miri` ran to completion, 0 when it was not run or did not finish {fields: miri_ran}
 - [observed] exit status of the completed run {fields: exit}
 - [observed] number of undefined-behavior reports in the output {fields: ub_reported}
 - [observed] 1 when the run stopped on an unsupported operation, else 0 {fields: unsupported}
-- [observed] 1 when the executed tests reach the unsafe code under the claim, else 0 {fields: unsafe_executed}
+- [observed] 1 when a named test, or coverage output, shows the unsafe code under the claim executed in the run, else 0; never 1 by assumption {fields: unsafe_executed}
+- [observed] 1 when the run used no Miri flag that disables or weakens a check (for example flags that disable validation, aliasing checks, leak checks or isolation), 0 when any was used or the flags are unknown {fields: default_checks}
 - [observed] 1 when the claim is that the code is sound or has no undefined behavior at all, 0 when it is only about the observed run {fields: claim_is_soundness}
 ## Verification
 - tool or parser error -> ERROR
@@ -36,7 +37,7 @@ The Miri README says Miri tests one of the possible executions of a program and 
 - unsupported = 1 -> NOT_VERIFIED
 - exit != 0 -> FAIL
 - claim_is_soundness = 1 -> NOT_VERIFIED
-- miri_ran = 1 and exit = 0 and ub_reported = 0 and unsupported = 0 and unsafe_executed = 1 and claim_is_soundness = 0 -> PASS
+- miri_ran = 1 and exit = 0 and ub_reported = 0 and unsupported = 0 and unsafe_executed = 1 and default_checks = 1 and claim_is_soundness = 0 -> PASS
 - otherwise -> NOT_VERIFIED
 ## Escalation
 - Report the command, what Miri covered and what it did not; ask only when the claim gates a release or a safety review.

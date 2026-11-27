@@ -23,7 +23,7 @@ The Cargo book gives `overflow-checks` a default of on for the dev profile and o
 - Another profile means another build and run, which costs time and disk; the claim can instead be narrowed.
 ## Required evidence
 - [observed] 1 when the run passed under separate-tool-failure-from-pass, else 0 {fields: run_passed}
-- [observed] 1 when the overflow-checks setting of the run and of the claimed profile were both read from resolved settings, 0 when either was assumed {fields: settings_known}
+- [observed] 1 when the overflow-checks setting of the run and of the claimed profile were both read from the resolved build (manifest profile tables including per-package and build-override entries, configuration, environment and RUSTFLAGS), 0 when either was assumed or only the top-level profile table was read {fields: settings_known}
 - [observed] 1 when those two settings are equal, else 0 {fields: profiles_match}
 ## Verification
 - tool or parser error -> ERROR
