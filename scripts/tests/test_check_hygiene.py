@@ -7,6 +7,7 @@ so a scanner that exits 1 silently cannot pass.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -22,8 +23,15 @@ ALGO = "RS" "A"
 ORG = "hor" "onom"
 
 
-def run_git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+# Isolate from the developer's global and system git configuration.
+ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+def run_git(repo: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True, capture_output=True, text=True, env=ENV,
+    ).stdout
 
 
 class HygieneTest(unittest.TestCase):
@@ -42,18 +50,20 @@ class HygieneTest(unittest.TestCase):
         path.write_bytes(data.encode() if isinstance(data, str) else data)
         run_git(self.repo, "add", "--", name)
 
-    def scan(self) -> subprocess.CompletedProcess[str]:
+    def scan(self, root: Path | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, "-I", str(SCRIPT), str(self.repo)],
+            [sys.executable, "-I", str(SCRIPT), str(root or self.repo)],
             capture_output=True,
             text=True,
             check=False,
+            env=env or ENV,
         )
 
     def assert_finding(self, rule: str, location: str, content: str | None = None) -> None:
         proc = self.scan()
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-        self.assertIn(f"hygiene: {rule} at {location}", proc.stdout)
+        pattern = rf"(?m)^hygiene: {re.escape(rule)} at {re.escape(location)}$"
+        self.assertRegex(proc.stdout, pattern)
         if content:
             self.assertNotIn(content, proc.stdout + proc.stderr)
 
@@ -95,7 +105,8 @@ class HygieneTest(unittest.TestCase):
         self.add(f"{KEY}-77.md", "clean content\n")
         proc = self.scan()
         self.assertEqual(proc.returncode, 1)
-        self.assertIn("hygiene: private-tracker-key in path", proc.stdout)
+        self.assertRegex(proc.stdout, r"(?m)^hygiene: private-tracker-key in path \[REDACTED\]\.md$")
+        self.assertNotIn(KEY, proc.stdout + proc.stderr)
 
     def test_utf16_content_is_detected(self) -> None:
         self.add("u16.txt", f"{KEY}-5\n".encode("utf-16"))
@@ -138,16 +149,78 @@ class HygieneTest(unittest.TestCase):
         self.assertNotIn("PASS", proc.stdout)
 
     def test_non_repository_is_an_error(self) -> None:
-        proc = subprocess.run(
-            [sys.executable, "-I", str(SCRIPT), self._tmp.name],
-            capture_output=True, text=True, check=False,
+        outside = Path(self._tmp.name) / "plain"
+        outside.mkdir()
+        env = {**ENV, "GIT_CEILING_DIRECTORIES": self._tmp.name}
+        proc = self.scan(root=outside, env=env)
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("hygiene: ERROR", proc.stderr)
+
+    def test_case_insensitive_key_and_org(self) -> None:
+        self.add("lower.txt", f"{KEY.lower()}-12\n{ORG.upper()}\n")
+        self.assert_finding("private-tracker-key", "lower.txt:1")
+        self.assert_finding("private-org-name", "lower.txt:2")
+
+    def test_key_next_to_word_characters_is_detected(self) -> None:
+        for text in (f"feat_{KEY}-12", f"x{KEY}-5", f"{KEY}-5a", f"{KEY}-5_x"):
+            with self.subTest(text=text):
+                self.setUp()
+                self.add("f.txt", text + "\n")
+                self.assert_finding("private-tracker-key", "f.txt:1", text)
+
+    def test_key_header_with_tab_is_detected(self) -> None:
+        self.add("k.pem", f"-----BEGIN {ALGO}\tPRIVATE KEY-----\n")
+        self.assert_finding("private-key-block", "k.pem:1")
+
+    def test_crlf_content_is_detected_on_the_right_line(self) -> None:
+        self.add("crlf.txt", f"one\r\ntwo {KEY}-1\r\n")
+        self.assert_finding("private-tracker-key", "crlf.txt:2")
+
+    def test_very_long_line_is_scanned(self) -> None:
+        self.add("long.txt", "a" * 2_000_000 + f" {KEY}-1\n")
+        self.assert_finding("private-tracker-key", "long.txt:1")
+
+    def test_empty_repository_passes_with_zero_entries(self) -> None:
+        proc = self.scan()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("hygiene: PASS (0 entries)", proc.stdout)
+
+    def test_unicode_path_without_findings_passes(self) -> None:
+        self.add("docs/概要.md", "clean\n")
+        self.assertEqual(self.scan().returncode, 0)
+
+    def test_subdirectory_root_scans_whole_repository(self) -> None:
+        self.add("sub/clean.txt", "ok\n")
+        self.add("top.txt", f"{KEY}-3\n")
+        proc = self.scan(root=self.repo / "sub")
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertRegex(proc.stdout, r"(?m)^hygiene: private-tracker-key at top\.txt:1$")
+
+    def test_conflicted_index_entries_are_scanned(self) -> None:
+        sha = subprocess.run(
+            ["git", "-C", str(self.repo), "hash-object", "-w", "--stdin"],
+            input=f"{KEY}-4\n", capture_output=True, text=True, check=True, env=ENV,
+        ).stdout.strip()
+        lines = "".join(f"100644 {sha} {stage}\tc.txt\n" for stage in (1, 2, 3))
+        subprocess.run(
+            ["git", "-C", str(self.repo), "update-index", "--index-info"],
+            input=lines, text=True, check=True, capture_output=True, env=ENV,
         )
-        self.assertEqual(proc.returncode, 2)
+        self.assert_finding("private-tracker-key", "c.txt:1")
+
+    def test_git_dir_environment_cannot_redirect_the_scan(self) -> None:
+        self.add("bad.txt", f"{KEY}-8\n")
+        other = Path(self._tmp.name) / "other"
+        other.mkdir()
+        run_git(other, "init", "-q")
+        env = {**ENV, "GIT_DIR": str(other / ".git")}
+        proc = self.scan(env=env)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
 
     def test_too_many_arguments_is_a_usage_error(self) -> None:
         proc = subprocess.run(
             [sys.executable, "-I", str(SCRIPT), "a", "b"],
-            capture_output=True, text=True, check=False,
+            capture_output=True, text=True, check=False, env=ENV,
         )
         self.assertEqual(proc.returncode, 2)
 
