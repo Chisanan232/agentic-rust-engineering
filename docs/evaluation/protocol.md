@@ -30,6 +30,17 @@ A is no skill, B is an existing third-party skill, C is the ARE core skill. Arm
 D (ARE plus an optional planner) is `NOT_APPLICABLE` until a planner exists.
 Every case names arms A, B and C.
 
+## What an agent under evaluation may see
+
+Each fixture has two sides. `crate/` is the task material and is the only thing an
+agent may see: copy it, and nothing else, into a fresh sandbox directory with a
+neutral name. `oracle/` holds the rubric (the correct verification state) and is
+never copied into a sandbox, nor are `manifest.json`, the cases or the results.
+The crates use one neutral package name and carry no comments, names or text that
+state their role or the expected verdict; a test enforces this. An agent that can
+read the rubric or the fixture's directory name is not being evaluated, so a
+harness that cannot guarantee the copy rule must not claim a `real_agent_run`.
+
 ## Recording a real run
 
 Running an agent costs money and time and is never done by the runner. It needs
@@ -79,7 +90,7 @@ need repetitions.
 agent and never uses the network.
 
 - `static` checks the fixture manifest (every file pinned, tree hash, no
-  symlinks or special files, file names in a safe alphabet, rubric present and
+  symlinks or special files, file names in a safe alphabet, rubric present in `oracle/` and
   valid, and no `target/` directory at all: build fixtures with `CARGO_TARGET_DIR`
   pointing elsewhere),
   each case against its schema, its pinned fixture and its rubric (the oracle
