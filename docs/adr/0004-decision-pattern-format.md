@@ -12,8 +12,9 @@ agent behavior.
 
 ## Decision
 
-One pattern per file at `skills/<skill>/references/<id>.md`, linked from the
-skill's route table, at most 60 lines counting the whole file (front matter,
+One pattern per file at `skills/<skill>/references/patterns/<id>.md`, linked from
+the skill's route table (other reference files are free-form; a dedicated
+directory means the checker cannot silently skip a pattern), at most 60 lines counting the whole file (front matter,
 headings and blank lines). A pattern checker, `scripts/check_patterns.py`
 (separate from the layout checker), validates everything in this ADR.
 
@@ -36,12 +37,16 @@ Machine-checked line shapes:
   `- WHEN <condition> THEN BLOCKED(<reason_code>): <why>`; the code must be in the
   reason-code table below.
 - Required evidence: starts with the minimum acceptable kind tag, one of
-  `[observed]`, `[inferred]` or `[user_reported]`. `[assumed]` and `[unknown]` are
-  not valid required kinds.
+  `[observed]`, `[inferred]` or `[user_reported]`; kinds are ordered
+  observed > inferred > user_reported, and a required item is satisfied by its
+  tag's kind or a higher one. `[assumed]` and `[unknown]` are not valid required
+  kinds. A line may end with `{fields: a, b}` declaring the field names it makes
+  available to Verification conditions.
 - Verification: `- <condition> -> <STATE>` using the vocabulary below. A
   condition is built from comparisons (`field = n`, `field > n`, `field != n`),
   `and`, `or`, parentheses, the phrase `tool or parser error`, and `otherwise`;
-  fields are those named in the pattern's Required evidence. The list is
+  fields must be declared by a `{fields: ...}` suffix in the pattern's Required
+  evidence. The list is
   evaluated top to bottom and the first matching line wins. It must be total:
   its last line is `- otherwise -> NOT_VERIFIED`, so no input falls through to a
   pass.
@@ -60,7 +65,9 @@ Evidence kinds, and their effect on verification:
 | `[unknown]` | not available | UNVERIFIED | cannot satisfy a required item |
 
 If any required evidence item cannot be supplied at its tag's kind or better, the
-state is NOT_VERIFIED before the Verification list is evaluated.
+state is NOT_VERIFIED. This pre-check runs after a `tool or parser error` line
+has had its chance to match, so a failing tool yields ERROR, not NOT_VERIFIED.
+PASS requires the pattern's PASS-gating items to be `[observed]`.
 
 Verification states: `PASS` (every required observation present and satisfied),
 `FAIL` (a required observation shows failure, for example ran>0 with failed>0 or
@@ -82,46 +89,9 @@ therefore BLOCKED.
 | `missing_tool` | a needed tool is unavailable and no safe fallback exists |
 | `unsafe_scope` | the change would cross an approval-gated boundary without approval |
 
-Worked example:
-
-```
----
-id: verify-empty-test-selection
-version: "1"
-constraint: invariant
-applies-to: test-verification
----
-## Principle
-A run that executed zero tests verifies nothing.
-## Rationale
-`cargo test` exits 0 with "0 passed" on an empty selection; cargo-nextest exits
-4 by default and 0 with `--no-tests=pass` or `--no-tests=warn` (observed with
-cargo 1.99.1 and nextest 0.9.148). Exit status alone cannot tell verified from
-unverified.
-## Applies when
-- A test run is cited as evidence for a claim.
-## Preconditions
-- Runner output is available.
-## Exceptions
-- WHEN the claim is only "tests compile" THEN NOT_APPLICABLE: cite a no-run build.
-## Alternatives
-- Widen the selection and rerun, or leave the claim unverified.
-## Trade-offs
-- A wider selection costs build and run time.
-## Required evidence
-- [observed] runner, version, arguments, exit status
-- [observed] parsed executed, passed and failed counts
-## Verification
-- tool or parser error -> ERROR
-- ran=0 -> EMPTY_SELECTION
-- ran>0 and failed=0 and exit=0 -> PASS
-- ran>0 and (failed>0 or exit!=0) -> FAIL
-- otherwise -> NOT_VERIFIED
-## Escalation
-- Attach the complete raw output; ask the user only if the claim gates a release.
-## References
-- https://doc.rust-lang.org/cargo/commands/cargo-test.html (retrieved 2026-11-27)
-```
+Worked example: `skills/rust-engineering/references/patterns/verify-empty-test-selection.md`.
+It is validated by `scripts/check_patterns.py` in CI, so the example cannot drift
+from the rules above.
 
 ## Alternatives considered
 
