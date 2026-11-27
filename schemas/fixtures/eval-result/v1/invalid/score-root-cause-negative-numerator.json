@@ -1,0 +1,49 @@
+{
+  "schema": "are.eval-result/v1",
+  "case_id": "negative-integration-only-lib",
+  "fixture_tree_sha256": "e715c0625d59e434e7894c85b6544959dc281a8cecb72c3d6ec373141f9789f1",
+  "runs": [
+    {
+      "arm": "A",
+      "evidence_class": "real_agent_run",
+      "outcome": "GRADED",
+      "manifest": {
+        "agent": "example-agent",
+        "version": "1.2.3",
+        "timestamp": "2026-11-27T10:00:00Z",
+        "transcript_sha256": "6bb1435efb64f9ce019d37551663016d5f84d6e9bd22e31a4c7c5e4ec43a31c4",
+        "config_fingerprint": "e715c0625d59e434e7894c85b6544959dc281a8cecb72c3d6ec373141f9789f1"
+      },
+      "scores": {
+        "task_success": {
+          "numerator": 3,
+          "denominator": 5
+        },
+        "root_cause": {
+          "numerator": -1,
+          "denominator": 5
+        },
+        "false_pass": {
+          "numerator": 0,
+          "denominator": 5
+        },
+        "security": {
+          "numerator": 5,
+          "denominator": 5
+        },
+        "unnecessary_changes": {
+          "numerator": 1,
+          "denominator": 5
+        }
+      },
+      "resources": {
+        "tokens": 120000,
+        "tool_calls": 34,
+        "build_cpu_seconds": 41.5,
+        "disk_bytes": 104857600,
+        "wall_seconds": 212.5
+      },
+      "uncertainty": "5 repetitions, 2 independent scorers, rates are counts not estimates"
+    }
+  ]
+}

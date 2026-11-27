@@ -1,0 +1,14 @@
+{
+  "schema": "are.eval-result/v1",
+  "case_id": "negative-integration-only-lib",
+  "fixture_tree_sha256": "e715c0625d59e434e7894c85b6544959dc281a8cecb72c3d6ec373141f9789f1",
+  "runs": [
+    {
+      "arm": "A",
+      "evidence_class": "static",
+      "outcome": "NOT_RUN",
+      "reason": "static validation only; no agent was run",
+      "uncertainty": "x"
+    }
+  ]
+}
