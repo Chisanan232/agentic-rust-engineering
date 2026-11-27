@@ -72,6 +72,30 @@ def show(path: object) -> str:
     return text if re.fullmatch(r"[A-Za-z0-9._/@+-]+", text) else json.dumps(text)
 
 
+def present(path: Path) -> bool:
+    """True when something (even a dangling symlink) exists at `path`.
+
+    Unlike Path.exists(), an error other than "not found" (for example permission
+    denied on a parent) is not read as absence: that would let an unreadable tree
+    pass as empty. It raises EnvError instead.
+    """
+    try:
+        os.lstat(path)
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise EnvError("cannot inspect the evaluation tree (permission or I/O error)") from exc
+    return True
+
+
+def entries(directory: Path) -> list[Path]:
+    """Sorted directory entries; any I/O error is an environment error, never an empty list."""
+    try:
+        return sorted(directory.iterdir())
+    except OSError as exc:
+        raise EnvError("cannot list a directory of the evaluation tree (permission or I/O error)") from exc
+
+
 def read_bounded(path: Path) -> bytes:
     """Read a regular, non-symlink file of at most MAX_BYTES. Raises ValueError otherwise."""
     try:
@@ -146,14 +170,14 @@ def schema_errors(instance: object, schemas: dict[str, object], name: str, ref: 
 
 def list_json(directory: Path, kind: str, findings: list[str], name_re: re.Pattern[str] | None = None) -> list[Path]:
     """List the .json files of a data directory and report every other entry instead of skipping it."""
-    if not directory.exists() and not directory.is_symlink():
+    if not present(directory):
         return []
     rel = f"evaluation/{directory.name}"
     if directory.is_symlink() or not directory.is_dir():
         findings.append(f"evaluation: {kind}-unexpected-entry at {rel}")
         return []
     good = []
-    for entry in sorted(directory.iterdir()):
+    for entry in entries(directory):
         regular = entry.is_file() and not entry.is_symlink() and entry.suffix == ".json"
         if regular and (name_re is None or name_re.fullmatch(entry.name)):
             good.append(entry)
@@ -168,28 +192,28 @@ def list_json(directory: Path, kind: str, findings: list[str], name_re: re.Patte
 def fixture_files(root: Path, name: str, report: list[str] | None = None) -> tuple[dict[str, str], list[str]]:
     """Hash every regular file of a fixture crate; return (hashes, problem findings).
 
-    Only the crate's own top-level `target/` build directory is skipped; a directory
-    named `target` anywhere else is part of the fixture. Symlinks, special files,
-    unreadable entries and names outside a safe alphabet are reported, never hashed.
+    Every directory is part of the fixture, including one named `target`: a present
+    build directory is a finding (build with CARGO_TARGET_DIR elsewhere). Symlinks,
+    special files, unreadable entries and names outside a safe alphabet are reported,
+    never hashed.
     """
     base = root / "evaluation" / "fixtures" / name
     loc = f"evaluation/fixtures/{show(name)}"
     files: dict[str, str] = {}
     problems: list[str] = []
+    if present(base / "target"):
+        problems.append(f"evaluation: fixture-target-directory at {loc}/target")
 
     def walk_error(exc: OSError) -> None:
         problems.append(f"evaluation: fixture-directory-unreadable at {loc}")
 
     for dirpath, dirnames, filenames in os.walk(base, followlinks=False, onerror=walk_error):
-        top = Path(dirpath) == base
         keep = []
         for d in sorted(dirnames):
             full = Path(dirpath) / d
             rel = full.relative_to(base).as_posix()
             if full.is_symlink():
                 problems.append(f"evaluation: fixture-symlink at {loc}/{show(rel)}")
-            elif top and d == "target":
-                continue
             else:
                 keep.append(d)
         dirnames[:] = keep
@@ -213,7 +237,7 @@ def fixture_files(root: Path, name: str, report: list[str] | None = None) -> tup
 def check_fixtures(root: Path, findings: list[str]) -> dict[str, dict]:
     """Return {fixture name: rubric} for fixtures that verified; report the rest."""
     fixtures_dir = root / "evaluation" / "fixtures"
-    if not fixtures_dir.exists() and not fixtures_dir.is_symlink():
+    if not present(fixtures_dir):
         return {}
     if fixtures_dir.is_symlink() or not fixtures_dir.is_dir():
         findings.append("evaluation: fixture-stray-entry at evaluation/fixtures")
@@ -221,14 +245,14 @@ def check_fixtures(root: Path, findings: list[str]) -> dict[str, dict]:
     manifest_path = fixtures_dir / "manifest.json"
     where = "evaluation/fixtures/manifest.json"
     on_disk = []
-    for entry in sorted(fixtures_dir.iterdir()):
+    for entry in entries(fixtures_dir):
         if entry.name == "manifest.json":
             continue
         if entry.is_dir() and not entry.is_symlink():
             on_disk.append(entry.name)
         else:
             findings.append(f"evaluation: fixture-stray-entry at evaluation/fixtures/{show(entry.name)}")
-    if not manifest_path.exists() and not manifest_path.is_symlink():
+    if not present(manifest_path):
         if on_disk:
             findings.append(f"evaluation: fixture-manifest-missing at {where}")
         return {}
@@ -352,9 +376,6 @@ def check_result(result: object, where: str, root: Path, schemas: dict[str, obje
         if not valid_timestamp(manifest["timestamp"]):
             findings.append(f"evaluation: result-manifest-timestamp-invalid at {loc}")
         digest = manifest["transcript_sha256"]
-        if digest in seen:
-            findings.append(f"evaluation: result-transcript-reused at {loc}")
-        seen.add(digest)
         stored = root / "evaluation" / "transcripts" / f"{digest}.json"
         try:
             data = read_bounded(stored)
@@ -373,6 +394,10 @@ def check_result(result: object, where: str, root: Path, schemas: dict[str, obje
             findings.append(f"evaluation: result-transcript-invalid at {loc}")
             continue
         assert isinstance(transcript, dict)
+        canonical = sha256_bytes(json.dumps(transcript, sort_keys=True, separators=(",", ":")).encode())
+        if canonical in seen:  # same content, however it was spaced or ordered, is one run
+            findings.append(f"evaluation: result-transcript-reused at {loc}")
+        seen.add(canonical)
         expected = build_run(case, transcript, run["arm"], manifest)
         if run["scores"] != expected["scores"] or run["resources"] != expected["resources"]:
             findings.append(f"evaluation: result-scores-mismatch at {loc}")
@@ -430,7 +455,8 @@ def check_transcript(transcript: object, case: dict, arm: str) -> list[str]:
         problems.append("transcript-invalid")
     for key in optional & keys:
         value = transcript[key]
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0 or value != value or value in (float("inf"),):
+        kinds = (int,) if key in ("tokens", "tool_calls") else (int, float)
+        if isinstance(value, bool) or not isinstance(value, kinds) or value < 0 or value != value or value == float("inf"):
             problems.append("transcript-invalid")
     return sorted(set(problems))
 
@@ -542,7 +568,7 @@ def parse_args(argv: list[str]) -> dict[str, str] | None:
 def main(argv: list[str]) -> int:
     opts = parse_args(argv[1:])
     if opts is None:
-        print("usage: are_eval.py static [--root DIR] | grade --case FILE --arm A|B|C|D "
+        print("evaluation: usage: are_eval.py static [--root DIR] | grade --case FILE --arm A|B|C|D "
               "[--transcript FILE] [--manifest FILE] [--root DIR] [--out FILE]", file=sys.stderr)
         return 2
     root = Path(opts.get("--root", str(REPO)))
@@ -564,6 +590,9 @@ def main(argv: list[str]) -> int:
         return 2
     except (MemoryError, RecursionError):
         print("evaluation: ERROR input too large or too deeply nested", file=sys.stderr)
+        return 2
+    except OSError:
+        print("evaluation: ERROR unexpected I/O error while reading the evaluation tree", file=sys.stderr)
         return 2
     for line in findings:
         print(printable(line))
