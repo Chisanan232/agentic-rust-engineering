@@ -31,7 +31,7 @@ def run_git(repo: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, env=ENV)
 
 
-def no_loader(ref: object) -> object:
+def no_loader(ref: object, cur: str | None = None) -> object:
     raise cs.SchemaError("no refs in this test")
 
 
@@ -106,6 +106,30 @@ class ValidatorKeywordTest(unittest.TestCase):
         cs.check_schema(schema, loader)
         self.assertEqual(cs.validate(1, schema, loader), [])
         self.assertTrue(cs.validate("x", schema, loader))
+
+    def test_local_ref_inside_another_file_resolves_against_that_file(self) -> None:
+        """A `$ref` in common.v1.json must not be resolved against the referring schema."""
+        schemas = {
+            "a.v1.json": {"$defs": {}},
+            "common.v1.json": {"$defs": {"outer": {"$ref": "#/$defs/inner"}, "inner": {"type": "integer"}}},
+        }
+        loader = cs.make_loader(schemas, "a.v1.json")
+        schema = {"$ref": "common.v1.json#/$defs/outer"}
+        cs.check_schema(schema, loader)
+        self.assertEqual(cs.validate(1, schema, loader), [])
+        self.assertTrue(cs.validate("x", schema, loader))
+
+    def test_ref_cycle_raises_instead_of_passing(self) -> None:
+        schemas = {"a.v1.json": {"$defs": {"x": {"$ref": "#/$defs/x"}}}}
+        loader = cs.make_loader(schemas, "a.v1.json")
+        with self.assertRaises(cs.SchemaError):
+            cs.validate(1, {"$ref": "#/$defs/x"}, loader)
+
+    def test_patterns_ecma_262_lacks_are_refused(self) -> None:
+        for pattern in ("(?i)^abc$", "^a\\Z", "\\Aabc", "(?s)a"):
+            with self.subTest(pattern), self.assertRaises(cs.SchemaError):
+                cs.check_schema({"pattern": pattern}, no_loader)
+        cs.check_schema({"pattern": "^(?:a|b)+$"}, no_loader)
 
     def test_unresolved_or_unsupported_refs_are_refused(self) -> None:
         loader = cs.make_loader({"a.v1.json": {"$defs": {}}}, "a.v1.json")
@@ -327,6 +351,21 @@ class ScanTest(unittest.TestCase):
         proc = self.scan()
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
+    def test_fixture_hitting_a_ref_cycle_is_reported_not_skipped(self) -> None:
+        self.add("schemas/demo.v1.json", {"$schema": DIALECT, "$id": "demo.v1.json", "$ref": "#/$defs/x",
+                                           "$defs": {"x": {"$ref": "#/$defs/x"}}})
+        self.fixture("valid", "ok", {})
+        self.fixture("invalid", "no", 1)
+        self.assert_finding("fixture-validation-error", "schemas/fixtures/demo/v1/valid/ok.json")
+
+    def test_fixture_nested_past_the_depth_guard_is_reported_not_skipped(self) -> None:
+        self.add("schemas/demo.v1.json", {"$schema": DIALECT, "$id": "demo.v1.json", "type": "object",
+                                           "properties": {"n": {"$ref": "#/$defs/node"}},
+                                           "$defs": {"node": {"type": "array", "items": {"$ref": "#/$defs/node"}}}})
+        self.fixture("valid", "ok", {"n": []})
+        self.fixture("invalid", "deep", {"n": json.loads("[" * 100 + "]" * 100), "x": 1} if False else "{\"n\": " + "[" * 100 + "1" + "]" * 100 + "}")
+        self.assert_finding("fixture-validation-error", "schemas/fixtures/demo/v1/invalid/deep.json")
+
     def test_path_with_unsafe_characters_is_json_escaped(self) -> None:
         self.add("schemas/bad\"name.json", {})
         proc = self.scan()
@@ -398,6 +437,49 @@ class RepositorySchemasTest(unittest.TestCase):
     def test_repository_passes_the_checker(self) -> None:
         proc = subprocess.run([sys.executable, "-I", str(SCRIPT), str(REPO)], capture_output=True, text=True, check=False, env=ENV)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def _copy_real_schemas_into_repo(self, tmp: str) -> Path:
+        repo = Path(tmp) / "repo"
+        repo.mkdir()
+        run_git(repo, "init", "-q")
+        for src in sorted((REPO / "schemas").rglob("*.json")):
+            dst = repo / src.relative_to(REPO)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(src.read_bytes())
+        run_git(repo, "add", "-A")
+        return repo
+
+    def _scan_weakened(self, mutate) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._copy_real_schemas_into_repo(tmp)
+            path = repo / "schemas" / "verification-receipt.v1.json"
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            mutate(doc)
+            path.write_text(json.dumps(doc), encoding="utf-8")
+            run_git(repo, "add", "-A")
+            return subprocess.run([sys.executable, "-I", str(SCRIPT), str(repo)], capture_output=True, text=True, check=False, env=ENV)
+
+    def test_copied_real_schemas_pass(self) -> None:
+        proc = self._scan_weakened(lambda doc: None)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_gutting_the_receipt_rules_is_caught(self) -> None:
+        proc = self._scan_weakened(lambda doc: doc.update(allOf=[True]))
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertRegex(proc.stdout, r"(?m)^schemas: fixture-invalid-accepted at schemas/fixtures/verification-receipt/v1/invalid/pass-zero-ran\.json$")
+
+    def test_dropping_each_conditional_rule_is_caught(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            n = len(json.loads((REPO / "schemas" / "verification-receipt.v1.json").read_text(encoding="utf-8"))["allOf"])
+        for i in range(n):
+            with self.subTest(rule=i):
+                proc = self._scan_weakened(lambda doc, i=i: doc["allOf"].pop(i))
+                self.assertEqual(proc.returncode, 1, f"rule {i} can be dropped unnoticed")
+                self.assertIn("fixture-invalid-accepted", proc.stdout)
+
+    def test_dropping_the_common_vocabulary_check_is_caught(self) -> None:
+        proc = self._scan_weakened(lambda doc: doc["properties"].update(state={}))
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
 
     def _fixtures(self) -> list[tuple[Path, bool]]:
         out = []
