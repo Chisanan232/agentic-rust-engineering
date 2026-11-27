@@ -158,6 +158,18 @@ SCENARIOS = {
         "nothing established": ({"run_passed": 1, "settings_known": 0, "profiles_match": 0}, "NOT_VERIFIED"),
         "tool failure": ({"tool_error": True, "run_passed": 1, "settings_known": 1, "profiles_match": 1}, "ERROR"),
     },
+    "match-ffi-abi-to-expected-unwinding": {
+        "nothing crosses, panics caught inside": ({"crossing_possible": 0, "foreign_enters": 0, "unwind_expected": 0}, "PASS"),
+        "crossing intended with documented unwinding caller": ({"unwind_expected": 1, "abi_unwind": 1, "caller_unwind_documented": 1}, "PASS"),
+        "panic can reach a non-unwinding boundary and abort is accepted": ({"crossing_possible": 1, "abi_unwind": 0, "abort_ok": 1, "foreign_enters": 0, "unwind_expected": 0}, "PASS"),
+        "foreign exception into a non-unwinding ABI": ({"foreign_enters": 1, "abi_unwind": 0, "unwind_expected": 0, "crossing_possible": 0}, "FAIL"),
+        "crossing intended but ABI does not unwind": ({"unwind_expected": 1, "abi_unwind": 0, "caller_unwind_documented": 1}, "FAIL"),
+        "panic reaches a non-unwinding boundary and abort is not acceptable": ({"crossing_possible": 1, "abi_unwind": 0, "abort_ok": 0, "foreign_enters": 0, "unwind_expected": 0}, "FAIL"),
+        "unwinding ABI but caller behavior unknown": ({"unwind_expected": 1, "abi_unwind": 1}, "NOT_VERIFIED"),
+        "unwinding ABI, caller not documented to cope": ({"unwind_expected": 1, "abi_unwind": 1, "caller_unwind_documented": 0}, "NOT_VERIFIED"),
+        "nothing established": ({}, "NOT_VERIFIED"),
+        "tool failure": ({"tool_error": True, "crossing_possible": 0, "foreign_enters": 0, "unwind_expected": 0}, "ERROR"),
+    },
     "retry-only-with-a-changed-cause": {
         "never ran": ({"attempts": 0, "changed_cause": 0, "exit": 0}, "NOT_RUN"),
         "first attempt passes (no retry, so no cause to report)": ({"attempts": 1, "exit": 0}, "PASS"),
