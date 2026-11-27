@@ -111,11 +111,13 @@ class RunnerTest(unittest.TestCase):
         self.good()
         self.assert_clean()
 
-    def test_target_directory_is_ignored(self) -> None:
-        tree = self.good()
-        dump(self.root / "evaluation" / "fixtures" / NEG / "target" / "junk.txt", "x")
-        self.assert_clean()
-        self.assertEqual(tree, self.write_manifest()[NEG])
+    def test_a_present_target_directory_is_a_finding_not_skipped(self) -> None:
+        self.good()
+        dump(self.root / "evaluation/fixtures" / NEG / "target" / "junk.txt", "x")
+        proc = self.static()
+        self.assertEqual(proc.returncode, 1)
+        self.assertRegex(proc.stdout, rf"(?m)^evaluation: fixture-target-directory at evaluation/fixtures/{NEG}/target$")
+        self.assertRegex(proc.stdout, rf"(?m)^evaluation: fixture-file-unpinned at evaluation/fixtures/{NEG}/target/junk\.txt$")
 
     def test_manifest_unparseable(self) -> None:
         self.good()
@@ -783,6 +785,61 @@ class RunnerTest(unittest.TestCase):
             with self.subTest(bad):
                 self.assertFalse(ev.valid_timestamp(bad))
 
+    # ================================================================ fail closed on unreadable trees
+    def _assert_environment_error(self, proc: subprocess.CompletedProcess[str]) -> None:
+        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+        self.assertIn("evaluation: ERROR", proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertNotIn("evaluation: PASS", proc.stdout)
+
+    @unittest.skipIf(os.geteuid() == 0, "permissions are not enforced for root")
+    def test_unreadable_data_directories_are_environment_errors(self) -> None:
+        self.good()
+        self.result(self.write_manifest()[NEG], [self.sim_run()])
+        dump(self.root / "evaluation/transcripts/.keep.json", "{}")
+        for name in ("cases", "results", "transcripts", "fixtures"):
+            with self.subTest(name):
+                target = self.root / "evaluation" / name
+                target.chmod(0)
+                try:
+                    self._assert_environment_error(self.static())
+                finally:
+                    target.chmod(0o755)
+
+    @unittest.skipIf(os.geteuid() == 0, "permissions are not enforced for root")
+    def test_unreadable_evaluation_directory_does_not_pass_as_empty(self) -> None:
+        self.good()
+        target = self.root / "evaluation"
+        target.chmod(0)
+        try:
+            self._assert_environment_error(self.static())
+        finally:
+            target.chmod(0o755)
+
+    def test_transcript_whitespace_variant_is_the_same_run(self) -> None:
+        tree = self.good()
+        run, _ = self.stored_real_run(tree)
+        manifest_a = run["manifest"]
+        text = (self.root / "evaluation/transcripts" / f"{manifest_a['transcript_sha256']}.json").read_text()
+        variant = text + "\n"
+        digest = hashlib.sha256(variant.encode()).hexdigest()
+        dump(self.root / "evaluation/transcripts" / f"{digest}.json", variant)
+        second = {**run, "manifest": {**manifest_a, "transcript_sha256": digest}}
+        self.result(tree, [run, second])
+        self.assert_finding("result-transcript-reused", "evaluation/results/r.json#/runs/1")
+
+    def test_fractional_counts_are_invalid_in_a_transcript(self) -> None:
+        self.good()
+        for key, value in (("tokens", 1.5), ("tool_calls", 2.5), ("tokens", -0.0)):
+            with self.subTest(key=key, value=value):
+                path = self.transcript("PASS", **{key: value})
+                self.assert_finding("transcript-invalid", "transcript", self.grade(transcript=path))
+
+    def test_printable_escapes_everything_outside_printable_ascii(self) -> None:
+        self.assertEqual(ev.printable("a b~"), "a b~")
+        self.assertEqual(ev.printable("a\nb\x1b\x7f"), "a\\nb\\x1b\\x7f")
+        self.assertEqual(ev.printable("\u00e9\u200b"), "\\xe9\\u200b")
+
     # ================================================================ grade hardening
     def test_grade_refuses_to_overwrite_an_existing_output_file(self) -> None:
         self.good()
@@ -838,7 +895,7 @@ class RunnerTest(unittest.TestCase):
             with self.subTest(args):
                 proc = self.run_cli(*args)
                 self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
-                self.assertIn("usage", proc.stderr)
+                self.assertIn("evaluation: usage:", proc.stderr)
 
     def test_root_that_is_not_a_directory_exits_2(self) -> None:
         proc = self.run_cli("static", "--root", str(self.scratch / "nope"))
