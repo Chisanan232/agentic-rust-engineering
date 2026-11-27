@@ -26,8 +26,9 @@ Every pattern declares one class in its front matter:
 ### Precedence
 
 - Hard requirements are the invariant and approval-gated patterns, as a monotone
-  union of ARE, organization and repository sources. Any file may tighten; no
-  file may remove one. The only way to relax an approval-gated item is the
+  union of ARE, organization and repository sources. Any file may tighten
+  (promote a class from default to approval-gated to invariant, add required
+  evidence); no file may remove or demote one. The only way to relax an approval-gated item is the
   user's explicit in-session approval, recorded in the decision record. An
   invariant has no removal path.
 - For defaults, the first source that defines the value wins, in this order:
@@ -58,13 +59,16 @@ No organization is hardcoded and nothing is discovered by scanning the home
 directory or the network. An overlay arrives by one of two channels:
 
 - **Policy file** (enforceable): JSON passed to a utility with `--policy <file>`
-  or the `ARE_POLICY` variable, shaped
-  `{"schema": "are.policy/v1", "patterns": {"<pattern-id>": {...}}}`. Each entry
-  may set defaults or add requirements for that pattern. A policy checker
-  (`scripts/check_policy.py`, built with the utilities) rejects the file when it
-  names an unknown pattern, changes the class of a pattern, or sets any field of
-  a pattern whose class is invariant or approval-gated other than adding
-  requirements. That is the definition of loosening.
+  or the `ARE_POLICY` variable, validated by `schemas/are.policy.v1.json` (it
+  arrives with the utilities). Shape:
+  `{"schema": "are.policy/v1", "patterns": {"<pattern-id>": {"constraint": <class>, "requires": [<evidence line>...], "defaults": {<key>: <string|number|boolean>}}}}`.
+  All entry fields are optional and unknown fields are rejected. `constraint`
+  may only promote the class. `requires` adds required evidence lines in the
+  pattern format and is always allowed. `defaults` is allowed only for a pattern
+  whose class is default. A policy checker (`scripts/check_policy.py`) rejects a
+  file that names an unknown pattern, demotes a class, sets `defaults` on an
+  invariant or approval-gated pattern, or removes anything. Anything else is by
+  definition loosening and is rejected.
 - **Host instructions** (advisory): instructions the host already loads (managed
   instructions or a private overlay skill) that cite patterns as
   `are:<pattern-id>`. No checker sees free text, so this channel can only
@@ -89,8 +93,8 @@ look productive. Doing nothing is a valid, recorded outcome.
 Sufficiency is defined, not judged ad hoc: each pattern's Required evidence list
 is its sufficiency criterion, and the verification phase of the core skill
 decides. Initial reason codes: `insufficient_evidence`, `conflicting_policy`,
-`missing_tool`, `unsafe_scope`. Adding a code requires an update to ADR 0004's
-vocabulary table.
+`missing_tool`, `unsafe_scope`. The reason-code table lives in ADR 0004 with the
+other vocabularies; adding a code requires updating it there.
 
 ## Alternatives considered
 
