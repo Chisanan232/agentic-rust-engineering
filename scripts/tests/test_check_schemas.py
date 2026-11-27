@@ -481,20 +481,21 @@ class RepositorySchemasTest(unittest.TestCase):
         proc = self._scan_weakened(lambda doc: doc["properties"].update(state={}))
         self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
 
-    # Deleting any one of these keywords changes nothing, because another keyword in
-    # the same schema already implies it. Everything else must be pinned by a fixture.
-    EQUIVALENT_DELETIONS = {
-        ("properties", "claim", "minLength"): "pattern \\S already rejects the empty string",
-        ("properties", "reason", "minLength"): "pattern \\S already rejects the empty string",
-        ("properties", "raw_output_ref", "minLength"): "pattern \\S already rejects the empty string",
-    }
-    # Same rule for the common definitions the receipt depends on (keyed by def, then path).
-    COMMON_EQUIVALENT_DELETIONS = {
-        ("tool_invocation", "properties", "tool", "minLength"): "pattern \\S already rejects the empty string",
-        ("evidence_item", "properties", "text", "minLength"): "pattern \\S already rejects the empty string",
-    }
-    COMMON_DEFS_USED_BY_RECEIPT = ("evidence_item", "test_counts", "tool_invocation", "evidence_kind", "verification_state")
     ANNOTATIONS = ("description", "title", "$comment")
+    # Dialect and identity keys are checked by the scan itself, not by fixtures.
+    SCAN_CHECKED_KEYS = ("$schema", "$id")
+    # Known accidental equivalences: deleting the keyword changes no verdict, but only
+    # by accident of another rule. Each needs a recorded reason.
+    ACCIDENTAL = {
+        ("verification-receipt", ("type",)): "a non-object still fails because the NOT_RUN rule's `not` matches it vacuously",
+        ("eval-result", ("$defs", "run", "type")): "a non-object run still fails because the `not` in the manifest rule matches it vacuously",
+    }
+    # Schemas pinned by fixtures, with the common definitions each one depends on.
+    PINNED = {
+        "verification-receipt": ("evidence_item", "test_counts", "tool_invocation", "evidence_kind", "verification_state"),
+        "eval-case": ("sha256", "verification_state"),
+        "eval-result": ("sha256",),
+    }
 
     @staticmethod
     def _paths(node: object, prefix: tuple = ()):
@@ -519,13 +520,33 @@ class RepositorySchemasTest(unittest.TestCase):
             del cur[path[-1]]
         return doc
 
-    def _fixtures_reject_or_accept_correctly(self, schemas: dict) -> bool:
-        """True when every fixture gets its expected verdict from the given schemas."""
-        loader = cs.make_loader(schemas, "verification-receipt.v1.json")
-        doc = schemas["verification-receipt.v1.json"]
+    @staticmethod
+    def _node(doc: object, path: tuple) -> object:
+        for part in path:
+            doc = doc[part]
+        return doc
+
+    def _implied(self, doc: dict, path: tuple) -> bool:
+        """True when deleting `path` changes nothing because a sibling keyword already implies it."""
+        if path[-1] in self.ANNOTATIONS:
+            return True
+        if "if" in path and "required" in path:
+            return True  # `if.required` is implied by the run or top-level `required` of the same properties
+        if path[-1] == "minLength":
+            sibling = self._node(doc, path[:-1])
+            return isinstance(sibling, dict) and sibling.get("pattern") == "\\S"  # `\S` rejects the empty string
+        return False
+
+    def _fixtures_reject_or_accept_correctly(self, schemas: dict, name: str = "verification-receipt") -> bool:
+        """True when every fixture of `name` gets its expected verdict from the given schemas."""
+        file = f"{name}.v1.json"
+        loader = cs.make_loader(schemas, file)
+        doc = schemas[file]
         try:
             cs.check_schema(doc, loader)
             for path, expect_valid in self._fixtures():
+                if path.parts[-4] != name:
+                    continue
                 instance = json.loads(path.read_text(encoding="utf-8"))
                 if bool(cs.validate(instance, doc, loader)) == expect_valid:
                     return False
@@ -533,34 +554,32 @@ class RepositorySchemasTest(unittest.TestCase):
             return False
         return True
 
-    def test_every_receipt_keyword_is_pinned_by_a_fixture(self) -> None:
-        """Deleting any single keyword of the receipt schema must change some fixture's verdict."""
+    def _unpinned(self, name: str) -> list[str]:
         schemas = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (REPO / "schemas").glob("*.v*.json")}
-        doc = schemas["verification-receipt.v1.json"]
-        self.assertTrue(self._fixtures_reject_or_accept_correctly(schemas), "unmutated schemas must be consistent")
-        unpinned = []
+        self.assertTrue(self._fixtures_reject_or_accept_correctly(schemas, name), f"{name}: unmutated schemas must be consistent")
+        doc = schemas[f"{name}.v1.json"]
+        out = []
         for path in self._paths(doc):
-            if path[0] not in ("allOf", "properties", "required") or path in self.EQUIVALENT_DELETIONS:
+            if self._implied(doc, path) or path[0] in self.SCAN_CHECKED_KEYS or (name, path) in self.ACCIDENTAL:
                 continue
-            if "if" in path and "required" in path:
-                continue  # `if.required` is implied by the top-level `required: [state]`
-            mutated = {**schemas, "verification-receipt.v1.json": self._without(doc, path)}
-            if self._fixtures_reject_or_accept_correctly(mutated):
-                unpinned.append("/".join(map(str, path)))
-        self.assertEqual(unpinned, [], "keyword deletions no fixture notices")
-
-    def test_every_keyword_of_the_common_defs_the_receipt_uses_is_pinned(self) -> None:
-        """PASS rules are vacuous if `kind`, `passed` or `tool` may be absent, so these defs are pinned too."""
-        schemas = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (REPO / "schemas").glob("*.v*.json")}
+            mutated = {**schemas, f"{name}.v1.json": self._without(doc, path)}
+            if self._fixtures_reject_or_accept_correctly(mutated, name):
+                out.append(f"{name}:" + "/".join(map(str, path)))
         defs = schemas["common.v1.json"]["$defs"]
-        unpinned = []
         for path in self._paths(defs):
-            if path[0] not in self.COMMON_DEFS_USED_BY_RECEIPT or path[-1] in self.ANNOTATIONS or path in self.COMMON_EQUIVALENT_DELETIONS:
+            if path[0] not in self.PINNED[name] or self._implied(defs, path):
                 continue
             common = {**schemas["common.v1.json"], "$defs": self._without(defs, path)}
-            if self._fixtures_reject_or_accept_correctly({**schemas, "common.v1.json": common}):
-                unpinned.append("/".join(map(str, path)))
-        self.assertEqual(unpinned, [], "common-definition deletions no fixture notices")
+            if self._fixtures_reject_or_accept_correctly({**schemas, "common.v1.json": common}, name):
+                out.append("common:" + "/".join(map(str, path)))
+        return out
+
+    def test_every_keyword_of_each_schema_is_pinned_by_a_fixture(self) -> None:
+        """Deleting any single keyword of a schema, or of the common defs it uses, must change a fixture verdict."""
+        for name in self.PINNED:
+            with self.subTest(name):
+                self.assertEqual(self._unpinned(name), [], "keyword deletions no fixture notices")
+
 
     def test_common_vocabularies_accept_and_reject(self) -> None:
         schemas = {"common.v1.json": json.loads((REPO / "schemas" / "common.v1.json").read_text(encoding="utf-8"))}
