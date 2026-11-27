@@ -69,6 +69,7 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [miri-evidence-is-not-soundness](references/patterns/miri-evidence-is-not-soundness.md) | unsafe-soundness: a claim says unsafe code is sound or Miri-checked |
 | [check-overflow-in-the-claimed-profile](references/patterns/check-overflow-in-the-claimed-profile.md) | overflow-profile: a result is cited for arithmetic overflow behavior |
 | [match-ffi-abi-to-expected-unwinding](references/patterns/match-ffi-abi-to-expected-unwinding.md) | ffi-unwind: a claim says an extern boundary handles panics or foreign exceptions |
+| [separate-data-races-from-race-conditions](references/patterns/separate-data-races-from-race-conditions.md) | thread-safety: a claim says code is thread-safe, race-free or deadlock-free |
 
 ## Without optional tools
 
