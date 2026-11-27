@@ -70,6 +70,7 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [check-overflow-in-the-claimed-profile](references/patterns/check-overflow-in-the-claimed-profile.md) | overflow-profile: a result is cited for arithmetic overflow behavior |
 | [match-ffi-abi-to-expected-unwinding](references/patterns/match-ffi-abi-to-expected-unwinding.md) | ffi-unwind: a claim says an extern boundary handles panics or foreign exceptions |
 | [separate-data-races-from-race-conditions](references/patterns/separate-data-races-from-race-conditions.md) | thread-safety: a claim says code is thread-safe, race-free or deadlock-free |
+| [verify-against-the-locked-dependency-set](references/patterns/verify-against-the-locked-dependency-set.md) | dependency-set: a result is cited for specific dependency versions or a reproducible build |
 
 ## Without optional tools
 
