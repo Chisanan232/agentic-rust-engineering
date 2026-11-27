@@ -7,7 +7,7 @@ applies-to: output-redaction
 ## Principle
 Remove secrets from command output before storing, quoting or sharing it, and keep the raw output only where it was produced.
 ## Rationale
-Build and test output can echo environment values, URLs with tokens, paths and text from dependencies. Output that is copied into a ticket or pull request may be cached or indexed after deletion. OWASP's logging guidance lists access tokens, passwords, connection strings, encryption keys and session identifiers as data to remove, mask, sanitize, hash or encrypt, and separately flags file paths and internal network names as needing special treatment before they are recorded. PASS here means the scan found no secret-shaped string that remains, not that none exists.
+Build and test output can echo environment values, URLs with tokens, paths and text from dependencies. Output that is copied into a ticket or pull request is hard to take back, so treat sharing it as publishing it (an inference, not a claim of the cited page). OWASP's logging guidance lists access tokens, passwords, connection strings, encryption keys and session identifiers as data to remove, mask, sanitize, hash or encrypt, and separately flags file paths and internal network names as needing special treatment before they are recorded. PASS here means the scan found no secret-shaped string that remains, not that none exists.
 ## Applies when
 - Output will leave the working directory, or be quoted in a message, ticket, comment or pull request, or attached as evidence.
 ## Preconditions

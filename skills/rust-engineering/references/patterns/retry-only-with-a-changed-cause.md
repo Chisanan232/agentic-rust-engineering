@@ -21,7 +21,7 @@ An unchanged rerun either repeats the failure or hides nondeterminism. nextest m
 ## Trade-offs
 - Fewer blind retries cost an investigation step; a cause-driven retry still may not fix a flaky test.
 ## Required evidence
-- [observed] attempts made, 0 when the command never ran {fields: attempts}
+- [observed] attempts made, counting retries a runner performed or reported (a test marked flaky is a retry), 0 when the command never ran {fields: attempts}
 - [observed] whether something that could change the outcome changed before every retry, 1 or 0 {fields: changed_cause}
 - [observed] exit status of the last attempt {fields: exit}
 ## Verification

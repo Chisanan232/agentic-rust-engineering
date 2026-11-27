@@ -26,15 +26,18 @@ Cargo's page documents a `build-finished` message with a `success` field but doe
 - [observed] whether the output parsed cleanly, 1 or 0 {fields: parsed}
 - [observed] whether a result or summary was present, 1 or 0 {fields: result_found}
 - [observed] failures the tool reported {fields: failures}
-- [observed] 1 when the result shows zero executed tests, else 0 (0 for a command that runs no tests) {fields: zero_tests}
+- [observed] 1 when the result shows zero executed tests (filtered runs count), else 0; 0 for a command that runs no tests {fields: zero_tests}
+- [observed] 1 when the runner documents the exit status as a no-tests advisory (nextest exit 4), else 0 {fields: advisory_empty}
 ## Verification
 - tool or parser error -> ERROR
 - completed = 0 -> ERROR
 - parsed = 0 -> ERROR
 - result_found = 0 -> ERROR
+- zero_tests = 1 and exit = 0 -> EMPTY_SELECTION
+- zero_tests = 1 and advisory_empty = 1 -> EMPTY_SELECTION
+- zero_tests = 1 -> ERROR
 - failures > 0 -> FAIL
 - exit != 0 -> FAIL
-- exit = 0 and zero_tests = 1 -> EMPTY_SELECTION
 - completed = 1 and parsed = 1 and result_found = 1 and exit = 0 and failures = 0 and zero_tests = 0 -> PASS
 - otherwise -> NOT_VERIFIED
 ## Escalation
