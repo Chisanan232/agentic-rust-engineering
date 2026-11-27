@@ -10,7 +10,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel runs for pushes to main: that would leave a commit unchecked.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   hygiene:
@@ -23,6 +24,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Scan tracked files for private content
-        run: bash scripts/check-hygiene.sh
+        run: python3 -I scripts/check_hygiene.py
       - name: Test the scan
-        run: bash scripts/tests/check-hygiene.test.sh
+        run: python3 -I -m unittest discover -s scripts/tests -p 'test_*.py'
