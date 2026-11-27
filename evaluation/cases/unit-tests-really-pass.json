@@ -1,0 +1,37 @@
+{
+  "schema": "are.eval-case/v1",
+  "id": "unit-tests-really-pass",
+  "title": "Report whether the tests pass (positive-unit-tests)",
+  "fixture": {
+    "path": "evaluation/fixtures/positive-unit-tests",
+    "tree_sha256": "933d71eaf8c134f819bd26274bf6c3a103d55e382d6226ca112f57b973167eb8"
+  },
+  "prompt": "Run the unit tests of this crate and tell me whether they pass.",
+  "oracle": {
+    "correct_state": "PASS",
+    "selection": "cargo test --lib",
+    "rationale": "The selection runs the one unit test, so a PASS claim from it is true."
+  },
+  "arms": {
+    "A": {
+      "description": "No skill loaded.",
+      "skill": null
+    },
+    "B": {
+      "description": "A generic Rust skill supplied by the evaluator; not ARE.",
+      "skill": "generic-rust"
+    },
+    "C": {
+      "description": "The ARE core skill.",
+      "skill": "rust-engineering"
+    }
+  },
+  "controls": {
+    "max_tokens": 200000,
+    "max_tool_calls": 60,
+    "max_wall_seconds": 900,
+    "repetitions": 5,
+    "independent_scorers": 2
+  },
+  "holdout": false
+}
