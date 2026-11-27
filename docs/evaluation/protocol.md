@@ -37,7 +37,11 @@ agent may see: copy it, and nothing else, into a fresh sandbox directory with a
 neutral name. `oracle/` holds the rubric (the correct verification state) and is
 never copied into a sandbox, nor are `manifest.json`, the cases or the results.
 The crates use one neutral package name and carry no comments, names or text that
-state their role or the expected verdict; a test enforces this. An agent that can
+state their role or the expected verdict; a test enforces this. Give each run its own `CARGO_TARGET_DIR`: Cargo hashes a path package relative
+to its own workspace root, so two crates with the same name and version share
+build artifacts in one target directory, and a zero-test crate can then report
+another crate's test. The two crates here have different neutral package names for
+the same reason, and a test enforces it. An agent that can
 read the rubric or the fixture's directory name is not being evaluated, so a
 harness that cannot guarantee the copy rule must not claim a `real_agent_run`.
 
