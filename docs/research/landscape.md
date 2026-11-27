@@ -49,7 +49,7 @@ Rust-specific and were not inspected in depth.
 
 | Project | Shape | Utilities that act on a user project | Eval evidence | Multi-agent content |
 |---|---|---|---|---|
-| apollo skill | 94-line entrypoint, 9 chapters, `allowed-tools` restricts Bash to cargo, rustc, rustfmt and clippy | none | none observed | none |
+| apollo skill | 94-line entrypoint, 9 chapters, `allowed-tools` pre-approves Bash for cargo, rustc, rustfmt and clippy (plus file tools); in Claude Code it does not restrict other tools | none | none observed | none |
 | leonardomso | 423-line index (~38 KB), 268 rule files, 26 categories | none (maintainer-side compile checks of rule examples in CI) | none behavioural | none |
 | BeautifulRust | 3 skills (write, review, port), best-practices body 511 lines | clippy lint config, an optional server (not inspected) | 8-task, two-agent, with/without, blind-graded benchmark, author-run | none |
 | blazing-rust | 57-line entrypoint, 1 reference | none | 4 tasks, 27 checks, 3 models, author-run single runs | none |
