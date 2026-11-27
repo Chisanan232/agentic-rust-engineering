@@ -68,6 +68,7 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [retry-only-with-a-changed-cause](references/patterns/retry-only-with-a-changed-cause.md) | retry-policy: a failed command is about to be rerun |
 | [miri-evidence-is-not-soundness](references/patterns/miri-evidence-is-not-soundness.md) | unsafe-soundness: a claim says unsafe code is sound or Miri-checked |
 | [check-overflow-in-the-claimed-profile](references/patterns/check-overflow-in-the-claimed-profile.md) | overflow-profile: a result is cited for arithmetic overflow behavior |
+| [match-ffi-abi-to-expected-unwinding](references/patterns/match-ffi-abi-to-expected-unwinding.md) | ffi-unwind: a claim says an extern boundary handles panics or foreign exceptions |
 
 ## Without optional tools
 
