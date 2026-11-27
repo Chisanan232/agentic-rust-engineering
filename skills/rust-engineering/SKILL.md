@@ -71,6 +71,7 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [match-ffi-abi-to-expected-unwinding](references/patterns/match-ffi-abi-to-expected-unwinding.md) | ffi-unwind: a claim says an extern boundary handles panics or foreign exceptions |
 | [separate-data-races-from-race-conditions](references/patterns/separate-data-races-from-race-conditions.md) | thread-safety: a claim says code is thread-safe, race-free or deadlock-free |
 | [verify-against-the-locked-dependency-set](references/patterns/verify-against-the-locked-dependency-set.md) | dependency-set: a result is cited for specific dependency versions or a reproducible build |
+| [check-write-errors-before-claiming-saved](references/patterns/check-write-errors-before-claiming-saved.md) | write-durability: a claim says data was saved, durable or atomically replaced |
 
 ## Without optional tools
 
