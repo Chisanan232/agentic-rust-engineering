@@ -121,7 +121,10 @@ SCENARIOS = {
         "failures field missing": ({"completed": 1, "exit": 0, "parsed": 1, "result_found": 1, "zero_tests": 0}, "NOT_VERIFIED"),
         "zero tests executed, clean exit": ({"completed": 1, "exit": 0, "parsed": 1, "result_found": 1, "failures": 0, "zero_tests": 1}, "EMPTY_SELECTION"),
         "zero-test report not provided": ({"completed": 1, "exit": 0, "parsed": 1, "result_found": 1, "failures": 0}, "NOT_VERIFIED"),
-        "zero tests and a failing exit": ({"completed": 1, "exit": 101, "parsed": 1, "result_found": 1, "failures": 0, "zero_tests": 1}, "FAIL"),
+        "zero tests and a crashing exit": ({"completed": 1, "exit": 101, "parsed": 1, "result_found": 1, "failures": 0, "zero_tests": 1}, "ERROR"),
+        "nextest no tests, documented advisory exit 4": ({"completed": 1, "exit": 4, "parsed": 1, "result_found": 1, "failures": 0, "zero_tests": 1, "advisory_empty": 1}, "EMPTY_SELECTION"),
+        "nextest exit 4 not reported as the advisory": ({"completed": 1, "exit": 4, "parsed": 1, "result_found": 1, "failures": 0, "zero_tests": 1, "advisory_empty": 0}, "ERROR"),
+        "filtered run with zero matches, exit 0": ({"completed": 1, "exit": 0, "parsed": 1, "result_found": 1, "failures": 0, "zero_tests": 1, "advisory_empty": 0}, "EMPTY_SELECTION"),
     },
     "redact-before-storing-output": {
         "nothing secret-shaped found": ({"scanned": 1, "secrets_found": 0}, "PASS"),
@@ -136,6 +139,7 @@ SCENARIOS = {
         "first attempt passes (no retry, so no cause to report)": ({"attempts": 1, "exit": 0}, "PASS"),
         "first attempt fails": ({"attempts": 1, "exit": 101}, "FAIL"),
         "retry after a fix passes": ({"attempts": 2, "changed_cause": 1, "exit": 0}, "PASS"),
+        "runner retried a flaky test internally and exited 0": ({"attempts": 2, "changed_cause": 0, "exit": 0}, "NOT_VERIFIED"),
         "unchanged retry passes: flaky": ({"attempts": 3, "changed_cause": 0, "exit": 0}, "NOT_VERIFIED"),
         "retry after a fix still fails": ({"attempts": 2, "changed_cause": 1, "exit": 101}, "FAIL"),
         "unchanged retries all fail": ({"attempts": 3, "changed_cause": 0, "exit": 101}, "FAIL"),
@@ -167,6 +171,29 @@ class PatternSemanticsTest(unittest.TestCase):
             fields = next(iter(scenarios.values()))[0]
             with self.subTest(pattern_id):
                 self.assertEqual(evaluate(pattern_id, {**fields, "tool_error": True}), "ERROR")
+
+    def test_tool_failure_and_empty_selection_patterns_agree_on_empty_runs(self) -> None:
+        """The same run must not get different states from the two patterns."""
+        empty_rules = rules_of("verify-empty-test-selection")
+
+        def empty_state(fields: dict) -> str:
+            for cond, state in empty_rules:
+                if cond == "otherwise" or holds(cond, fields):
+                    return state
+            raise AssertionError("not total")
+
+        runs = {
+            "cargo test, zero tests, exit 0": ({"exit": 0, "zero": 1, "advisory": 0}, "EMPTY_SELECTION"),
+            "nextest, zero tests, exit 4": ({"exit": 4, "zero": 1, "advisory": 1}, "EMPTY_SELECTION"),
+            "zero tests then a crash": ({"exit": 101, "zero": 1, "advisory": 0}, "ERROR"),
+            "killed after zero tests": ({"exit": 137, "zero": 1, "advisory": 0}, "ERROR"),
+        }
+        for label, (f, want) in runs.items():
+            with self.subTest(label):
+                a = evaluate("separate-tool-failure-from-pass", {"completed": 1, "parsed": 1, "result_found": 1, "failures": 0,
+                                                                 "exit": f["exit"], "zero_tests": f["zero"], "advisory_empty": f["advisory"]})
+                b = empty_state({"counts_found": 1, "ran": 0 if f["zero"] else 1, "passed": 0, "failed": 0, "exit": f["exit"], "advisory_empty": f["advisory"]})
+                self.assertEqual((a, b), (want, want))
 
     def test_dropping_any_reported_field_never_leaves_a_pass(self) -> None:
         leaks = []
