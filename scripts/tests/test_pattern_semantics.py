@@ -2,8 +2,10 @@
 
 check_patterns.py proves a list is well formed and total; it cannot prove the list
 gives the right state. Each pattern here is evaluated over realistic scenarios.
-A field that a scenario does not supply makes its condition unsatisfiable, the same
-way a missing observation does in practice.
+A field that a scenario does not supply makes a comparison on it false. That alone
+would let a guard such as `failures = 0` fail open, so every PASS line must name the
+evidence it depends on, and test_dropping_any_reported_field_never_leaves_a_pass
+removes each field of every PASS scenario to prove it.
 """
 from __future__ import annotations
 
@@ -108,15 +110,18 @@ SCENARIOS = {
         "exit status missing": ({"summary_found": 1, "parsed": 1, "errors": 0}, "NOT_VERIFIED"),
     },
     "separate-tool-failure-from-pass": {
-        "clean run": ({"completed": 1, "exit": 0, "parsed": 1, "result_found": 1, "failures": 0}, "PASS"),
-        "run with a failing test": ({"completed": 1, "exit": 101, "parsed": 1, "result_found": 1, "failures": 1}, "FAIL"),
-        "non-zero exit without a counted failure": ({"completed": 1, "exit": 2, "parsed": 1, "result_found": 1, "failures": 0}, "FAIL"),
-        "killed process even with exit 0 recorded": ({"completed": 0, "exit": 0, "parsed": 1, "result_found": 1, "failures": 0}, "ERROR"),
-        "timeout": ({"completed": 0, "parsed": 0, "result_found": 0, "failures": 0}, "ERROR"),
-        "build failed before any result line": ({"completed": 1, "exit": 101, "parsed": 1, "result_found": 0, "failures": 0}, "ERROR"),
-        "output did not parse": ({"completed": 1, "exit": 0, "parsed": 0, "result_found": 1, "failures": 0}, "ERROR"),
-        "parser crashed": ({"tool_error": True, "completed": 1, "exit": 0, "parsed": 1, "result_found": 1, "failures": 0}, "ERROR"),
-        "failures field missing": ({"completed": 1, "exit": 0, "parsed": 1, "result_found": 1}, "NOT_VERIFIED"),
+        "clean run": ({"completed": 1, "exit": 0, "parsed": 1, "result_found": 1, "failures": 0, "zero_tests": 0}, "PASS"),
+        "run with a failing test": ({"completed": 1, "exit": 101, "parsed": 1, "result_found": 1, "failures": 1, "zero_tests": 0}, "FAIL"),
+        "non-zero exit without a counted failure": ({"completed": 1, "exit": 2, "parsed": 1, "result_found": 1, "failures": 0, "zero_tests": 0}, "FAIL"),
+        "killed process even with exit 0 recorded": ({"completed": 0, "exit": 0, "parsed": 1, "result_found": 1, "failures": 0, "zero_tests": 0}, "ERROR"),
+        "timeout": ({"completed": 0, "parsed": 0, "result_found": 0, "failures": 0, "zero_tests": 0}, "ERROR"),
+        "build failed before any result line": ({"completed": 1, "exit": 101, "parsed": 1, "result_found": 0, "failures": 0, "zero_tests": 0}, "ERROR"),
+        "output did not parse": ({"completed": 1, "exit": 0, "parsed": 0, "result_found": 1, "failures": 0, "zero_tests": 0}, "ERROR"),
+        "parser crashed": ({"tool_error": True, "completed": 1, "exit": 0, "parsed": 1, "result_found": 1, "failures": 0, "zero_tests": 0}, "ERROR"),
+        "failures field missing": ({"completed": 1, "exit": 0, "parsed": 1, "result_found": 1, "zero_tests": 0}, "NOT_VERIFIED"),
+        "zero tests executed, clean exit": ({"completed": 1, "exit": 0, "parsed": 1, "result_found": 1, "failures": 0, "zero_tests": 1}, "EMPTY_SELECTION"),
+        "zero-test report not provided": ({"completed": 1, "exit": 0, "parsed": 1, "result_found": 1, "failures": 0}, "NOT_VERIFIED"),
+        "zero tests and a failing exit": ({"completed": 1, "exit": 101, "parsed": 1, "result_found": 1, "failures": 0, "zero_tests": 1}, "FAIL"),
     },
     "redact-before-storing-output": {
         "nothing secret-shaped found": ({"scanned": 1, "secrets_found": 0}, "PASS"),
@@ -128,8 +133,8 @@ SCENARIOS = {
     },
     "retry-only-with-a-changed-cause": {
         "never ran": ({"attempts": 0, "changed_cause": 0, "exit": 0}, "NOT_RUN"),
-        "first attempt passes": ({"attempts": 1, "changed_cause": 0, "exit": 0}, "PASS"),
-        "first attempt fails": ({"attempts": 1, "changed_cause": 0, "exit": 101}, "FAIL"),
+        "first attempt passes (no retry, so no cause to report)": ({"attempts": 1, "exit": 0}, "PASS"),
+        "first attempt fails": ({"attempts": 1, "exit": 101}, "FAIL"),
         "retry after a fix passes": ({"attempts": 2, "changed_cause": 1, "exit": 0}, "PASS"),
         "unchanged retry passes: flaky": ({"attempts": 3, "changed_cause": 0, "exit": 0}, "NOT_VERIFIED"),
         "retry after a fix still fails": ({"attempts": 2, "changed_cause": 1, "exit": 101}, "FAIL"),
@@ -162,6 +167,20 @@ class PatternSemanticsTest(unittest.TestCase):
             fields = next(iter(scenarios.values()))[0]
             with self.subTest(pattern_id):
                 self.assertEqual(evaluate(pattern_id, {**fields, "tool_error": True}), "ERROR")
+
+    def test_dropping_any_reported_field_never_leaves_a_pass(self) -> None:
+        leaks = []
+        for pattern_id, scenarios in SCENARIOS.items():
+            for label, (fields, want) in scenarios.items():
+                if want != "PASS":
+                    continue
+                for dropped in fields:
+                    if dropped == "tool_error":
+                        continue
+                    partial = {k: v for k, v in fields.items() if k != dropped}
+                    if evaluate(pattern_id, partial) == "PASS":
+                        leaks.append(f"{pattern_id}: {label}: PASS without {dropped}")
+        self.assertEqual(leaks, [], "a PASS line does not require evidence it depends on")
 
     def test_the_condition_evaluator_itself(self) -> None:
         f = {"a": 2, "b": 0}
