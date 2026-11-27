@@ -24,7 +24,7 @@ import subprocess
 import sys
 
 PATTERN_PATH_RE = re.compile(r"skills/([^/]+)/references/patterns/([^/]+)\Z")
-PATTERN_ZONE_RE = re.compile(r"skills/(?:.*/)?references/patterns/")
+PATTERN_ZONE_RE = re.compile(r"skills/(?:.*/)?references/patterns(?:/|\Z)", re.IGNORECASE)
 KEBAB_RE = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*\Z")
 KEY_RE = re.compile(r"([A-Za-z][A-Za-z0-9_-]*):(?: (.*))?\Z")
 REQUIRED_KEYS = ("id", "version", "constraint", "applies-to")
@@ -45,13 +45,16 @@ EXCEPTION_RE = re.compile(r"- WHEN (.+) THEN (ADOPT|REJECT|NOT_APPLICABLE|BLOCKE
 EVIDENCE_RE = re.compile(r"- \[([a-z_]+)\] (.+?)(?: \{fields: ([a-z][a-z0-9_]*(?:, [a-z][a-z0-9_]*)*)\})?\Z")
 VERIFY_RE = re.compile(r"- (.+) -> ([A-Z_]+)\Z")
 REFERENCE_RE = re.compile(
-    r"- https?://[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+(?:[/?#]\S*)? "
+    r"- https?://(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,}(?::[0-9]+)?(?:[/?#]\S*)? "
     r"\((?:retrieved ([0-9]{4}-[0-9]{2}-[0-9]{2})|v?[0-9]+(?:\.[0-9]+)*)\)\Z"
 )
 SAFE_PATH = re.compile(r"[A-Za-z0-9._/@+-]+\Z")
 TOKEN_RE = re.compile(r"\s*(\(|\)|tool or parser error|and\b|or\b|[a-z][a-z0-9_]*|!=|>=|<=|=|>|<|[0-9]+)")
-FENCE_RE = re.compile(r"\s*(```|~~~)")
-LINE_SEP_RE = re.compile(r"\r(?!\n)|[\u0085  ]")
+FENCE_RE = re.compile(r"\s*(?:>\s*|[-*+]\s+|[0-9]+[.)]\s+)*(```|~~~)")
+FENCE_OPEN_RE = re.compile(r"( {0,3})(`{3,}|~{3,})(.*)\Z")
+CODE_SPAN_RE = re.compile(r"(`+)(?:(?!\1)[\s\S])+?\1")
+MAX_PRINTED = 200
+LINE_SEP_RE = re.compile(r"\r(?!\n)|[\u0085\u2028\u2029\x0b\x0c\x1c\x1d\x1e]")
 REPO_ENV = (
     "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE",
@@ -167,18 +170,57 @@ def split_sections(lines: list[str], start: int) -> tuple[list[tuple[str, int, l
     return sections, stray
 
 
+def strip_comments(text: str) -> str:
+    """Replace HTML comments with a space; an unterminated comment runs to the end."""
+    out: list[str] = []
+    pos = 0
+    while True:
+        start = text.find("<!--", pos)
+        if start < 0:
+            out.append(text[pos:])
+            return "".join(out)
+        out.append(text[pos:start] + " ")
+        end = text.find("-->", start + 4)
+        if end < 0:
+            return "".join(out)
+        pos = end + 3
+
+
 def routed_line(skill_md: str, pid: str) -> str | None:
-    """Return the route-table line linking the pattern, ignoring fences and comments."""
-    text = re.sub(r"<!--[\s\S]*?-->", "", skill_md.replace("\r\n", "\n"))
-    in_fence = False
+    """Return the route-table line that links the pattern as a live Markdown link.
+
+    Skips comments, fenced and indented code, block quotes, inline code and images.
+    """
+    text = strip_comments(skill_md.replace("\r\n", "\n"))
     needle = f"](references/patterns/{pid}.md)"
+    fence: tuple[str, int] | None = None
     for line in text.split("\n"):
-        if FENCE_RE.match(line):
-            in_fence = not in_fence
+        m = FENCE_OPEN_RE.match(line)
+        if fence is None:
+            if m and not (m.group(2)[0] == "`" and "`" in m.group(3)):
+                fence = (m.group(2)[0], len(m.group(2)))
+                continue
+        else:
+            if m and m.group(2)[0] == fence[0] and len(m.group(2)) >= fence[1] and not m.group(3).strip():
+                fence = None
             continue
-        if not in_fence and needle in line:
-            return line
+        if line.startswith(("    ", "\t", ">")):
+            continue
+        visible = CODE_SPAN_RE.sub(lambda mm: " " * len(mm.group(0)), line)
+        idx = visible.find(needle)
+        if idx < 0:
+            continue
+        open_idx = visible.rfind("[", 0, idx)
+        if open_idx > 0 and visible[open_idx - 1] == "!":
+            continue
+        return visible
     return None
+
+
+def has_token(line: str, token: str) -> bool:
+    """True when `token` appears as a whole word outside any link destination."""
+    rest = re.sub(r"\]\([^)]*\)", "]", line)
+    return re.search(rf"(?<![A-Za-z0-9-]){re.escape(token)}(?![A-Za-z0-9-])", rest) is not None
 
 
 def check_pattern(path: str, text: str, skill_md: str | None) -> list[tuple[str, int]]:
@@ -245,6 +287,8 @@ def check_pattern(path: str, text: str, skill_md: str | None) -> list[tuple[str,
     for i in range(end + 1, len(lines)):
         if FENCE_RE.match(lines[i]):
             out.append(("fence-not-allowed", i + 1))
+        if "<!--" in lines[i]:
+            out.append(("html-comment-not-allowed", i + 1))
     sections, stray = split_sections(lines, end + 1)
     if stray is not None:
         out.append(("text-before-first-section", stray))
@@ -316,7 +360,7 @@ def check_pattern(path: str, text: str, skill_md: str | None) -> list[tuple[str,
     link = routed_line(skill_md, pid) if skill_md is not None and pid else None
     if link is None:
         out.append(("pattern-not-routed", 1))
-    elif "applies-to" in data and data["applies-to"][0] not in link:
+    elif "applies-to" in data and not has_token(link, data["applies-to"][0]):
         out.append(("applies-to-not-routed", 1))
     return out
 
@@ -381,8 +425,10 @@ def main(argv: list[str]) -> int:
     except (MemoryError, RecursionError):
         print("patterns: ERROR input too large or too deeply nested to check", file=sys.stderr)
         return 2
-    for line in findings:
+    for line in findings[:MAX_PRINTED]:
         print(line)
+    if len(findings) > MAX_PRINTED:
+        print(f"patterns: ... {len(findings) - MAX_PRINTED} more findings not shown")
     if findings:
         print(f"patterns: FAIL ({len(findings)} findings, {count} patterns)", file=sys.stderr)
         return 1
