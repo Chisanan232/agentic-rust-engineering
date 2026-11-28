@@ -14,6 +14,8 @@
   "resolved_features": {
     "-p kv-core": [],
     "-p kv-util": ["kv-core/checksum"],
+    "-p kv-gen": [],
+    "-p kv-app": ["kv-core/checksum"],
     "--workspace": ["kv-core/checksum"]
   },
   "tasks": [
@@ -46,11 +48,11 @@
     },
     {
       "id": "T4",
-      "change": "Add a new codec to kv-gen that uses the checksum of kv-core",
-      "touches": ["kv-gen", "kv-core"],
-      "impacted": ["kv-core", "kv-util", "kv-gen", "kv-app"],
-      "minimal_verification": ["kv-core", "kv-util", "kv-gen", "kv-app"],
-      "depends_on": ["T1"],
+      "change": "Add a new codec to kv-gen that uses only kv-gen's own code (no manifest or kv-core change)",
+      "touches": ["kv-gen"],
+      "impacted": ["kv-gen", "kv-app"],
+      "minimal_verification": ["kv-gen", "kv-app"],
+      "depends_on": [],
       "independent_of": ["T2", "T3"]
     }
   ],
