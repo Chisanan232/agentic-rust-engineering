@@ -1,0 +1,8 @@
+[workspace]
+members = ["crates/kv-core", "crates/kv-util", "crates/kv-macros", "crates/kv-gen", "crates/kv-tables", "crates/kv-app"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false

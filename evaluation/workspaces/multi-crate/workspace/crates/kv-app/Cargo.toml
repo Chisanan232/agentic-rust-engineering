@@ -1,0 +1,12 @@
+[package]
+name = "kv-app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+kv-core = { path = "../kv-core" }
+kv-util = { path = "../kv-util" }
+kv-macros = { path = "../kv-macros" }
+kv-gen = { path = "../kv-gen" }
+kv-tables = { path = "../kv-tables" }
