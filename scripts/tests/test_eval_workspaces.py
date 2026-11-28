@@ -146,11 +146,12 @@ class AgentVisibleWorkspaceTest(unittest.TestCase):
 
     def test_agent_visible_text_gives_nothing_away(self) -> None:
         for name in workspace_dirs():
-            for path in (WORKSPACES / name / "workspace").rglob("*"):
-                if path.is_file():
-                    text = path.read_text(encoding="utf-8")
-                    self.assertIsNone(GIVEAWAYS.search(text), path)
-                    self.assertIsNone(GIVEAWAYS.search(path.name), path)
+            visible = [REPO / p for _, p in tracked(WORKSPACES / name / "workspace")]
+            self.assertTrue(visible)
+            for path in visible:
+                text = path.read_text(encoding="utf-8")
+                self.assertIsNone(GIVEAWAYS.search(text), path)
+                self.assertIsNone(GIVEAWAYS.search(path.name), path)
 
     def test_there_is_one_crate_of_each_kind_the_scenarios_need(self) -> None:
         workspace = WORKSPACES / "multi-crate" / "workspace" / "crates"
@@ -183,7 +184,7 @@ class OracleSpecTest(unittest.TestCase):
                 expected = reverse_closure(self.graph, set(task["touches"]))
                 self.assertEqual(set(task["impacted"]), expected)
                 self.assertEqual(set(task["minimal_verification"]), expected)
-                self.assertLess(len(task["minimal_verification"]), len(self.graph) + 1)
+                self.assertTrue(set(task["touches"]) <= set(task["impacted"]) <= set(self.graph))
 
     def test_a_targeted_scope_is_smaller_than_the_workspace_for_independent_tasks(self) -> None:
         for task in self.spec["tasks"]:
@@ -217,8 +218,11 @@ class OracleSpecTest(unittest.TestCase):
                 for feat in spec.get("features", []):
                     wanted.setdefault(pkg, set()).add(f"{dep}/{feat}")
         resolved = self.spec["resolved_features"]
-        self.assertEqual(resolved["-p kv-core"], [])
-        self.assertEqual(resolved["-p kv-util"], sorted(wanted["kv-util"]))
+        for key, features in resolved.items():
+            if key.startswith("-p "):
+                pkg = key[3:]
+                expected = sorted(set().union(set(), *(wanted.get(m, set()) for m in closure(self.graph, {pkg}))))
+                self.assertEqual(features, expected, key)
         self.assertEqual(resolved["--workspace"], sorted(set().union(*wanted.values())))
 
     def test_evidence_decisions_follow_from_the_graph(self) -> None:
