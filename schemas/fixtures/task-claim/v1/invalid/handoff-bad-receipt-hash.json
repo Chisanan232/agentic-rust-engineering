@@ -1,0 +1,25 @@
+{
+  "schema": "are.task-claim/v1",
+  "claim_id": "claim-1",
+  "agent_id": "agent-a",
+  "task_id": "task-1",
+  "source": {
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "worktree_id": "wt-task-1",
+    "dirty": false
+  },
+  "scope": {
+    "packages": [
+      "core"
+    ]
+  },
+  "mode": "exclusive_write",
+  "state": "released",
+  "claimed_at": "2026-01-01T00:00:00Z",
+  "lease_expires_at": "2026-01-01T01:00:00Z",
+  "released_at": "2026-01-01T00:30:00Z",
+  "handoff": {
+    "to_agent_id": "agent-b",
+    "receipt_sha256": "abc"
+  }
+}
