@@ -73,6 +73,17 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [verify-against-the-locked-dependency-set](references/patterns/verify-against-the-locked-dependency-set.md) | dependency-set: a result is cited for specific dependency versions or a reproducible build |
 | [check-write-errors-before-claiming-saved](references/patterns/check-write-errors-before-claiming-saved.md) | write-durability: a claim says data was saved, durable or atomically replaced |
 | [reuse-another-agents-result-only-when-identity-matches](references/patterns/reuse-another-agents-result-only-when-identity-matches.md) | cross-agent-evidence: another agent's or an earlier run's result is about to be cited or used to skip a check |
+| [choose-target-directory-sharing-from-measurement](references/patterns/choose-target-directory-sharing-from-measurement.md) | target-sharing: several agents will share, or not share, a Cargo target directory or compiler cache |
+| [admit-a-heavy-build-only-within-measured-headroom](references/patterns/admit-a-heavy-build-only-within-measured-headroom.md) | build-admission: about to start a workspace build, full test run or first build on a machine other agents also use |
+| [scope-iteration-verification-to-impact](references/patterns/scope-iteration-verification-to-impact.md) | verification-scope: a claim says tests pass for an iteration step, a merge or a release in a multi-package workspace |
+
+## Optional utilities
+
+`scripts/evidence_applicability.py` (read-only, standard library, no network)
+compares another agent's build receipt with your task identity and prints
+APPLICABLE, STALE, INCOMPLETE or INVALID with reasons; run it with `--help`
+semantics in its header. It never prints APPLICABLE without the verification
+receipt. Without it, apply the cross-agent evidence pattern by hand.
 
 ## Without optional tools
 
