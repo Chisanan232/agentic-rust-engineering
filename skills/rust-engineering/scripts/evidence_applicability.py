@@ -28,19 +28,36 @@ This tool does not run builds and does not prove the producer told the truth;
 Usage:
   evidence_applicability.py --receipt BUILD.json --current TASK.json
                             [--verification VERIFICATION.json]
+                            [--producer PRODUCER_BUILD.json]
 
 TASK.json fields (all required except `changed_since_receipt`, `diff_sha256`,
 `submodules_sha256`):
   commit, dirty (bool; `diff_sha256` required when true), run_kind (the kind of
-  run the claim relies on), submodules_sha256 (omit when none), lockfile_sha256, build_flags_sha256, build_flags_recipe, profile,
-  toolchain {rustc_commit_hash, channel, host, target}, features [..],
-  packages [..] (packages the claim covers), claim_scope [..] (areas claimed),
-  changed_since_receipt {changed_packages [..], dependents [..]} (needed only
-  when the commit differs: `changed_packages` must list every changed package
-  and `dependents` the transitive closure the receipt packages depend on; reuse
-  is allowed only when none is among the receipt packages' closure. Give
-  closure_complete=true only if workspace-level, config, toolchain and patch
-  file changes were counted as changes to every package.)
+  run the claim relies on), submodules_sha256 (omit when none), lockfile_sha256,
+  build_flags_sha256, build_flags_recipe, profile, toolchain {rustc_commit_hash,
+  channel, host, target}, features [..] (resolved for the claim's package
+  selection), packages [..] (non-empty: the exact package or target names the
+  claim covers; each must be named in the receipt and none may be in its
+  unverified_scope), and changed_since_receipt {changed_packages [..],
+  receipt_closure [..], closure_complete true}, needed only when the commit
+  differs and only when both trees are clean: `receipt_closure` is the receipt
+  packages plus everything they transitively depend on, `changed_packages` every
+  package with a changed path, and closure_complete=true asserts that
+  workspace-level, config, toolchain, patch and build-input file changes were
+  counted as changes to every package. Reuse is allowed only when the two sets
+  are disjoint.
+
+The verification receipt must be `are.verification-receipt/v1` with state PASS,
+invocation exit 0, counts ran >= 1, passed >= 1 and failed = 0, an empty
+unverified_scope, a raw_output_ref and observed evidence only; otherwise the
+verdict is INCOMPLETE (a PASS with no tests run is not evidence). The tool does
+not bind the receipt's `claim` text to your claim; read it (it is echoed as
+`verification_claim`). If the build receipt says artifacts were reused, supply
+`--producer`: the producer's build receipt must hash to the named value, show no
+reuse itself, and carry the same source, lock, toolchain, flags and features.
+Comparison is exact and case-sensitive. The run-kind table (test covers build and
+check, build covers check, clippy covers check, bench covers build and check)
+is this tool's own rule.
 
 Exit: 0 APPLICABLE, 1 any other verdict, 2 usage or environment error.
 """
@@ -59,6 +76,7 @@ CHANNELS = {"stable", "beta", "nightly", "other"}
 KINDS = {"build", "check", "test", "clippy", "bench", "other"}
 SUBSUMES = {"test": {"test", "build", "check"}, "build": {"build", "check"}, "clippy": {"clippy", "check"},
             "check": {"check"}, "bench": {"bench", "build", "check"}, "other": {"other"}}
+HASH = HEX64
 MODES = {"none", "private_target", "shared_target", "readonly_shared", "remote"}
 
 
@@ -96,6 +114,18 @@ def parse(data: bytes, name: str):
         raise UsageError(f"{name} is not valid JSON (UTF-8, no duplicate keys)") from None
 
 
+def in_set(v, allowed) -> bool:
+    return isinstance(v, str) and v in allowed
+
+
+def is_hex(v, pattern) -> bool:
+    return isinstance(v, str) and pattern.match(v) is not None
+
+
+def nonneg_int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and v >= 0
+
+
 def is_str(v, maxlen=200):
     return isinstance(v, str) and 0 < len(v) <= maxlen and v.strip() != ""
 
@@ -121,9 +151,11 @@ def check_receipt(r) -> list[dict]:
         bad("receipt_source", "source needs a 40-hex commit and a boolean dirty")
     elif src["dirty"] and not (isinstance(src.get("diff_sha256"), str) and HEX64.match(src["diff_sha256"])):
         bad("receipt_dirty_without_diff", "dirty source needs diff_sha256")
+    if isinstance(src, dict) and "submodules_sha256" in src and not is_hex(src["submodules_sha256"], HEX64):
+        bad("receipt_submodules", "submodules_sha256 must be a lowercase 64-hex SHA-256")
     tc = r.get("toolchain")
     if not isinstance(tc, dict) or not isinstance(tc.get("rustc_commit_hash"), str) \
-            or not HEX40.match(tc["rustc_commit_hash"]) or tc.get("channel") not in CHANNELS \
+            or not HEX40.match(tc["rustc_commit_hash"]) or not in_set(tc.get("channel"), CHANNELS) \
             or not is_str(tc.get("host")) or not is_str(tc.get("target")):
         bad("receipt_toolchain", "toolchain needs rustc_commit_hash, channel, host and target")
     for key in ("lockfile_sha256", "build_flags_sha256"):
@@ -132,7 +164,7 @@ def check_receipt(r) -> list[dict]:
     for key in ("build_flags_recipe", "profile"):
         if not is_str(r.get(key)):
             bad("receipt_field", f"{key} must be a non-blank string")
-    if r.get("run_kind") not in KINDS:
+    if not in_set(r.get("run_kind"), KINDS):
         bad("receipt_run_kind", "run_kind is missing or unknown")
     if not str_list(r.get("features")) or len(set(r["features"])) != len(r["features"]):
         bad("receipt_features", "features must be a unique list of strings")
@@ -141,7 +173,7 @@ def check_receipt(r) -> list[dict]:
     if not str_list(r.get("unverified_scope"), 100):
         bad("receipt_unverified_scope", "unverified_scope must be a list of strings")
     cache = r.get("cache")
-    if not isinstance(cache, dict) or cache.get("mode") not in MODES or not isinstance(cache.get("reused"), bool):
+    if not isinstance(cache, dict) or not in_set(cache.get("mode"), MODES) or not isinstance(cache.get("reused"), bool):
         bad("receipt_cache", "cache needs a known mode and a boolean reused")
     elif cache["reused"] and not (isinstance(cache.get("producer_receipt_sha256"), str)
                                   and HEX64.match(cache["producer_receipt_sha256"])):
@@ -165,20 +197,24 @@ def check_task(t) -> list[dict]:
         out.append({"code": "task_missing", "detail": "current dirty flag not given"})
     elif t["dirty"] and not (isinstance(t.get("diff_sha256"), str) and HEX64.match(t["diff_sha256"])):
         out.append({"code": "task_missing", "detail": "current tree is dirty and diff_sha256 not given"})
-    if t.get("run_kind") not in KINDS:
+    if not in_set(t.get("run_kind"), KINDS):
         out.append({"code": "task_missing", "detail": "current run_kind not given or unknown"})
-    need = ("commit", "lockfile_sha256", "build_flags_sha256", "build_flags_recipe", "profile")
-    for k in need:
+    for k, pat in (("commit", HEX40), ("lockfile_sha256", HEX64), ("build_flags_sha256", HEX64)):
+        if not is_hex(t.get(k), pat):
+            out.append({"code": "task_missing", "detail": f"current {k} not given or not lowercase hex"})
+    for k in ("build_flags_recipe", "profile"):
         if not is_str(t.get(k)):
             out.append({"code": "task_missing", "detail": f"current {k} not given"})
+    if "submodules_sha256" in t and not is_hex(t["submodules_sha256"], HEX64):
+        out.append({"code": "task_missing", "detail": "current submodules_sha256 is not lowercase 64-hex"})
     tc = t.get("toolchain")
-    if not isinstance(tc, dict) or not all(is_str(tc.get(k)) for k in ("rustc_commit_hash", "channel", "host", "target")):
-        out.append({"code": "task_missing", "detail": "current toolchain not given"})
-    for k in ("features", "packages", "claim_scope"):
-        if not str_list(t.get(k)):
-            out.append({"code": "task_missing", "detail": f"current {k} not given"})
-    if isinstance(t.get("packages"), list) and not t["packages"]:
-        out.append({"code": "task_missing", "detail": "current packages is empty"})
+    if not isinstance(tc, dict) or not is_hex(tc.get("rustc_commit_hash"), HEX40) \
+            or not in_set(tc.get("channel"), CHANNELS) or not is_str(tc.get("host")) or not is_str(tc.get("target")):
+        out.append({"code": "task_missing", "detail": "current toolchain not given or malformed"})
+    if not str_list(t.get("features")):
+        out.append({"code": "task_missing", "detail": "current features not given"})
+    if not str_list(t.get("packages")) or not t["packages"]:
+        out.append({"code": "task_missing", "detail": "current packages not given or empty"})
     return out
 
 
@@ -195,14 +231,16 @@ def compare(r: dict, t: dict, verification) -> tuple[list[dict], list[dict]]:
     rs = r["source"]
     if rs["commit"] != t["commit"]:
         ch = t.get("changed_since_receipt")
-        if not (isinstance(ch, dict) and str_list(ch.get("changed_packages")) and str_list(ch.get("dependents"))
-                and ch.get("closure_complete") is True):
-            gap("changed_since_unknown", "commit differs and a complete changed_since_receipt was not given")
+        usable = (isinstance(ch, dict) and str_list(ch.get("changed_packages")) and ch["changed_packages"]
+                  and str_list(ch.get("receipt_closure")) and ch.get("closure_complete") is True
+                  and rs["dirty"] is False and t["dirty"] is False)
+        if not usable:
+            gap("changed_since_unknown",
+                "commit differs and a complete changed_since_receipt over clean trees was not given")
         else:
-            touched = set(ch["changed_packages"]) | set(ch["dependents"])
-            hit = sorted(touched & set(r["packages"]))
+            hit = sorted(set(ch["changed_packages"]) & (set(ch["receipt_closure"]) | set(r["packages"])))
             if hit:
-                diff("commit_impacted", "changed or dependent packages overlap the receipt: " + ", ".join(hit[:10]))
+                diff("commit_impacted", "changed packages overlap the receipt closure: " + ", ".join(hit[:10]))
     if rs["dirty"] != t["dirty"] or (t["dirty"] and rs.get("diff_sha256") != t.get("diff_sha256")):
         diff("source_state_differs", "working-tree state differs (dirty flag or uncommitted diff hash)")
     if rs.get("submodules_sha256") != t.get("submodules_sha256"):
@@ -226,7 +264,7 @@ def compare(r: dict, t: dict, verification) -> tuple[list[dict], list[dict]]:
     missing = sorted(set(t["packages"]) - set(r["packages"]))
     if missing:
         gap("packages_not_covered", "receipt lacks: " + ", ".join(missing[:10]))
-    scope = sorted(set(t["claim_scope"]) & set(r["unverified_scope"]))
+    scope = sorted(set(t["packages"]) & set(r["unverified_scope"]))
     if scope:
         gap("scope_unverified", "claimed but unverified by the producer: " + ", ".join(scope[:10]))
     if r["verification"]["state"] != "PASS":
@@ -236,17 +274,68 @@ def compare(r: dict, t: dict, verification) -> tuple[list[dict], list[dict]]:
     return stale, incomplete
 
 
+def verification_problem(v) -> dict | None:
+    """Why a hash-bound verification receipt does not back a PASS, or None."""
+    if not isinstance(v, dict) or v.get("schema") != "are.verification-receipt/v1":
+        return {"code": "verification_not_pass", "detail": "verification receipt is not are.verification-receipt/v1"}
+    if v.get("state") == "EMPTY_SELECTION":
+        return {"code": "verification_empty_selection", "detail": "the verification selected no tests"}
+    inv, counts, ev = v.get("invocation"), v.get("counts"), v.get("evidence")
+    if v.get("state") != "PASS" or not isinstance(inv, dict) or inv.get("exit") != 0 \
+            or isinstance(inv.get("exit"), bool):
+        return {"code": "verification_not_pass", "detail": "verification state is not PASS with exit 0"}
+    if not isinstance(counts, dict) or not all(nonneg_int(counts.get(k)) for k in ("ran", "passed", "failed")) \
+            or counts["ran"] < 1 or counts["passed"] < 1 or counts["failed"] != 0:
+        return {"code": "verification_empty_selection", "detail": "counts do not show at least one test run, passed, none failed"}
+    if v.get("unverified_scope") != [] or not is_str(v.get("raw_output_ref"), 1000) \
+            or not isinstance(ev, list) or not ev \
+            or not all(isinstance(e, dict) and e.get("kind") == "observed" for e in ev):
+        return {"code": "verification_not_pass",
+                "detail": "PASS needs empty unverified_scope, a raw_output_ref and observed evidence only"}
+    return None
+
+
 def check_verification(raw: bytes, parsed, r: dict) -> list[dict]:
     out: list[dict] = []
     if hashlib.sha256(raw).hexdigest() != r["verification"]["receipt_sha256"]:
         out.append({"code": "verification_hash_mismatch",
                     "detail": "verification receipt bytes do not hash to the value the build receipt names"})
-    elif not isinstance(parsed, dict) or parsed.get("state") != "PASS":
-        out.append({"code": "verification_not_pass", "detail": "verification receipt state is not PASS"})
+    else:
+        problem = verification_problem(parsed)
+        if problem:
+            out.append(problem)
     return out
 
 
-def decide(receipt, task, ver_raw=None, ver_parsed=None) -> dict:
+def check_producer(raw, parsed, r: dict) -> tuple[list[dict], list[dict], list[dict]]:
+    """(invalid, stale, incomplete) for the receipt that filled the cache this receipt reused."""
+    if raw is None:
+        return [], [], [{"code": "producer_not_read",
+                         "detail": "artifacts were reused; supply --producer to read the producing receipt"}]
+    if hashlib.sha256(raw).hexdigest() != r["cache"]["producer_receipt_sha256"]:
+        return [{"code": "producer_hash_mismatch", "detail": "producer receipt does not hash to the named value"}], [], []
+    bad = check_receipt(parsed)
+    if bad:
+        return [{"code": "producer_invalid", "detail": "producer receipt is malformed: " + bad[0]["code"]}], [], []
+    if parsed["cache"]["reused"]:
+        return [], [], [{"code": "producer_reused", "detail": "producer itself reused artifacts; provenance chain not followed"}]
+    stale = []
+    pairs = (("commit", parsed["source"]["commit"], r["source"]["commit"]),
+             ("dirty", (parsed["source"]["dirty"], parsed["source"].get("diff_sha256")),
+              (r["source"]["dirty"], r["source"].get("diff_sha256"))),
+             ("submodules", parsed["source"].get("submodules_sha256"), r["source"].get("submodules_sha256")),
+             ("lock", parsed["lockfile_sha256"], r["lockfile_sha256"]),
+             ("toolchain", parsed["toolchain"], r["toolchain"]), ("profile", parsed["profile"], r["profile"]),
+             ("flags recipe", parsed["build_flags_recipe"], r["build_flags_recipe"]),
+             ("flags", parsed["build_flags_sha256"], r["build_flags_sha256"]),
+             ("features", set(parsed["features"]), set(r["features"])))
+    for name, a, b in pairs:
+        if a != b:
+            stale.append({"code": "producer_identity_differs", "detail": f"producer {name} differs from the receipt"})
+    return [], stale, []
+
+
+def decide(receipt, task, ver_raw=None, ver_parsed=None, prod_raw=None, prod_parsed=None) -> dict:
     invalid = check_receipt(receipt)
     if invalid:
         return finish("INVALID", invalid)
@@ -261,6 +350,12 @@ def decide(receipt, task, ver_raw=None, ver_parsed=None) -> dict:
         if bad_hash:
             return finish("INVALID", bad_hash)
         gaps += v
+    if receipt["cache"]["reused"]:
+        p_invalid, p_stale, p_gaps = check_producer(prod_raw, prod_parsed, receipt)
+        if p_invalid:
+            return finish("INVALID", p_invalid)
+        stale += p_stale
+        gaps += p_gaps
     if stale:
         return finish("STALE", stale + gaps)
     if gaps:
@@ -268,8 +363,11 @@ def decide(receipt, task, ver_raw=None, ver_parsed=None) -> dict:
     return finish("APPLICABLE", [])
 
 
-def finish(verdict: str, reasons: list[dict]) -> dict:
-    return {"verdict": verdict, "reasons": reasons[:MAX_REASONS], "truncated": len(reasons) > MAX_REASONS}
+def finish(verdict: str, reasons: list[dict], claim=None) -> dict:
+    out = {"verdict": verdict, "reasons": reasons[:MAX_REASONS], "truncated": len(reasons) > MAX_REASONS}
+    if claim is not None:
+        out["verification_claim"] = claim
+    return out
 
 
 def main(argv: list[str]) -> int:
@@ -277,7 +375,7 @@ def main(argv: list[str]) -> int:
     i = 0
     while i < len(argv):
         a = argv[i]
-        if a in ("--receipt", "--current", "--verification") and i + 1 < len(argv) and a not in opts:
+        if a in ("--receipt", "--current", "--verification", "--producer") and i + 1 < len(argv) and a not in opts:
             opts[a] = argv[i + 1]
             i += 2
         else:
@@ -290,7 +388,13 @@ def main(argv: list[str]) -> int:
     try:
         receipt = parse(read_bytes(opts["--receipt"]), "receipt")
         task = parse(read_bytes(opts["--current"]), "current")
-        ver_raw = ver_parsed = None
+        ver_raw = ver_parsed = prod_raw = prod_parsed = None
+        if "--producer" in opts:
+            prod_raw = read_bytes(opts["--producer"])
+            try:
+                prod_parsed = parse(prod_raw, "producer")
+            except UsageError:
+                prod_parsed = None
         if "--verification" in opts:
             ver_raw = read_bytes(opts["--verification"])
             try:
@@ -300,7 +404,13 @@ def main(argv: list[str]) -> int:
     except UsageError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    result = decide(receipt, task, ver_raw, ver_parsed)
+    try:
+        result = decide(receipt, task, ver_raw, ver_parsed, prod_raw, prod_parsed)
+    except Exception:  # a future bug must not print a traceback or look like a verdict
+        print("error: internal failure while deciding", file=sys.stderr)
+        return 2
+    if isinstance(ver_parsed, dict) and isinstance(ver_parsed.get("claim"), str):
+        result["verification_claim"] = ver_parsed["claim"][:200]
     print(json.dumps(result, indent=2))
     return 0 if result["verdict"] == "APPLICABLE" else 1
 
