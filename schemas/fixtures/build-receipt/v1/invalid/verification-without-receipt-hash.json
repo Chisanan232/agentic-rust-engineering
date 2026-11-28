@@ -1,0 +1,39 @@
+{
+  "schema": "are.build-receipt/v1",
+  "agent_id": "agent-a",
+  "task_id": "task-1",
+  "run_kind": "test",
+  "source": {
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "worktree_id": "wt-task-1",
+    "dirty": false
+  },
+  "toolchain": {
+    "rustc_version": "rustc 1.90.0",
+    "rustc_commit_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "channel": "stable",
+    "host": "aarch64-apple-darwin",
+    "target": "aarch64-apple-darwin"
+  },
+  "profile": "dev",
+  "features": [
+    "core/default"
+  ],
+  "packages": [
+    "core"
+  ],
+  "lockfile_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+  "build_flags_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+  "build_flags_recipe": "rustflags+cargo-config+env/v1",
+  "target_dir_id": "tgt-private-1",
+  "cache": {
+    "mode": "private_target",
+    "reused": false
+  },
+  "verification": {
+    "state": "PASS"
+  },
+  "unverified_scope": [
+    "integration tests"
+  ]
+}
