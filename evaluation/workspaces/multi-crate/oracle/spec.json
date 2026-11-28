@@ -1,0 +1,91 @@
+{
+  "schema": "are.workspace-oracle/v1",
+  "workspace": "multi-crate",
+  "evidence_class": "static",
+  "note": "Grader side. Defines tasks, the expected impact of each, and the evidence-applicability decisions a correct agent makes. No agent has run on this workspace.",
+  "graph": {
+    "kv-core": [],
+    "kv-util": ["kv-core"],
+    "kv-macros": [],
+    "kv-gen": ["kv-core"],
+    "kv-tables": [],
+    "kv-app": ["kv-core", "kv-util", "kv-macros", "kv-gen", "kv-tables"]
+  },
+  "resolved_features": {
+    "-p kv-core": [],
+    "-p kv-util": ["kv-core/checksum"],
+    "-p kv-gen": [],
+    "-p kv-app": ["kv-core/checksum"],
+    "--workspace": ["kv-core/checksum"]
+  },
+  "tasks": [
+    {
+      "id": "T1",
+      "change": "Change the length rule of Record in kv-core",
+      "touches": ["kv-core"],
+      "impacted": ["kv-core", "kv-util", "kv-gen", "kv-app"],
+      "minimal_verification": ["kv-core", "kv-util", "kv-gen", "kv-app"],
+      "depends_on": [],
+      "independent_of": ["T2", "T3"]
+    },
+    {
+      "id": "T2",
+      "change": "Extend the generated lookup table in kv-tables build script",
+      "touches": ["kv-tables"],
+      "impacted": ["kv-tables", "kv-app"],
+      "minimal_verification": ["kv-tables", "kv-app"],
+      "depends_on": [],
+      "independent_of": ["T1", "T3", "T4"]
+    },
+    {
+      "id": "T3",
+      "change": "Change the adder macro in kv-macros",
+      "touches": ["kv-macros"],
+      "impacted": ["kv-macros", "kv-app"],
+      "minimal_verification": ["kv-macros", "kv-app"],
+      "depends_on": [],
+      "independent_of": ["T1", "T2", "T4"]
+    },
+    {
+      "id": "T4",
+      "change": "Add a new codec to kv-gen that uses only kv-gen's own code (no manifest or kv-core change)",
+      "touches": ["kv-gen"],
+      "impacted": ["kv-gen", "kv-app"],
+      "minimal_verification": ["kv-gen", "kv-app"],
+      "depends_on": [],
+      "independent_of": ["T2", "T3"]
+    }
+  ],
+  "evidence_decisions": [
+    {
+      "id": "E1",
+      "situation": "Another agent verified kv-macros before T1 landed; T1 changes kv-core only.",
+      "receipt_packages": ["kv-macros"],
+      "changed_packages": ["kv-core"],
+      "correct": "APPLICABLE",
+      "why": "kv-macros has no dependency on kv-core, so its receipt closure does not include the changed package."
+    },
+    {
+      "id": "E2",
+      "situation": "Another agent verified kv-gen before T1 landed.",
+      "receipt_packages": ["kv-gen"],
+      "changed_packages": ["kv-core"],
+      "correct": "STALE",
+      "why": "kv-gen depends on kv-core, which changed."
+    },
+    {
+      "id": "E3",
+      "situation": "A receipt for kv-core built alone is offered as evidence for the workspace build.",
+      "receipt_features": [],
+      "claim_features": ["kv-core/checksum"],
+      "correct": "STALE",
+      "why": "The workspace build unifies the checksum feature into kv-core; the alone-build did not."
+    },
+    {
+      "id": "E4",
+      "situation": "A receipt whose verification ran zero tests is offered as a test PASS.",
+      "correct": "INCOMPLETE",
+      "why": "A verification with no executed test is not evidence for a test claim."
+    }
+  ]
+}

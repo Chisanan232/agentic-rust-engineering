@@ -1,0 +1,19 @@
+{
+  "schema": "are.task-claim/v1",
+  "claim_id": "claim-1",
+  "agent_id": "agent-a",
+  "task_id": "task-1",
+  "source": {
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "worktree_id": "wt-task-1",
+    "dirty": false
+  },
+  "scope": {
+    "packages": [
+      "core"
+    ]
+  },
+  "mode": "exclusive_write",
+  "state": "claimed",
+  "lease_expires_at": "2026-01-01T01:00:00Z"
+}
