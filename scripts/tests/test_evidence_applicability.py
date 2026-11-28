@@ -113,6 +113,10 @@ class Verdicts(unittest.TestCase):
         self.assert_verification({"schema": "other"}, "verification_not_pass")
         self.assert_verification(blob({"state": "PASS"}), "verification_not_pass")
         self.assert_verification(blob(["PASS"]), "verification_not_pass")
+        self.assert_verification({"claim": None}, "verification_not_pass")
+        self.assert_verification({"counts": {"ran": 1, "passed": 2, "failed": 0}}, "verification_empty_selection")
+        self.assert_verification({"raw_output_ref": "x" * 501}, "verification_not_pass")
+        self.assert_verification({"invocation": {"tool": "cargo", "args": [], "exit": 0.0}}, "verification_not_pass")
 
     def test_producer_state_not_pass(self):
         r = receipt()
@@ -322,6 +326,21 @@ class Reuse(unittest.TestCase):
         self.assertEqual(res["verdict"], "INCOMPLETE")
         self.assertIn("producer_reused", codes(res))
 
+    def assert_producer_gap(self, mutate, code):
+        r, producer, _ = self.reused()
+        mutate(producer)
+        r["cache"]["producer_receipt_sha256"] = hashlib.sha256(blob(producer)).hexdigest()
+        res = verdict(r=r, prod=blob(producer))
+        self.assertEqual(res["verdict"], "INCOMPLETE", code)
+        self.assertIn(code, codes(res))
+
+    def test_unrelated_but_valid_producer_is_not_enough(self):
+        self.assert_producer_gap(lambda p: p.update(packages=["zzz"]), "producer_packages_not_covered")
+        self.assert_producer_gap(lambda p: p.update(run_kind="check"), "producer_run_kind_not_covering")
+        self.assert_producer_gap(lambda p: p.update(unverified_scope=["core"]), "producer_scope_unverified")
+        self.assert_producer_gap(lambda p: p["verification"].update(state="FAIL"), "producer_not_pass")
+        self.assert_producer_gap(lambda p: (p["verification"].update(state="NOT_VERIFIED")), "producer_not_pass")
+
     def test_malformed_producer_is_invalid(self):
         r, producer, _ = self.reused()
         del producer["packages"]
@@ -348,6 +367,7 @@ class InvalidReceipts(unittest.TestCase):
         self.assert_invalid(lambda r: r.update(features=["a", "a"]), "receipt_features")
         self.assert_invalid(lambda r: r["cache"].update(reused=True), "receipt_reuse_without_producer")
         self.assert_invalid(lambda r: r["cache"].update(mode="magic"), "receipt_cache")
+        self.assert_invalid(lambda r: r["verification"].update(state="MAYBE"), "receipt_verification_state")
         self.assert_invalid(lambda r: r["verification"].pop("receipt_sha256"), "receipt_verification")
         self.assert_invalid(lambda r: (r["verification"].update(state="NOT_RUN"), r.update(unverified_scope=[])),
                             "receipt_empty_scope_contradiction")
