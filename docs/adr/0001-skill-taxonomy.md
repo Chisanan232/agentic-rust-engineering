@@ -2,6 +2,8 @@
 
 Status: accepted for M0. Revisit when trigger evaluation data exists.
 
+Amended by ADR 0007: the deferred `rust-agent-collaboration` is an entrypoint decision only; the collaboration capability is not deferred.
+
 ## Context
 
 ARE must help an agent engineer Rust software, not only write it. Existing Rust
@@ -33,7 +35,7 @@ Deferred: `rust-agent-collaboration`. A multi-agent setting is a condition the
 agent finds itself in, not a request, so a description cannot trigger on it
 reliably, and most of the protocol is not Rust-specific. The Rust-specific part
 (target directory and build-lock contention, isolation per worktree) becomes a
-core reference.
+core reference; ADR 0007 widens this to the whole collaboration capability.
 
 Not separate skills: verification and diagnostics. They are phases of every
 change, and a separate diagnostics skill would compete with the core skill for
