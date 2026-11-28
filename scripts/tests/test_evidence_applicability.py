@@ -1,7 +1,6 @@
 """Tests for skills/rust-engineering/scripts/evidence_applicability.py."""
 from __future__ import annotations
 
-import copy
 import hashlib
 import importlib.util
 import json
@@ -16,7 +15,24 @@ spec = importlib.util.spec_from_file_location("evidence_applicability", SCRIPT)
 ea = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ea)
 
-VERIFICATION = json.dumps({"state": "PASS", "claim": "unit tests"}).encode()
+
+def vreceipt(**over):
+    v = {
+        "schema": "are.verification-receipt/v1", "claim": "unit tests of core", "state": "PASS",
+        "invocation": {"tool": "cargo", "args": ["test", "--locked"], "exit": 0},
+        "counts": {"ran": 4, "passed": 4, "failed": 0},
+        "evidence": [{"kind": "observed", "text": "test result: ok. 4 passed"}],
+        "unverified_scope": [], "raw_output_ref": "logs/run-1.txt",
+    }
+    v.update(over)
+    return v
+
+
+def blob(o) -> bytes:
+    return json.dumps(o, sort_keys=True).encode()
+
+
+VERIFICATION = blob(vreceipt())
 VHASH = hashlib.sha256(VERIFICATION).hexdigest()
 
 
@@ -35,20 +51,29 @@ def receipt():
 
 def task():
     return {
-        "commit": "a" * 40, "dirty": False, "run_kind": "test", "lockfile_sha256": "1" * 64, "build_flags_sha256": "2" * 64,
-        "build_flags_recipe": "r/v1", "profile": "dev",
+        "commit": "a" * 40, "dirty": False, "run_kind": "test", "lockfile_sha256": "1" * 64,
+        "build_flags_sha256": "2" * 64, "build_flags_recipe": "r/v1", "profile": "dev",
         "toolchain": {"rustc_commit_hash": "b" * 40, "channel": "stable", "host": "h", "target": "h"},
-        "features": ["core/default"], "packages": ["core"], "claim_scope": ["unit tests"],
+        "features": ["core/default"], "packages": ["core"],
     }
 
 
-def verdict(r=None, t=None, ver=VERIFICATION):
+def verdict(r=None, t=None, ver=VERIFICATION, prod=None):
     parsed = json.loads(ver) if ver is not None else None
-    return ea.decide(r or receipt(), t or task(), ver, parsed)
+    pp = json.loads(prod) if prod is not None else None
+    return ea.decide(r or receipt(), t or task(), ver, parsed, prod, pp)
 
 
 def codes(res):
     return {x["code"] for x in res["reasons"]}
+
+
+def change(t, **kw):
+    t["commit"] = "d" * 40
+    t["changed_since_receipt"] = {"changed_packages": ["docs"], "receipt_closure": ["core", "net"],
+                                  "closure_complete": True}
+    t["changed_since_receipt"].update(kw)
+    return t
 
 
 class Verdicts(unittest.TestCase):
@@ -61,23 +86,40 @@ class Verdicts(unittest.TestCase):
         self.assertIn("verification_not_read", codes(res))
 
     def test_verification_hash_mismatch_is_invalid(self):
-        res = verdict(ver=json.dumps({"state": "PASS", "claim": "other"}).encode())
+        res = verdict(ver=blob(vreceipt(claim="other")))
         self.assertEqual(res["verdict"], "INVALID")
         self.assertIn("verification_hash_mismatch", codes(res))
 
-    def test_verification_not_pass(self):
-        body = json.dumps({"state": "FAIL"}).encode()
+    def assert_verification(self, mutate, code):
+        body = blob(vreceipt(**mutate)) if isinstance(mutate, dict) else mutate
         r = receipt()
         r["verification"]["receipt_sha256"] = hashlib.sha256(body).hexdigest()
         res = verdict(r=r, ver=body)
-        self.assertEqual(res["verdict"], "INCOMPLETE")
-        self.assertIn("verification_not_pass", codes(res))
+        self.assertEqual(res["verdict"], "INCOMPLETE", mutate)
+        self.assertIn(code, codes(res), mutate)
+
+    def test_verification_must_show_a_real_passing_run(self):
+        self.assert_verification({"state": "FAIL"}, "verification_not_pass")
+        self.assert_verification({"state": "EMPTY_SELECTION"}, "verification_empty_selection")
+        self.assert_verification({"counts": {"ran": 0, "passed": 0, "failed": 0}}, "verification_empty_selection")
+        self.assert_verification({"counts": {"ran": 3, "passed": 0, "failed": 0}}, "verification_empty_selection")
+        self.assert_verification({"counts": {"ran": 3, "passed": 2, "failed": 1}}, "verification_empty_selection")
+        self.assert_verification({"counts": {"ran": True, "passed": True, "failed": 0}}, "verification_empty_selection")
+        self.assert_verification({"invocation": {"tool": "cargo", "args": [], "exit": 101}}, "verification_not_pass")
+        self.assert_verification({"unverified_scope": ["integration"]}, "verification_not_pass")
+        self.assert_verification({"evidence": [{"kind": "assumed", "text": "x"}]}, "verification_not_pass")
+        self.assert_verification({"evidence": []}, "verification_not_pass")
+        self.assert_verification({"raw_output_ref": ""}, "verification_not_pass")
+        self.assert_verification({"schema": "other"}, "verification_not_pass")
+        self.assert_verification(blob({"state": "PASS"}), "verification_not_pass")
+        self.assert_verification(blob(["PASS"]), "verification_not_pass")
 
     def test_producer_state_not_pass(self):
         r = receipt()
         r["verification"]["state"] = "NOT_VERIFIED"
-        self.assertIn("producer_state_not_pass", codes(verdict(r=r)))
-        self.assertEqual(verdict(r=r)["verdict"], "INCOMPLETE")
+        res = verdict(r=r)
+        self.assertEqual(res["verdict"], "INCOMPLETE")
+        self.assertIn("producer_state_not_pass", codes(res))
 
     def test_each_identity_mismatch_is_stale(self):
         cases = {
@@ -116,27 +158,40 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(res["verdict"], "INCOMPLETE")
         self.assertIn("changed_since_unknown", codes(res))
 
-    def test_commit_differs_outside_receipt_packages_is_applicable(self):
-        t = task()
-        t["commit"] = "d" * 40
-        t["changed_since_receipt"] = {"changed_packages": ["docs"], "dependents": ["cli"], "closure_complete": True}
-        self.assertEqual(verdict(t=t)["verdict"], "APPLICABLE")
+    def test_commit_differs_outside_receipt_closure_is_applicable(self):
+        self.assertEqual(verdict(t=change(task()))["verdict"], "APPLICABLE")
 
-    def test_commit_differs_inside_receipt_packages_is_stale(self):
-        t = task()
-        t["commit"] = "d" * 40
-        t["changed_since_receipt"] = {"changed_packages": ["docs"], "dependents": ["net"], "closure_complete": True}
-        res = verdict(t=t)
+    def test_commit_differs_inside_receipt_closure_is_stale(self):
+        for changed in (["net"], ["core"]):
+            res = verdict(t=change(task(), changed_packages=changed))
+            self.assertEqual(res["verdict"], "STALE", changed)
+            self.assertIn("commit_impacted", codes(res))
+
+    def test_dependency_of_a_receipt_package_is_inside_the_closure(self):
+        res = verdict(t=change(task(), changed_packages=["util"], receipt_closure=["core", "net", "util"]))
         self.assertEqual(res["verdict"], "STALE")
-        self.assertIn("commit_impacted", codes(res))
 
-    def test_incomplete_closure_is_not_trusted(self):
-        t = task()
-        t["commit"] = "d" * 40
-        t["changed_since_receipt"] = {"changed_packages": ["docs"], "dependents": ["cli"]}
+    def test_changed_since_is_not_trusted_when_incomplete_or_dirty(self):
+        bad = [dict(closure_complete=False), dict(changed_packages=[]), dict(receipt_closure="core")]
+        for kw in bad:
+            res = verdict(t=change(task(), **kw))
+            self.assertEqual(res["verdict"], "INCOMPLETE", kw)
+            self.assertIn("changed_since_unknown", codes(res))
+        t = change(task())
+        t["dirty"] = True
+        t["diff_sha256"] = "7" * 64
+        r = receipt()
+        r["source"].update(dirty=True, diff_sha256="7" * 64)
+        res = verdict(r=r, t=t)
+        self.assertIn("changed_since_unknown", codes(res))
+        self.assertNotEqual(res["verdict"], "APPLICABLE")
+
+    def test_commit_must_be_hex(self):
+        t = change(task())
+        t["commit"] = "zz"
         res = verdict(t=t)
         self.assertEqual(res["verdict"], "INCOMPLETE")
-        self.assertIn("changed_since_unknown", codes(res))
+        self.assertIn("task_missing", codes(res))
 
     def test_dirty_state_differences_are_stale(self):
         t = task()
@@ -155,6 +210,14 @@ class Verdicts(unittest.TestCase):
         t["submodules_sha256"] = "5" * 64
         self.assertIn("submodules_differ", codes(verdict(t=t)))
 
+    def test_malformed_submodule_hash_is_not_trusted(self):
+        r = receipt()
+        r["source"]["submodules_sha256"] = 7
+        self.assertEqual(verdict(r=r)["verdict"], "INVALID")
+        t = task()
+        t["submodules_sha256"] = 7
+        self.assertEqual(verdict(t=t)["verdict"], "INCOMPLETE")
+
     def test_check_receipt_does_not_cover_test_claim(self):
         r = receipt()
         r["run_kind"] = "check"
@@ -172,10 +235,10 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(res["verdict"], "INCOMPLETE")
         self.assertIn("packages_not_covered", codes(res))
 
-    def test_claim_in_unverified_scope(self):
-        t = task()
-        t["claim_scope"] = ["docs"]
-        res = verdict(t=t)
+    def test_claimed_package_in_unverified_scope(self):
+        r = receipt()
+        r["unverified_scope"] = ["core"]
+        res = verdict(r=r)
         self.assertEqual(res["verdict"], "INCOMPLETE")
         self.assertIn("scope_unverified", codes(res))
 
@@ -186,8 +249,8 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(verdict(t=t)["verdict"], "STALE")
 
     def test_each_missing_current_field_is_incomplete(self):
-        for k in ("commit", "dirty", "run_kind", "lockfile_sha256", "build_flags_sha256", "build_flags_recipe", "profile",
-                  "toolchain", "features", "packages", "claim_scope"):
+        for k in ("commit", "dirty", "run_kind", "lockfile_sha256", "build_flags_sha256", "build_flags_recipe",
+                  "profile", "toolchain", "features", "packages"):
             t = task()
             del t[k]
             res = verdict(t=t)
@@ -198,6 +261,72 @@ class Verdicts(unittest.TestCase):
         t = task()
         t["packages"] = []
         self.assertEqual(verdict(t=t)["verdict"], "INCOMPLETE")
+
+    def test_hostile_types_never_raise(self):
+        for bad in ([], {}, 1, None, True):
+            for path in (("toolchain", "channel"), ("cache", "mode"), ("run_kind",), ("source", "dirty")):
+                r = receipt()
+                holder = r
+                for k in path[:-1]:
+                    holder = holder[k]
+                holder[path[-1]] = bad
+                self.assertEqual(verdict(r=r)["verdict"], "INVALID", (bad, path))
+            t = task()
+            t["run_kind"] = bad
+            t2 = task()
+            t2["toolchain"]["channel"] = bad
+            self.assertEqual(verdict(t=t)["verdict"], "INCOMPLETE", bad)
+            self.assertEqual(verdict(t=t2)["verdict"], "INCOMPLETE", bad)
+
+
+class Reuse(unittest.TestCase):
+    def reused(self):
+        producer = receipt()
+        producer["task_id"] = "producer"
+        body = blob(producer)
+        r = receipt()
+        r["cache"] = {"mode": "readonly_shared", "reused": True,
+                      "producer_receipt_sha256": hashlib.sha256(body).hexdigest()}
+        return r, producer, body
+
+    def test_reused_without_producer_read_is_incomplete(self):
+        r, _, _ = self.reused()
+        res = verdict(r=r)
+        self.assertEqual(res["verdict"], "INCOMPLETE")
+        self.assertIn("producer_not_read", codes(res))
+
+    def test_reused_with_matching_producer_is_applicable(self):
+        r, _, body = self.reused()
+        self.assertEqual(verdict(r=r, prod=body)["verdict"], "APPLICABLE")
+
+    def test_producer_hash_mismatch_is_invalid(self):
+        r, producer, _ = self.reused()
+        producer["agent_id"] = "forged"
+        res = verdict(r=r, prod=blob(producer))
+        self.assertEqual(res["verdict"], "INVALID")
+        self.assertIn("producer_hash_mismatch", codes(res))
+
+    def test_producer_with_other_identity_is_stale(self):
+        r, producer, _ = self.reused()
+        producer["lockfile_sha256"] = "9" * 64
+        r["cache"]["producer_receipt_sha256"] = hashlib.sha256(blob(producer)).hexdigest()
+        res = verdict(r=r, prod=blob(producer))
+        self.assertEqual(res["verdict"], "STALE")
+        self.assertIn("producer_identity_differs", codes(res))
+
+    def test_producer_that_reused_is_not_followed(self):
+        r, producer, _ = self.reused()
+        producer["cache"] = {"mode": "remote", "reused": True, "producer_receipt_sha256": "3" * 64}
+        r["cache"]["producer_receipt_sha256"] = hashlib.sha256(blob(producer)).hexdigest()
+        res = verdict(r=r, prod=blob(producer))
+        self.assertEqual(res["verdict"], "INCOMPLETE")
+        self.assertIn("producer_reused", codes(res))
+
+    def test_malformed_producer_is_invalid(self):
+        r, producer, _ = self.reused()
+        del producer["packages"]
+        r["cache"]["producer_receipt_sha256"] = hashlib.sha256(blob(producer)).hexdigest()
+        self.assertEqual(verdict(r=r, prod=blob(producer))["verdict"], "INVALID")
 
 
 class InvalidReceipts(unittest.TestCase):
@@ -224,13 +353,7 @@ class InvalidReceipts(unittest.TestCase):
                             "receipt_empty_scope_contradiction")
 
     def test_not_an_object(self):
-        res = ea.decide([], task())
-        self.assertEqual(res["verdict"], "INVALID")
-
-    def test_reused_with_producer_is_accepted(self):
-        r = receipt()
-        r["cache"] = {"mode": "readonly_shared", "reused": True, "producer_receipt_sha256": "3" * 64}
-        self.assertEqual(verdict(r=r)["verdict"], "APPLICABLE")
+        self.assertEqual(ea.decide([], task())["verdict"], "INVALID")
 
     def test_reason_list_is_bounded(self):
         res = ea.finish("STALE", [{"code": "x", "detail": "y"}] * 80)
@@ -254,10 +377,35 @@ class CommandLine(unittest.TestCase):
             v = self.write(d, "v.json", VERIFICATION)
             ok = self.run_cli("--receipt", r, "--current", t, "--verification", v)
             self.assertEqual(ok.returncode, 0, ok.stderr)
-            self.assertEqual(json.loads(ok.stdout)["verdict"], "APPLICABLE")
+            out = json.loads(ok.stdout)
+            self.assertEqual(out["verdict"], "APPLICABLE")
+            self.assertEqual(out["verification_claim"], "unit tests of core")
             part = self.run_cli("--receipt", r, "--current", t)
             self.assertEqual(part.returncode, 1)
             self.assertEqual(json.loads(part.stdout)["verdict"], "INCOMPLETE")
+
+    def test_reuse_through_the_cli(self):
+        rr, producer, body = Reuse().reused()
+        with tempfile.TemporaryDirectory() as d:
+            r = self.write(d, "r.json", rr)
+            t = self.write(d, "t.json", task())
+            v = self.write(d, "v.json", VERIFICATION)
+            p = self.write(d, "p.json", body)
+            self.assertEqual(self.run_cli("--receipt", r, "--current", t, "--verification", v).returncode, 1)
+            self.assertEqual(
+                self.run_cli("--receipt", r, "--current", t, "--verification", v, "--producer", p).returncode, 0)
+
+    def test_hostile_json_exits_cleanly(self):
+        with tempfile.TemporaryDirectory() as d:
+            t = self.write(d, "t.json", task())
+            for name, body in (("listchan", receipt()), ("deep", b"[" * 100000), ("hugeint", b'{"a":' + b"9" * 5000 + b"}")):
+                if isinstance(body, dict):
+                    body["toolchain"]["channel"] = []
+                    body["cache"]["mode"] = {}
+                p = self.write(d, name + ".json", body)
+                res = self.run_cli("--receipt", p, "--current", t)
+                self.assertIn(res.returncode, (1, 2), name)
+                self.assertNotIn("Traceback", res.stderr, name)
 
     def test_usage_and_environment_errors_exit_two(self):
         with tempfile.TemporaryDirectory() as d:
