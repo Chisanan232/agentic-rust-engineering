@@ -75,6 +75,7 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [reuse-another-agents-result-only-when-identity-matches](references/patterns/reuse-another-agents-result-only-when-identity-matches.md) | cross-agent-evidence: another agent's or an earlier run's result is about to be cited or used to skip a check |
 | [choose-target-directory-sharing-from-measurement](references/patterns/choose-target-directory-sharing-from-measurement.md) | target-sharing: several agents will share, or not share, a Cargo target directory or compiler cache |
 | [admit-a-heavy-build-only-within-measured-headroom](references/patterns/admit-a-heavy-build-only-within-measured-headroom.md) | build-admission: about to start a workspace build, full test run or first build on a machine other agents also use |
+| [scope-iteration-verification-to-impact](references/patterns/scope-iteration-verification-to-impact.md) | verification-scope: a claim says tests pass for an iteration step, a merge or a release in a multi-package workspace |
 
 ## Optional utilities
 
