@@ -72,6 +72,7 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [separate-data-races-from-race-conditions](references/patterns/separate-data-races-from-race-conditions.md) | thread-safety: a claim says code is thread-safe, race-free or deadlock-free |
 | [verify-against-the-locked-dependency-set](references/patterns/verify-against-the-locked-dependency-set.md) | dependency-set: a result is cited for specific dependency versions or a reproducible build |
 | [check-write-errors-before-claiming-saved](references/patterns/check-write-errors-before-claiming-saved.md) | write-durability: a claim says data was saved, durable or atomically replaced |
+| [reuse-another-agents-result-only-when-identity-matches](references/patterns/reuse-another-agents-result-only-when-identity-matches.md) | cross-agent-evidence: another agent's or an earlier run's result is about to be cited or used to skip a check |
 
 ## Optional utilities
 
