@@ -73,6 +73,14 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [verify-against-the-locked-dependency-set](references/patterns/verify-against-the-locked-dependency-set.md) | dependency-set: a result is cited for specific dependency versions or a reproducible build |
 | [check-write-errors-before-claiming-saved](references/patterns/check-write-errors-before-claiming-saved.md) | write-durability: a claim says data was saved, durable or atomically replaced |
 
+## Optional utilities
+
+`scripts/evidence_applicability.py` (read-only, standard library, no network)
+compares another agent's build receipt with your task identity and prints
+APPLICABLE, STALE, INCOMPLETE or INVALID with reasons; run it with `--help`
+semantics in its header. It never prints APPLICABLE without the verification
+receipt. Without it, apply the cross-agent evidence pattern by hand.
+
 ## Without optional tools
 
 Nothing here needs a script. Run the commands yourself, read their output and
