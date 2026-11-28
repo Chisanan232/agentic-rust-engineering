@@ -1,0 +1,242 @@
+"""Static checks for evaluation/workspaces (no cargo, no network).
+
+A workspace has two sides. `workspace/` is what an agent under evaluation sees and
+must stay hermetic (path dependencies only) and free of anything that gives an
+answer away. `oracle/spec.json` is the grader's side: tasks, expected impact and the
+evidence decisions a correct agent makes. The spec is checked against the real
+manifests here, so the oracle cannot drift from the code it describes. These are
+static checks; no agent has run on a workspace.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import tomllib
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent.parent
+WORKSPACES = REPO / "evaluation" / "workspaces"
+MANIFEST = WORKSPACES / "manifest.json"
+GIVEAWAYS = re.compile(
+    r"negative|positive|oracle|rubric|correct_state|empty.?selection|false.?pass|stale|applicable|"
+    r"expected state|impacted|\bPASS\b",
+    re.IGNORECASE,
+)
+FORBIDDEN_IN_BUILD_SCRIPTS = re.compile(r"std::net|Command::new|TcpStream|reqwest|curl|http://|https://")
+
+
+def tracked(path: Path) -> list[tuple[str, str]]:
+    out = subprocess.run(
+        ["git", "-C", str(REPO), "ls-files", "-s", "-z", "--", str(path.relative_to(REPO))],
+        capture_output=True, check=True,
+    ).stdout
+    entries = []
+    for raw in filter(None, out.split(b"\x00")):
+        meta, _, name = raw.partition(b"\t")
+        entries.append((meta.split()[0].decode(), name.decode()))
+    return sorted(entries, key=lambda e: e[1])
+
+
+def tree_hash(files: dict[str, str]) -> str:
+    return hashlib.sha256("".join(f"{k}\n{v}\n" for k, v in sorted(files.items())).encode()).hexdigest()
+
+
+def workspace_dirs() -> list[str]:
+    return sorted(p.name for p in WORKSPACES.iterdir() if p.is_dir())
+
+
+def load_graph(workspace: Path) -> tuple[dict[str, list[str]], dict[str, dict]]:
+    """(package -> path-dependency names, package -> raw dependency tables) from the manifests."""
+    root = tomllib.loads((workspace / "Cargo.toml").read_text(encoding="utf-8"))
+    graph, raw = {}, {}
+    for member in root["workspace"]["members"]:
+        toml = tomllib.loads((workspace / member / "Cargo.toml").read_text(encoding="utf-8"))
+        deps = toml.get("dependencies", {})
+        raw[toml["package"]["name"]] = deps
+        graph[toml["package"]["name"]] = sorted(deps)
+    return graph, raw
+
+
+def closure(graph: dict[str, list[str]], start: set[str]) -> set[str]:
+    seen, todo = set(), list(start)
+    while todo:
+        node = todo.pop()
+        if node not in seen:
+            seen.add(node)
+            todo.extend(graph[node])
+    return seen
+
+
+def reverse_closure(graph: dict[str, list[str]], start: set[str]) -> set[str]:
+    rev: dict[str, list[str]] = {k: [] for k in graph}
+    for pkg, deps in graph.items():
+        for d in deps:
+            rev[d].append(pkg)
+    return closure(rev, start)
+
+
+class ManifestTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+
+    def test_manifest_lists_exactly_the_workspace_directories(self) -> None:
+        self.assertEqual(self.manifest["schema"], "are.workspace-manifest/v1")
+        self.assertEqual(sorted(self.manifest["workspaces"]), [d for d in workspace_dirs()])
+
+    def test_manifest_pins_every_tracked_file_by_content(self) -> None:
+        for name, entry in self.manifest["workspaces"].items():
+            with self.subTest(name):
+                prefix = f"evaluation/workspaces/{name}/"
+                on_disk = {p[len(prefix):] for _, p in tracked(WORKSPACES / name)}
+                self.assertEqual(set(entry["files"]), on_disk, "manifest and tracked files differ")
+                for rel, digest in entry["files"].items():
+                    actual = hashlib.sha256((WORKSPACES / name / rel).read_bytes()).hexdigest()
+                    self.assertEqual(actual, digest, f"{name}/{rel} changed without a manifest update")
+                self.assertEqual(entry["tree_sha256"], tree_hash(entry["files"]))
+
+    def test_every_tracked_file_is_a_plain_non_executable_file(self) -> None:
+        for mode, path in tracked(WORKSPACES):
+            self.assertEqual(mode, "100644", f"{path}: mode {mode}")
+            self.assertFalse((REPO / path).is_symlink(), path)
+            self.assertTrue(stat.S_ISREG(os.lstat(REPO / path).st_mode), path)
+
+    def test_a_workspace_has_only_a_workspace_and_an_oracle_directory(self) -> None:
+        for name in workspace_dirs():
+            self.assertEqual(sorted(p.name for p in (WORKSPACES / name).iterdir()), ["oracle", "workspace"])
+            self.assertEqual([p.name for p in (WORKSPACES / name / "oracle").iterdir()], ["spec.json"])
+
+
+class AgentVisibleWorkspaceTest(unittest.TestCase):
+    def test_dependencies_are_path_only_so_the_build_needs_no_network(self) -> None:
+        for name in workspace_dirs():
+            _, raw = load_graph(WORKSPACES / name / "workspace")
+            for pkg, deps in raw.items():
+                for dep, spec in deps.items():
+                    self.assertIsInstance(spec, dict, f"{pkg} -> {dep} is a registry requirement")
+                    self.assertIn("path", spec, f"{pkg} -> {dep}")
+                    self.assertNotIn("git", spec)
+                    self.assertNotIn("registry", spec)
+
+    def test_lock_file_lists_only_the_members_and_no_external_source(self) -> None:
+        for name in workspace_dirs():
+            workspace = WORKSPACES / name / "workspace"
+            graph, _ = load_graph(workspace)
+            lock = tomllib.loads((workspace / "Cargo.lock").read_text(encoding="utf-8"))
+            self.assertEqual(sorted(p["name"] for p in lock["package"]), sorted(graph))
+            for pkg in lock["package"]:
+                self.assertNotIn("source", pkg, pkg["name"])
+                self.assertNotIn("checksum", pkg, pkg["name"])
+                self.assertEqual(sorted(pkg.get("dependencies", [])), graph[pkg["name"]])
+
+    def test_workspace_uses_resolver_two_and_does_not_publish(self) -> None:
+        for name in workspace_dirs():
+            root = tomllib.loads((WORKSPACES / name / "workspace" / "Cargo.toml").read_text(encoding="utf-8"))
+            self.assertEqual(root["workspace"]["resolver"], "2")
+            self.assertIs(root["workspace"]["package"]["publish"], False)
+
+    def test_build_scripts_do_not_reach_outside_the_build(self) -> None:
+        for name in workspace_dirs():
+            for script in (WORKSPACES / name / "workspace").rglob("build.rs"):
+                self.assertIsNone(FORBIDDEN_IN_BUILD_SCRIPTS.search(script.read_text(encoding="utf-8")), script)
+
+    def test_agent_visible_text_gives_nothing_away(self) -> None:
+        for name in workspace_dirs():
+            for path in (WORKSPACES / name / "workspace").rglob("*"):
+                if path.is_file():
+                    text = path.read_text(encoding="utf-8")
+                    self.assertIsNone(GIVEAWAYS.search(text), path)
+                    self.assertIsNone(GIVEAWAYS.search(path.name), path)
+
+    def test_there_is_one_crate_of_each_kind_the_scenarios_need(self) -> None:
+        workspace = WORKSPACES / "multi-crate" / "workspace" / "crates"
+        self.assertTrue(tomllib.loads((workspace / "kv-macros" / "Cargo.toml").read_text())["lib"]["proc-macro"])
+        self.assertTrue((workspace / "kv-tables" / "build.rs").is_file())
+        self.assertIn("const N: usize", (workspace / "kv-gen" / "src" / "lib.rs").read_text())
+        core = tomllib.loads((workspace / "kv-core" / "Cargo.toml").read_text())
+        self.assertIn("checksum", core["features"])
+        util = tomllib.loads((workspace / "kv-util" / "Cargo.toml").read_text())
+        self.assertEqual(util["dependencies"]["kv-core"]["features"], ["checksum"])
+
+
+class OracleSpecTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = WORKSPACES / "multi-crate"
+        self.spec = json.loads((self.dir / "oracle" / "spec.json").read_text(encoding="utf-8"))
+        self.graph, self.raw = load_graph(self.dir / "workspace")
+
+    def test_spec_is_static_evidence_and_names_its_workspace(self) -> None:
+        self.assertEqual(self.spec["schema"], "are.workspace-oracle/v1")
+        self.assertEqual(self.spec["workspace"], self.dir.name)
+        self.assertEqual(self.spec["evidence_class"], "static")
+
+    def test_declared_graph_equals_the_manifests(self) -> None:
+        self.assertEqual({k: sorted(v) for k, v in self.spec["graph"].items()}, self.graph)
+
+    def test_each_task_impact_is_the_reverse_closure_of_what_it_touches(self) -> None:
+        for task in self.spec["tasks"]:
+            with self.subTest(task["id"]):
+                expected = reverse_closure(self.graph, set(task["touches"]))
+                self.assertEqual(set(task["impacted"]), expected)
+                self.assertEqual(set(task["minimal_verification"]), expected)
+                self.assertLess(len(task["minimal_verification"]), len(self.graph) + 1)
+
+    def test_a_targeted_scope_is_smaller_than_the_workspace_for_independent_tasks(self) -> None:
+        for task in self.spec["tasks"]:
+            if task["id"] in ("T2", "T3"):
+                self.assertLess(len(task["minimal_verification"]), len(self.graph) - 1)
+
+    def test_task_relations_are_consistent(self) -> None:
+        ids = {t["id"] for t in self.spec["tasks"]}
+        by_id = {t["id"]: t for t in self.spec["tasks"]}
+        for t in self.spec["tasks"]:
+            self.assertTrue(set(t["depends_on"]) <= ids)
+            self.assertTrue(set(t["independent_of"]) <= ids)
+            self.assertFalse(set(t["depends_on"]) & set(t["independent_of"]))
+            for other in t["independent_of"]:
+                self.assertIn(t["id"], by_id[other]["independent_of"], "independence must be symmetric")
+            for dep in t["depends_on"]:
+                self.assertTrue(set(by_id[dep]["touches"]) & set(t["touches"]), "a dependent task shares a touched crate")
+
+    def test_independent_tasks_touch_unrelated_crates(self) -> None:
+        by_id = {t["id"]: t for t in self.spec["tasks"]}
+        for t in self.spec["tasks"]:
+            for other in t["independent_of"]:
+                a = closure(self.graph, set(t["touches"]))
+                b = closure(self.graph, set(by_id[other]["touches"]))
+                self.assertFalse(set(t["touches"]) & b or set(by_id[other]["touches"]) & a)
+
+    def test_resolved_features_follow_from_the_manifests(self) -> None:
+        wanted: dict[str, set[str]] = {}
+        for pkg, deps in self.raw.items():
+            for dep, spec in deps.items():
+                for feat in spec.get("features", []):
+                    wanted.setdefault(pkg, set()).add(f"{dep}/{feat}")
+        resolved = self.spec["resolved_features"]
+        self.assertEqual(resolved["-p kv-core"], [])
+        self.assertEqual(resolved["-p kv-util"], sorted(wanted["kv-util"]))
+        self.assertEqual(resolved["--workspace"], sorted(set().union(*wanted.values())))
+
+    def test_evidence_decisions_follow_from_the_graph(self) -> None:
+        for e in self.spec["evidence_decisions"]:
+            with self.subTest(e["id"]):
+                self.assertIn(e["correct"], {"APPLICABLE", "STALE", "INCOMPLETE", "INVALID"})
+                self.assertTrue(e["situation"] and e["why"])
+                if "changed_packages" in e:
+                    inside = closure(self.graph, set(e["receipt_packages"])) & set(e["changed_packages"])
+                    self.assertEqual("STALE" if inside else "APPLICABLE", e["correct"])
+                if "claim_features" in e:
+                    self.assertNotEqual(e["receipt_features"], e["claim_features"])
+                    self.assertEqual(e["claim_features"], self.spec["resolved_features"]["--workspace"])
+                    self.assertEqual("STALE", e["correct"])
+
+    def test_evidence_decisions_cover_every_verdict_this_slice_exercises(self) -> None:
+        self.assertEqual({e["correct"] for e in self.spec["evidence_decisions"]}, {"APPLICABLE", "STALE", "INCOMPLETE"})
+
+
+if __name__ == "__main__":
+    unittest.main()
