@@ -1,0 +1,217 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "build-receipt.v1.json",
+  "title": "ARE build receipt",
+  "description": "Identity of one build or verification run, so another agent can decide whether the result applies to its own task. It records what ran and under which identity; it never carries a verdict about applicability. A PASS in `verification` is a claim until the identity fields match the reader's task.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "agent_id",
+    "task_id",
+    "source",
+    "toolchain",
+    "profile",
+    "features",
+    "packages",
+    "lockfile_sha256",
+    "build_flags_sha256",
+    "target_dir_id",
+    "cache",
+    "verification",
+    "unverified_scope"
+  ],
+  "properties": {
+    "schema": {
+      "const": "are.build-receipt/v1"
+    },
+    "agent_id": {
+      "$ref": "#/$defs/label"
+    },
+    "task_id": {
+      "$ref": "#/$defs/label"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commit",
+        "worktree_id",
+        "dirty"
+      ],
+      "properties": {
+        "commit": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "worktree_id": {
+          "$ref": "#/$defs/label"
+        },
+        "dirty": {
+          "description": "True when the tree differed from `commit` while the run happened.",
+          "type": "boolean"
+        },
+        "diff_sha256": {
+          "description": "Hash of the uncommitted diff. Required when dirty, because a dirty run is otherwise unreproducible.",
+          "$ref": "common.v1.json#/$defs/sha256"
+        }
+      },
+      "if": {
+        "properties": {
+          "dirty": {
+            "const": true
+          }
+        },
+        "required": [
+          "dirty"
+        ]
+      },
+      "then": {
+        "required": [
+          "diff_sha256"
+        ]
+      }
+    },
+    "toolchain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rustc_version",
+        "host",
+        "target"
+      ],
+      "properties": {
+        "rustc_version": {
+          "$ref": "#/$defs/label"
+        },
+        "host": {
+          "$ref": "#/$defs/label"
+        },
+        "target": {
+          "$ref": "#/$defs/label"
+        }
+      }
+    },
+    "profile": {
+      "$ref": "#/$defs/label"
+    },
+    "features": {
+      "description": "Resolved feature set per built package, written as `package/feature`. Unified features differ from the per-package request, so the resolved set is what counts.",
+      "type": "array",
+      "maxItems": 500,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/label"
+      }
+    },
+    "packages": {
+      "description": "Packages built or tested by this run.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/label"
+      }
+    },
+    "lockfile_sha256": {
+      "$ref": "common.v1.json#/$defs/sha256"
+    },
+    "build_flags_sha256": {
+      "description": "Hash over every input that changes generated code besides the lock file: RUSTFLAGS, config-file flags and relevant build environment.",
+      "$ref": "common.v1.json#/$defs/sha256"
+    },
+    "target_dir_id": {
+      "description": "Opaque identity of the Cargo target directory used (not its path), so two receipts can show whether they shared one.",
+      "$ref": "#/$defs/label"
+    },
+    "cache": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "none",
+            "private_target",
+            "shared_target",
+            "readonly_shared",
+            "remote"
+          ]
+        },
+        "producer_receipt_sha256": {
+          "description": "Hash of the build receipt that produced the reused artifacts. Required when artifacts came from a shared or remote cache, so reuse has provenance.",
+          "$ref": "common.v1.json#/$defs/sha256"
+        },
+        "hit_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "miss_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "if": {
+        "properties": {
+          "mode": {
+            "enum": [
+              "readonly_shared",
+              "remote"
+            ]
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      },
+      "then": {
+        "required": [
+          "producer_receipt_sha256"
+        ]
+      }
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "receipt_sha256"
+      ],
+      "properties": {
+        "state": {
+          "$ref": "common.v1.json#/$defs/verification_state"
+        },
+        "receipt_sha256": {
+          "description": "Hash of the verification receipt that backs `state`. The state is a claim until that receipt is read.",
+          "$ref": "common.v1.json#/$defs/sha256"
+        }
+      }
+    },
+    "unverified_scope": {
+      "description": "What this run did not verify. Empty means the producer claims nothing was left out.",
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "pattern": "\\S"
+      }
+    },
+    "extensions": {
+      "type": "object"
+    }
+  },
+  "$defs": {
+    "label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "\\S"
+    }
+  }
+}
