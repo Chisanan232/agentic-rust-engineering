@@ -2,6 +2,8 @@
 
 Status: accepted for M0. Revisit when trigger evaluation data exists.
 
+Amended by ADR 0007: the deferred `rust-agent-collaboration` is an entrypoint decision only; the collaboration capability is not deferred.
+
 ## Context
 
 ARE must help an agent engineer Rust software, not only write it. Existing Rust

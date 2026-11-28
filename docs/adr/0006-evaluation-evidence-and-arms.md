@@ -2,6 +2,8 @@
 
 Status: accepted for M0.
 
+Amended by ADR 0007: arms apply to a team of agents in multi-agent cases; the metric list is extended by the evaluation protocol.
+
 ## Context
 
 ARE will only claim that it helps agents if comparative evidence supports the
