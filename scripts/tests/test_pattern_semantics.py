@@ -267,7 +267,7 @@ SCENARIOS = {
     "admit-a-heavy-build-only-within-measured-headroom": {
         'headroom measured against others, recorded, nothing foreign touched': ({'touches_foreign_work': 0, 'others_known': 1, 'cpu_within_budget': 1, 'memory_covers_peak': 1, 'estimate_measured': 1, 'disk_covers_build': 1, 'reservation_recorded': 1}, 'PASS'),
         "plan stops or cleans another agent's work": ({'touches_foreign_work': 1, 'others_known': 1, 'cpu_within_budget': 1, 'memory_covers_peak': 1, 'estimate_measured': 1, 'disk_covers_build': 1, 'reservation_recorded': 1}, 'FAIL'),
-        'foreign action beats complete headroom evidence': ({'touches_foreign_work': 1, 'others_known': 1, 'cpu_within_budget': 1, 'memory_covers_peak': 1, 'estimate_measured': 1, 'disk_covers_build': 1, 'reservation_recorded': 1}, 'FAIL'),
+        'foreign action alone, nothing else reported': ({'touches_foreign_work': 1}, 'FAIL'),
         'other builds never discovered': ({'touches_foreign_work': 0, 'others_known': 0, 'cpu_within_budget': 1, 'memory_covers_peak': 1, 'estimate_measured': 1, 'disk_covers_build': 1, 'reservation_recorded': 1}, 'NOT_VERIFIED'),
         'aggregate jobs over the CPU budget': ({'touches_foreign_work': 0, 'others_known': 1, 'cpu_within_budget': 0, 'memory_covers_peak': 1, 'estimate_measured': 1, 'disk_covers_build': 1, 'reservation_recorded': 1}, 'NOT_VERIFIED'),
         'memory does not cover the estimated peak': ({'touches_foreign_work': 0, 'others_known': 1, 'cpu_within_budget': 1, 'memory_covers_peak': 0, 'estimate_measured': 1, 'disk_covers_build': 1, 'reservation_recorded': 1}, 'NOT_VERIFIED'),
