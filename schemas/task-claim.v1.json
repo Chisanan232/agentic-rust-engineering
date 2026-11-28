@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "task-claim.v1.json",
   "title": "ARE task claim",
-  "description": "A statement by one agent that it is working on a scope, so other agents can avoid it or ask for a handoff. A claim is a statement only: it is never proof that the scope is free or that the claimant is still alive, and it carries no verdict. Ownership moves only through `released` or `superseded` with an optional `handoff`. JSON Schema cannot compare dates, so expiry and overlap checks are the reader's job: a `claimed` state whose `lease_expires_at` is in the past is a reader-side STALE finding, not a schema error, and two overlapping `exclusive_write` claims are likewise a reader-side finding.",
+  "description": "A statement by one agent that it is working on a scope, so other agents can avoid it or ask for a handoff. A claim is a statement only: it is never proof that the scope is free or that the claimant is still alive, and it carries no verdict. The claimed scope changes hands only through `released` or `superseded` with an optional `handoff`. JSON Schema cannot compare dates or identities, so these are the reader's job and never schema errors: a `claimed` state whose `lease_expires_at` is in the past is a reader-side expiry finding, two overlapping `exclusive_write` claims are a reader-side overlap finding, and the reader also checks that `released_at` and `lease_expires_at` are not before `claimed_at`, that `superseded_by` differs from `claim_id`, and that `handoff.to_agent_id` differs from `agent_id`. Calendar validity (for example February 30) is not checked here.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -175,17 +175,17 @@
       "pattern": "\\S"
     },
     "utc_timestamp": {
-      "description": "RFC 3339 date-time in UTC with a `Z` suffix. The pattern checks shape and field ranges, not calendar validity (for example February 30).",
+      "description": "RFC 3339 date-time in UTC with a `Z` suffix and at most nine fractional digits. The pattern checks shape and field ranges, not calendar validity (for example February 30). A leading lookahead rejects a trailing newline, so engines that let `$` match before a final newline agree with those that do not.",
       "type": "string",
-      "maxLength": 40,
-      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?Z$"
+      "maxLength": 30,
+      "pattern": "^(?!.*\\n)[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?Z$"
     },
     "relative_glob": {
-      "description": "Repository-relative path glob: no leading `/`, no `..` segment.",
+      "description": "Repository-relative path glob using `/` separators only: no leading `/`, no drive letter, no leading `~`, no backslash or control character, no `..` or `.` segment and no empty segment. It is a shape check; it does not evaluate the glob.",
       "type": "string",
       "minLength": 1,
       "maxLength": 500,
-      "pattern": "^(?!/)(?!(.*/)?\\.\\.(/|$)).+$"
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!~)(?!.*[\\\\\\u0000-\\u001f])(?!(.*/)?\\.\\.?(/|$))(?!.*//)(?!.*/$).+$"
     }
   },
   "allOf": [
@@ -193,7 +193,10 @@
       "if": {
         "properties": {
           "state": {
-            "const": "claimed"
+            "enum": [
+              "claimed",
+              "expired"
+            ]
           }
         },
         "required": [
@@ -258,6 +261,44 @@
         "not": {
           "required": [
             "handoff"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "released"
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "released_at"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "superseded"
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "superseded_by"
           ]
         }
       }
