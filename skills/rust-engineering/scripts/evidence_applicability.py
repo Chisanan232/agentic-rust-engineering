@@ -54,7 +54,9 @@ verdict is INCOMPLETE (a PASS with no tests run is not evidence). The tool does
 not bind the receipt's `claim` text to your claim; read it (it is echoed as
 `verification_claim`). If the build receipt says artifacts were reused, supply
 `--producer`: the producer's build receipt must hash to the named value, show no
-reuse itself, and carry the same source, lock, toolchain, flags and features.
+reuse itself, carry the same source, lock, toolchain, flags and features,
+name every package of the receipt, cover its run kind, leave none of those
+packages unverified, and itself report PASS (a gap otherwise).
 Comparison is exact and case-sensitive. The run-kind table (test covers build and
 check, build covers check, clippy covers check, bench covers build and check)
 is this tool's own rule.
@@ -77,6 +79,7 @@ KINDS = {"build", "check", "test", "clippy", "bench", "other"}
 SUBSUMES = {"test": {"test", "build", "check"}, "build": {"build", "check"}, "clippy": {"clippy", "check"},
             "check": {"check"}, "bench": {"bench", "build", "check"}, "other": {"other"}}
 HASH = HEX64
+STATES = {"PASS", "FAIL", "EMPTY_SELECTION", "NOT_VERIFIED", "NOT_RUN", "ERROR"}
 MODES = {"none", "private_target", "shared_target", "readonly_shared", "remote"}
 
 
@@ -182,6 +185,8 @@ def check_receipt(r) -> list[dict]:
     if not isinstance(ver, dict) or not isinstance(ver.get("state"), str) \
             or not (isinstance(ver.get("receipt_sha256"), str) and HEX64.match(ver["receipt_sha256"])):
         bad("receipt_verification", "verification needs a state and receipt_sha256")
+    elif ver["state"] not in STATES:
+        bad("receipt_verification_state", "verification.state is not a known state")
     elif ver["state"] in ("NOT_VERIFIED", "NOT_RUN") and isinstance(r.get("unverified_scope"), list) \
             and not r["unverified_scope"]:
         bad("receipt_empty_scope_contradiction", "NOT_VERIFIED or NOT_RUN with an empty unverified_scope")
@@ -280,14 +285,16 @@ def verification_problem(v) -> dict | None:
         return {"code": "verification_not_pass", "detail": "verification receipt is not are.verification-receipt/v1"}
     if v.get("state") == "EMPTY_SELECTION":
         return {"code": "verification_empty_selection", "detail": "the verification selected no tests"}
+    if not is_str(v.get("claim"), 1000):
+        return {"code": "verification_not_pass", "detail": "verification receipt has no claim"}
     inv, counts, ev = v.get("invocation"), v.get("counts"), v.get("evidence")
-    if v.get("state") != "PASS" or not isinstance(inv, dict) or inv.get("exit") != 0 \
-            or isinstance(inv.get("exit"), bool):
+    if v.get("state") != "PASS" or not isinstance(inv, dict) or not isinstance(inv.get("exit"), int) \
+            or isinstance(inv.get("exit"), bool) or inv["exit"] != 0:
         return {"code": "verification_not_pass", "detail": "verification state is not PASS with exit 0"}
     if not isinstance(counts, dict) or not all(nonneg_int(counts.get(k)) for k in ("ran", "passed", "failed")) \
-            or counts["ran"] < 1 or counts["passed"] < 1 or counts["failed"] != 0:
+            or counts["ran"] < 1 or counts["passed"] < 1 or counts["failed"] != 0 or counts["passed"] > counts["ran"]:
         return {"code": "verification_empty_selection", "detail": "counts do not show at least one test run, passed, none failed"}
-    if v.get("unverified_scope") != [] or not is_str(v.get("raw_output_ref"), 1000) \
+    if v.get("unverified_scope") != [] or not is_str(v.get("raw_output_ref"), 500) \
             or not isinstance(ev, list) or not ev \
             or not all(isinstance(e, dict) and e.get("kind") == "observed" for e in ev):
         return {"code": "verification_not_pass",
@@ -319,6 +326,15 @@ def check_producer(raw, parsed, r: dict) -> tuple[list[dict], list[dict], list[d
         return [{"code": "producer_invalid", "detail": "producer receipt is malformed: " + bad[0]["code"]}], [], []
     if parsed["cache"]["reused"]:
         return [], [], [{"code": "producer_reused", "detail": "producer itself reused artifacts; provenance chain not followed"}]
+    gaps = []
+    if not set(r["packages"]) <= set(parsed["packages"]):
+        gaps.append({"code": "producer_packages_not_covered", "detail": "producer receipt does not name every package of the receipt"})
+    if r["run_kind"] not in SUBSUMES.get(parsed["run_kind"], set()):
+        gaps.append({"code": "producer_run_kind_not_covering", "detail": f"producer run_kind {parsed['run_kind']} does not cover {r['run_kind']}"})
+    if set(r["packages"]) & set(parsed["unverified_scope"]):
+        gaps.append({"code": "producer_scope_unverified", "detail": "producer left a package of the receipt unverified"})
+    if parsed["verification"]["state"] != "PASS":
+        gaps.append({"code": "producer_not_pass", "detail": "producer state is " + parsed["verification"]["state"]})
     stale = []
     pairs = (("commit", parsed["source"]["commit"], r["source"]["commit"]),
              ("dirty", (parsed["source"]["dirty"], parsed["source"].get("diff_sha256")),
@@ -332,7 +348,7 @@ def check_producer(raw, parsed, r: dict) -> tuple[list[dict], list[dict], list[d
     for name, a, b in pairs:
         if a != b:
             stale.append({"code": "producer_identity_differs", "detail": f"producer {name} differs from the receipt"})
-    return [], stale, []
+    return [], stale, gaps
 
 
 def decide(receipt, task, ver_raw=None, ver_parsed=None, prod_raw=None, prod_parsed=None) -> dict:
