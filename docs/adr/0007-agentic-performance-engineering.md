@@ -1,6 +1,6 @@
 # ADR 0007: Agentic Performance Engineering, capability boundaries and entrypoints
 
-Status: accepted for M2. Amends ADR 0001 and ADR 0006 (see "Amendments").
+Status: accepted as the architecture for the performance and collaboration milestones (M2 to M4 of the release plan). Owners named below are planned, not shipped, unless stated. Amends ADR 0001 and ADR 0006 (see "Amendments").
 
 ## Context
 
@@ -15,8 +15,8 @@ and an agent that trusts another agent's PASS can ship a stale result.
 
 ADR 0001 chose two skill entrypoints and deferred a `rust-agent-collaboration`
 entrypoint. That reasoning (a multi-agent setting is a condition, not a request,
-so a description cannot trigger on it) concerns the entrypoint only. It was
-easy to misread as deferring the capability. This ADR separates the two.
+so a description cannot trigger on it) concerns the entrypoint only. ADR 0001 did not state the
+capability scope, so this ADR states it and separates the two.
 
 ## Decision
 
@@ -31,18 +31,18 @@ entrypoint still needs the ADR 0001 trigger evidence.
 
 ### 2. Capability map and owners
 
-| Capability | Owner |
+| Capability | Owner (status) |
 |---|---|
-| Repository and workload discovery: workspace and dependency graph, change impact, archetype, toolchain, targets, profiles, features, native deps, resources, schedulers, caches, profilers, other agent sessions and worktrees where an authorized interface exposes them | core context references, discovery utility |
-| Compiler-aware reasoning: AST/HIR/THIR/MIR/LLVM IR, trait solving, monomorphization, generic bloat, crate boundaries, incremental, codegen units, feature unification, proc macros, build scripts, linking, profiles, debug info, linker/backend, LTO/PGO | `rust-performance` references and patterns |
-| Runtime and memory optimization | `rust-performance` |
-| Multi-agent build optimization: admission, reservations, aggregate pressure, disk lifecycle, worktree and target isolation, compatible cache reuse and identity, deduplication, lock contention, dependency-aware scheduling, fairness | core build-coordination references and decision patterns; performance depth in `rust-performance` |
-| Cross-agent evidence: ownership, source and worktree identity, changed and impacted crates, receipts, cache provenance, unverified scope, benchmark evidence, invalidation, findings, checkpoint and resume | schemas and validator, applicability utility |
-| Verification: what can be claimed, scoped to risk | core completion gate |
-| Context-aware trade-offs and no-change decisions | core decision patterns |
-| System-level measurement and evaluation | `evaluation/runner`, cases |
-| Early integrated demonstration (arms A, B, C on a synthetic multi-crate workspace) | evaluation fixtures |
-| Release acceptance of the integrated capability | acceptance report |
+| Repository and workload discovery: workspace and dependency graph, change impact, archetype, toolchain, targets, profiles, features, native deps, resources, schedulers, caches, profilers, other agent sessions and worktrees where an authorized interface exposes them | core context references, discovery utility (planned) |
+| Compiler-aware reasoning: AST/HIR/THIR/MIR/LLVM IR, trait solving, monomorphization, generic bloat, crate boundaries, incremental, codegen units, feature unification, proc macros, build scripts, linking, profiles, debug info, linker/backend, LTO/PGO | `rust-performance` references and patterns (planned) |
+| Runtime and memory optimization | `rust-performance` (planned) |
+| Multi-agent build optimization: admission, reservations, aggregate pressure, disk lifecycle, worktree and target isolation, compatible cache reuse and identity, deduplication, lock contention, dependency-aware scheduling, fairness | core build-coordination references and decision patterns; performance depth in `rust-performance` (planned) |
+| Cross-agent evidence: ownership, source and worktree identity, changed and impacted crates, receipts, cache provenance, unverified scope, benchmark evidence, invalidation, findings, checkpoint and resume | schemas and validator, applicability utility (planned; the verification receipt schema exists) |
+| Verification: what can be claimed, scoped to risk | core completion gate (exists in `SKILL.md`; adaptive planning planned) |
+| Context-aware trade-offs and no-change decisions | core decision patterns (11 exist; trade-off framework planned) |
+| System-level measurement and evaluation | `evaluation/runner`, cases (single-agent runner and two cases exist; metrics and families planned) |
+| Early integrated demonstration (arms A, B, C on a synthetic multi-crate workspace) | evaluation fixtures (planned; only two single-crate fixtures exist) |
+| Release acceptance of the integrated capability | acceptance report (planned) |
 
 ### 3. Hard constraints and judgment
 
@@ -60,17 +60,18 @@ The unit of value is verified work by the whole set of agents. Single-build
 wall-clock is one input. The fastest individual Cargo build can lower system
 throughput (more parallel jobs per agent, a cold private target per worktree, a
 larger cache) and the agent must reason about that distinction. Metrics are
-defined with the evaluation protocol: verified tasks per hour and per CPU-second, aggregate peak
+to be defined as an `eval-result` schema version with fixtures (ADR 0006): verified tasks per hour and per CPU-second, aggregate peak
 memory, build CPU-seconds, disk size and write volume, duplicate compilations,
 cache hit rate, lock contention, tokens, tool calls, human interventions, stale
 evidence reuse, regressions, false PASS. A metric that is not collected is
-reported as unsupported, never zero.
+recorded with the `not_measured` marker, never zero.
 
 ### 5. No assumption of a shared writable target directory
 
-Sharing one writable Cargo target directory is not assumed safe. Concurrent
-builds serialize on the build-directory lock, and builds that differ in
-toolchain, features, profile or flags invalidate each other's artifacts. A
+Sharing one writable Cargo target directory is not assumed safe. By default, concurrent Cargo invocations on the same target directory block on
+the build-directory lock (behaviour may differ by Cargo version). Differing
+toolchain, features, profile or flags can cause rebuilds of shared units or
+duplicate artifacts, so the effect is measured, not assumed. A
 shared directory, a per-worktree directory and a read-only shared cache with
 per-worktree writable directories are alternatives that a decision pattern
 compares for the discovered resources; none is a default.
@@ -79,7 +80,8 @@ compares for the discovered resources; none is a default.
 
 Evidence from another agent counts only if its receipt shows it applies to the
 current task. The applicability verdicts are `APPLICABLE`, `STALE`,
-`INCOMPLETE` and `INVALID`, each with reasons. An unsupported PASS is never
+`INCOMPLETE` and `INVALID`, each with reasons. They are a namespace separate
+from ADR 0004's `NOT_APPLICABLE` and will be defined by the receipt schemas. An unsupported PASS is never
 accepted as authoritative. Receipts are portable data and do not
 require any tracker, scheduler, provider or agent framework.
 
@@ -88,7 +90,8 @@ require any tracker, scheduler, provider or agent framework.
 Utilities are optional, deterministic and reuse existing tools and supported
 interfaces. Where a scheduler, cache, profiler or session registry is
 discoverable through an authorized interface, ARE may use it; otherwise a safe
-local fallback applies. ARE never overrides permission gates, never cancels or
+local fallback applies. Utilities stay read-only and advisory; a resource reservation is a record
+(data), not an action on another agent. ARE never overrides permission gates, never cancels or
 cleans another agent's work, and ships no mandatory orchestration service.
 
 ### 8. Early vertical slice
@@ -97,20 +100,20 @@ The integrated capability is demonstrated early, not in the last milestone: a re
 independent tasks, and arms A (uncoordinated agents without ARE), B (agents
 with conventional Rust skills) and C (agents with ARE). Evidence classes follow
 ADR 0006: simulation, static checks and synthetic data never support a claim of
-real multi-agent benefit.
+real multi-agent benefit; that needs an owner-authorized `real_agent_run`.
 
 ## Amendments
 
 - **ADR 0001**: the deferral of `rust-agent-collaboration` applies to the
-  entrypoint only. The Rust-specific collaboration capability is not limited to
-  one core reference: it spans the build-coordination patterns, evidence
-  schemas, utilities and evaluation above. The single-owner table gains the rows
-  in section 2.
-- **ADR 0006**: arms A, B and C keep their meaning. For a multi-agent case they
-  apply to a team of agents: A uncoordinated without ARE, B conventional skills,
-  C ARE. The five resource measures are the minimum; the evaluation protocol extends the
-  metric list, which ADR 0006 already defines as a schema change with new
-  fixtures. A multi-agent case records its agent count and concurrency.
+  entrypoint only; the collaboration capability is not limited to one core
+  reference (the "becomes a core reference" sentence of ADR 0001 is widened by
+  section 2 here). The ownership table in section 2 supersedes overlapping rows
+  of the ADR 0001 table.
+- **ADR 0006**: arms A, B and C become team-level variants for a multi-agent
+  case. A is no skill, B names the third-party skill used, C states which ARE
+  entrypoints are loaded, and D stays `NOT_APPLICABLE`. A multi-agent case
+  records its agent count and concurrency. `docs/evaluation/protocol.md` is
+  updated by the evaluation-metrics issue together with the schema version.
 
 ## Alternatives considered
 
