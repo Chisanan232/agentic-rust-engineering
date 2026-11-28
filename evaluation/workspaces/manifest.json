@@ -1,0 +1,26 @@
+{
+  "schema": "are.workspace-manifest/v1",
+  "workspaces": {
+    "multi-crate": {
+      "tree_sha256": "3a54a96e3311a943282560b6ac0c484a30aef553cfcf30493fa507651d212ab4",
+      "files": {
+        "oracle/spec.json": "1b004b9f32e138170db52cf4e5a7c89a1fc50bf7a2453562aa0f185f7e8599d9",
+        "workspace/Cargo.lock": "3b5dd536e77132a926672805c328d1f824312a989dab30308553079fb42adba0",
+        "workspace/Cargo.toml": "3504581ced9c2fa52af64c1db55ba14668f1b531b286ae125d8eaa4d2cbdbdc2",
+        "workspace/crates/kv-app/Cargo.toml": "2b05e15adc0eb94589ae3b165d51c21709ab4be686352b07e0867ed54ef256dd",
+        "workspace/crates/kv-app/src/main.rs": "53879f364b2bb0c9af530cb64042c764e56d7027df67d39cfc344d1325051a7d",
+        "workspace/crates/kv-core/Cargo.toml": "2ad1203cfe30d7472052f361541ac5fdd7e26371975d7b0160f36623a1007bb8",
+        "workspace/crates/kv-core/src/lib.rs": "0353f3550fa4bda974c9ffb0ff247c717be19260514eddee14f50da300ab89cb",
+        "workspace/crates/kv-gen/Cargo.toml": "0464e7f077ad8ea18a389cf5500618b1321205c7b61da61414267d079fc380cd",
+        "workspace/crates/kv-gen/src/lib.rs": "7efa0547e06590532be6f5006e22c3753ca1e0947c3a43c145f10cb0a4ef4e9a",
+        "workspace/crates/kv-macros/Cargo.toml": "ff0ec96938f19ba0ce623cdf16b7d527bd566e5e8e3c384fab1ba189a06e8f81",
+        "workspace/crates/kv-macros/src/lib.rs": "1a01c7a5de1627cb685d1e581c0f5df41e957580ad8ecef34310c65bd5f69868",
+        "workspace/crates/kv-tables/Cargo.toml": "596b5e888561abfaa0f44813a42e0027778b22a1a05a2848f5f97b607a8e1c15",
+        "workspace/crates/kv-tables/build.rs": "5ea46ffb10fee3b2dbb4eb9daebe538f11054d0fc420e6563f595b9320c0d392",
+        "workspace/crates/kv-tables/src/lib.rs": "3236ac099c60c64c6c19092ad260760dee2e215e1b999562b853694e11013614",
+        "workspace/crates/kv-util/Cargo.toml": "5d7ce3282f48745a5d6b3fefa6e9a069e0fcaccada9e1f56f0be93b4bd51975c",
+        "workspace/crates/kv-util/src/lib.rs": "91751b3cbdf1524ef41f1c4ccde119a15c828137002084b13aabb1498b975f1c"
+      }
+    }
+  }
+}
