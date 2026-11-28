@@ -10,3 +10,4 @@ __pycache__/
 
 # Build output of the evaluation fixture crates
 evaluation/fixtures/*/target/
+evaluation/workspaces/*/workspace/target/
