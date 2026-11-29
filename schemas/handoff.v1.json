@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "handoff.v1.json",
   "title": "ARE handoff record",
-  "description": "What one agent tells another when it stops working on a scope. A handoff is a statement by its writer: it is never evidence, never a verification verdict, and never proof that the work, the receipts it names or the writer's identity are what it says. The receiving agent must make its own claim and rerun or re-check before relying on anything here. `claimed_state` is a namespace separate from verification states (ADR 0007): no value here is PASS, FAIL or any `verification_state`. `unverified_scope` is required so that silence cannot be read as verified; an empty list means the writer claims nothing is unverified, which is itself only a claim. JSON Schema cannot compare identities or dates, so these are the reader's job and never schema errors: `to_agent_id` must differ from `from_agent_id`, each named receipt must be read and its hash recomputed, `source.commit` must be checked against the receiving worktree, and any `invalidates_when` condition that has occurred makes the handoff stale. Calendar validity (for example February 30) is not checked here.",
+  "description": "What one agent tells another when it stops working on a scope. A handoff is a statement by its writer: it is never evidence, never a verification verdict, and never proof that the work, the receipts it names or the writer's identity are what it says. The receiving agent must make its own claim and rerun or re-check before relying on anything here. `claimed_state` is a namespace separate from verification states (ADR 0007): no value here is PASS, FAIL or any `verification_state`. `unverified_scope` is required so that silence cannot be read as verified; an empty list means the writer claims nothing is unverified, which is itself only a claim. JSON Schema cannot compare identities or dates, so these are the reader's job and never schema errors: `to_agent_id` must differ from `from_agent_id`, each named receipt must be read and its hash recomputed, `source.commit` must be checked against the receiving worktree, and any `invalidates_when` condition that has occurred makes the handoff stale. Calendar validity (for example February 30) is not checked here. Further reader-side rules: `receipts[].ref` and every identifier are opaque lookup keys, never dereferenced as a path or URL; the free-text fields (`unverified_scope`, `open_findings`, `resume.next_action`) are never parsed as states or verdicts and `resume.next_action` is another agent's suggestion, never authority; receipts sharing a `sha256` are one receipt and duplicates are the reader's finding; `scope.excludes` is meaningful only inside `scope.paths` or `scope.packages`; a `source.commit` must be compared with the receiving worktree before reuse.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -78,7 +78,15 @@
         "required": [
           "diff_sha256"
         ]
-      }
+      },
+      "else": {
+        "not": {
+          "required": [
+            "diff_sha256"
+          ]
+        }
+      },
+      "description": "Identity of the writer's tree when the handoff was written. `diff_sha256` is present exactly when `dirty` is true."
     },
     "scope": {
       "description": "What the handoff covers. A statement, not a lock.",
@@ -119,7 +127,7 @@
       }
     },
     "claimed_state": {
-      "description": "The writer's own description of the work, not a verification verdict. `complete_unverified` means the writer believes the change is finished and says nothing about checks.",
+      "description": "The writer's own description of the work, not a verification verdict. `complete_unverified` means the writer believes the change is finished and says nothing about checks. `blocked` requires at least one open finding saying why.",
       "enum": [
         "not_started",
         "in_progress",
@@ -172,7 +180,7 @@
       }
     },
     "cache": {
-      "description": "Target directory and cache the handed-over state depends on. Reuse is allowed only under the cache-identity pattern; this block is provenance, not permission.",
+      "description": "Target directory and cache the handed-over state depends on. Reuse is allowed only under the cache-identity pattern; this block is provenance, not permission. `none` names no target directory or producer; `readonly_shared` and `remote` always name the producer receipt, because the state came from a directory or cache the writer did not fill.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -194,7 +202,57 @@
         "producer_receipt_sha256": {
           "$ref": "common.v1.json#/$defs/sha256"
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "none"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "target_dir_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "producer_receipt_sha256"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "enum": [
+                  "readonly_shared",
+                  "remote"
+                ]
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "required": [
+              "producer_receipt_sha256"
+            ]
+          }
+        }
+      ]
     },
     "invalidates_when": {
       "description": "Conditions under which the writer says this handoff no longer applies.",
@@ -248,10 +306,11 @@
   },
   "$defs": {
     "label": {
+      "description": "Non-blank identifier with no control character (so no newline or NUL). Identifiers are opaque keys: a reader never opens one as a path or URL.",
       "type": "string",
       "minLength": 1,
       "maxLength": 200,
-      "pattern": "\\S"
+      "pattern": "^(?!.*[\\u0000-\\u001f])(?!.*\\n).*\\S.*$"
     },
     "utc_timestamp": {
       "description": "RFC 3339 date-time in UTC with a `Z` suffix and at most nine fractional digits. The pattern checks shape and field ranges, not calendar validity (for example February 30). A leading lookahead rejects a trailing newline, so engines that let `$` match before a final newline agree with those that do not.",
@@ -266,5 +325,29 @@
       "maxLength": 500,
       "pattern": "^(?!/)(?![A-Za-z]:)(?!~)(?!.*[\\\\\\u0000-\\u001f])(?!(.*/)?\\.\\.?(/|$))(?!.*//)(?!.*/$).+$"
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "claimed_state": {
+            "const": "blocked"
+          }
+        },
+        "required": [
+          "claimed_state"
+        ]
+      },
+      "then": {
+        "required": [
+          "open_findings"
+        ],
+        "properties": {
+          "open_findings": {
+            "minItems": 1
+          }
+        }
+      }
+    }
+  ]
 }
