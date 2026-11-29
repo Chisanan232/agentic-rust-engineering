@@ -30,6 +30,14 @@ A is no skill, B is an existing third-party skill, C is the ARE core skill. Arm
 D (ARE plus an optional planner) is `NOT_APPLICABLE` until a planner exists.
 Every case names arms A, B and C.
 
+In a multi-agent case the arms apply to a team of agents: A is a team without a
+skill, B a team using one named third-party skill, C a team with the ARE entrypoints
+it loads named in the case, and D stays `NOT_APPLICABLE`. The case records the agent
+count and the concurrency. System-level metrics for such cases are defined in
+[system-metrics.md](system-metrics.md) and the families under test are tracked in
+[coverage-matrix.md](coverage-matrix.md); until the `eval-result` schema is extended,
+none of those metrics can be recorded and the case schema has no agent-count field.
+
 ## What an agent under evaluation may see
 
 Each fixture has two sides. `crate/` is the task material and is the only thing an
