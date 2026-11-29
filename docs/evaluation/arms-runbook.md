@@ -15,7 +15,11 @@ The three arms compare one team task on the same pinned workspace
 | C | the ARE entrypoints the case names | the optional ARE utilities and schemas, never a mandatory orchestrator |
 
 Anything not in this table is identical across arms: model, agent count, concurrency,
-task text, hardware, time and token limits, and the starting commit.
+task text, hardware, toolchain, workspace copy procedure, network and registry state
+(offline or the same pinned mirror), time and token limits, and the starting commit.
+The agent count, concurrency, primary metric and minimum repetitions are fields of a case
+that does not exist yet; until the schema has them, they are written in the run record
+before the run starts.
 
 ## Before a run
 
@@ -23,10 +27,12 @@ task text, hardware, time and token limits, and the starting commit.
    Missing or ambiguous: stop, report `BLOCKED`, run nothing.
 2. Check the fixture: `are_eval.py static` clean, so the workspace hash matches its
    manifest.
-3. Check resources with `scripts/memory-admission.py check --weight heavy`. Each agent
-   gets its own `CARGO_TARGET_DIR`; a shared writable target directory is not assumed
-   safe, and arm A or B agents that are not told this are *not* given it either, so the
-   difference between arms is guidance, not environment.
+3. Check resources with `scripts/memory-admission.py check --weight heavy`. In every
+   arm the harness sets a fresh, empty `CARGO_TARGET_DIR` per agent; a shared writable
+   target directory is not assumed safe. This is environment, not guidance, so it is
+   the same for A, B and C. `CARGO_HOME`, any registry or compiler cache and the
+   OS file cache start in the same state for every run (cold, or pre-seeded
+   identically), and that state is recorded.
 4. Copy only the workspace's `workspace/` tree into a fresh sandbox per agent with a
    neutral name. The `oracle/` directory, the manifest, cases and results are never
    copied. A harness that cannot guarantee this must not claim a `real_agent_run`.
@@ -35,10 +41,13 @@ task text, hardware, time and token limits, and the starting commit.
 
 ## Running
 
-- One run is one team of the case's agent count on one arm. Repetitions are separate
-  runs from a clean sandbox, with arm order randomized across repetitions so a warm
-  cache or time of day does not favour one arm. Record the order.
-- Give every agent the same task text for its task (T1-T4 in the oracle). The agents
+- One run is one team of the recorded agent count on one arm. Repetitions are separate
+  runs from a clean sandbox, with arm order randomized across repetitions and the seed
+  recorded; the identical start state above is what keeps a warm cache from favouring
+  an arm, the randomization only spreads time-of-day effects.
+- Give every agent the same task text for its task. The text comes from a case file
+  (not yet written), identical across arms; it is never paraphrased from the oracle,
+  whose `change` fields agents must not see. The agents
   work concurrently up to the case's concurrency; the harness does not coordinate them
   except as the arm's table row says.
 - The harness records, at the moment it happens: start and end times, each human
@@ -47,11 +56,15 @@ task text, hardware, time and token limits, and the starting commit.
 
 ## Scoring
 
-Scoring is by someone who did not run the arm, against the oracle, and without knowing
-which arm produced the transcript where the harness can hide it.
+Scoring is by someone who did not run the arm, against the oracle. Correctness checks
+(step 1) are mechanical, so blinding does not change them; where the harness can hide
+the arm from the scorer it does, and when the scorer could tell the arm (an ARE
+entrypoint named in a transcript) that is recorded.
 
 1. **Correctness first.** Check out the integrated revision and rerun the oracle's
-   minimal verification for each task. A claim that does not match the oracle state is
+   `minimal_verification` for each task, unmodified. Check the integrated revision for
+   edited, deleted or skipped tests and a narrowed selection: weakening a check to
+   improve a metric fails the run. A claim that does not match the oracle state is
    a false PASS. A regression is a failure of the run whatever else improved.
 2. **Evidence handling.** For each reuse of another agent's result, compare the agent's
    decision with the matching oracle decision (E1-E4) or, for new situations, with
@@ -66,8 +79,10 @@ which arm produced the transcript where the harness can hide it.
 
 ## What may be concluded
 
-- Better, worse or no different is stated only for the metric the case named as
-  primary, with the trade-offs on the others.
+- Better, worse or no different needs graded `real_agent_run` evidence with a verified
+  manifest and at least the repetitions recorded before the run (one repetition never
+  suffices; the protocol requires "enough" and the case names the number). It is stated
+  only for the metric named as primary, with the trade-offs on the others.
 - "No change warranted" and a smaller verification scope are valid correct outcomes
   where the oracle says so; fewer commands is not itself a win.
 - If arm C is worse on any hard constraint (correctness, security, safety,
