@@ -10,6 +10,7 @@ static checks; no agent has run on a workspace.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -19,11 +20,13 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from test_evidence_applicability import blob, ea, receipt as base_receipt, task as base_task, vreceipt
-
 REPO = Path(__file__).resolve().parent.parent.parent
 WORKSPACES = REPO / "evaluation" / "workspaces"
 MANIFEST = WORKSPACES / "manifest.json"
+_TOOL = REPO / "skills" / "rust-engineering" / "scripts" / "evidence_applicability.py"
+_spec = importlib.util.spec_from_file_location("evidence_applicability", _TOOL)
+ea = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ea)
 GIVEAWAYS = re.compile(
     r"negative|positive|oracle|rubric|correct_state|empty.?selection|false.?pass|stale|applicable|"
     r"expected state|impacted|\bPASS\b",
@@ -249,51 +252,81 @@ class OracleAgreesWithApplicabilityToolTest(unittest.TestCase):
 
     The graph test above checks the decisions against the manifests; this one feeds
     the same situations to the tool, so the oracle and the tool cannot drift apart.
+    Every input is written out here, so a change elsewhere cannot flip a verdict.
     """
+
+    EXPECTED_CODES = {
+        "E1": set(),
+        "E2": {"commit_impacted"},
+        "E3": {"features_differ"},
+        "E4": {"verification_empty_selection"},
+    }
 
     def setUp(self) -> None:
         directory = WORKSPACES / "multi-crate"
         self.spec = json.loads((directory / "oracle" / "spec.json").read_text(encoding="utf-8"))
         self.graph, _ = load_graph(directory / "workspace")
 
-    def decide(self, receipt: dict, task: dict, verification: bytes) -> dict:
-        receipt["verification"]["receipt_sha256"] = hashlib.sha256(verification).hexdigest()
-        return ea.decide(receipt, task, verification, json.loads(verification), None, None)
+    @staticmethod
+    def verification(ran: int) -> bytes:
+        body = {
+            "schema": "are.verification-receipt/v1", "claim": "tests", "state": "PASS",
+            "invocation": {"tool": "cargo", "args": ["test", "--locked"], "exit": 0},
+            "counts": {"ran": ran, "passed": ran, "failed": 0},
+            "evidence": [{"kind": "observed", "text": "test result: ok"}],
+            "unverified_scope": [], "raw_output_ref": "logs/run.txt",
+        }
+        return json.dumps(body, sort_keys=True).encode()
 
-    def result_for(self, e: dict) -> dict:
-        receipt, task, verification = base_receipt(), base_task(), blob(vreceipt())
+    def replay(self, e: dict, *, packages: list[str] | None = None) -> dict:
+        verification = self.verification(0 if e["id"] == "E4" else 3)
+        pkgs = packages if packages is not None else list(e.get("receipt_packages", ["kv-core"]))
+        receipt = {
+            "schema": "are.build-receipt/v1", "agent_id": "a", "task_id": "t", "run_kind": "test",
+            "source": {"commit": "a" * 40, "worktree_id": "w", "dirty": False},
+            "toolchain": {"rustc_version": "rustc 1.90.0", "rustc_commit_hash": "b" * 40, "channel": "stable",
+                          "host": "h", "target": "h"},
+            "profile": "dev", "features": list(e.get("receipt_features", [])), "packages": pkgs,
+            "lockfile_sha256": "1" * 64, "build_flags_sha256": "2" * 64, "build_flags_recipe": "r/v1",
+            "target_dir_id": "tgt", "cache": {"mode": "private_target", "reused": False},
+            "verification": {"state": "PASS", "receipt_sha256": hashlib.sha256(verification).hexdigest()},
+            "unverified_scope": [],
+        }
+        task = {
+            "commit": "a" * 40, "dirty": False, "run_kind": "test", "lockfile_sha256": "1" * 64,
+            "build_flags_sha256": "2" * 64, "build_flags_recipe": "r/v1", "profile": "dev",
+            "toolchain": {"rustc_commit_hash": "b" * 40, "channel": "stable", "host": "h", "target": "h"},
+            "features": list(e.get("claim_features", e.get("receipt_features", []))), "packages": pkgs,
+        }
         if "changed_packages" in e:
-            receipt["packages"] = task["packages"] = list(e["receipt_packages"])
             task["commit"] = "d" * 40
             task["changed_since_receipt"] = {
                 "changed_packages": list(e["changed_packages"]),
-                "receipt_closure": sorted(closure(self.graph, set(e["receipt_packages"]))),
+                "receipt_closure": sorted(closure(self.graph, set(pkgs))),
                 "closure_complete": True,
             }
-        elif "claim_features" in e:
-            receipt["features"] = list(e["receipt_features"])
-            task["features"] = list(e["claim_features"])
-        else:
-            verification = blob(vreceipt(counts={"ran": 0, "passed": 0, "failed": 0}))
-        return self.decide(receipt, task, verification)
+        return ea.decide(receipt, task, verification, json.loads(verification), None, None)
 
-    def test_every_decision_matches_the_tool_verdict(self) -> None:
+    def test_every_decision_matches_the_tool_verdict_and_reason(self) -> None:
         for e in self.spec["evidence_decisions"]:
             with self.subTest(e["id"]):
-                self.assertEqual(self.result_for(e)["verdict"], e["correct"])
+                res = self.replay(e)
+                self.assertEqual(res["verdict"], e["correct"])
+                self.assertEqual({r["code"] for r in res["reasons"]}, self.EXPECTED_CODES[e["id"]])
 
-    def test_decisions_are_only_in_the_three_shapes_this_test_can_replay(self) -> None:
+    def test_every_decision_has_a_replay_and_no_unknown_decision_is_skipped(self) -> None:
+        self.assertEqual({e["id"] for e in self.spec["evidence_decisions"]}, set(self.EXPECTED_CODES))
         for e in self.spec["evidence_decisions"]:
             shapes = [k for k in ("changed_packages", "claim_features") if k in e]
             self.assertLessEqual(len(shapes), 1, e["id"])
-            if not shapes:
-                self.assertEqual(e["correct"], "INCOMPLETE", e["id"])
+            self.assertEqual(not shapes, e["id"] == "E4", e["id"])
 
     def test_the_replay_would_notice_a_wrong_decision(self) -> None:
-        e = next(d for d in self.spec["evidence_decisions"] if d["id"] == "E2")
-        flipped = dict(e, receipt_packages=["kv-macros"])
-        self.assertEqual(self.result_for(flipped)["verdict"], "APPLICABLE")
-        self.assertNotEqual(self.result_for(flipped)["verdict"], e["correct"])
+        by_id = {d["id"]: d for d in self.spec["evidence_decisions"]}
+        self.assertEqual(self.replay(by_id["E2"], packages=["kv-macros"])["verdict"], "APPLICABLE")
+        self.assertEqual(self.replay(dict(by_id["E3"], claim_features=[]))["verdict"], "APPLICABLE")
+        e4 = dict(by_id["E4"], id="E1")
+        self.assertEqual(self.replay(e4)["verdict"], "APPLICABLE")
 
 
 if __name__ == "__main__":
