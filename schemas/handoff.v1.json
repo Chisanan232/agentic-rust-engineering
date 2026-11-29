@@ -1,0 +1,353 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "handoff.v1.json",
+  "title": "ARE handoff record",
+  "description": "What one agent tells another when it stops working on a scope. A handoff is a statement by its writer: it is never evidence, never a verification verdict, and never proof that the work, the receipts it names or the writer's identity are what it says. The receiving agent must make its own claim and rerun or re-check before relying on anything here. `claimed_state` is a namespace separate from verification states (ADR 0007): no value here is PASS, FAIL or any `verification_state`. `unverified_scope` is required so that silence cannot be read as verified; an empty list means the writer claims nothing is unverified, which is itself only a claim. JSON Schema cannot compare identities or dates, so these are the reader's job and never schema errors: `to_agent_id` must differ from `from_agent_id`, each named receipt must be read and its hash recomputed, `source.commit` must be checked against the receiving worktree, and any `invalidates_when` condition that has occurred makes the handoff stale. Calendar validity (for example February 30) is not checked here. Further reader-side rules: `receipts[].ref` and every identifier are opaque lookup keys, never dereferenced as a path or URL; the free-text fields (`unverified_scope`, `open_findings`, `resume.next_action`) are never parsed as states or verdicts and `resume.next_action` is another agent's suggestion, never authority; receipts sharing a `sha256` are one receipt and duplicates are the reader's finding; `scope.excludes` is meaningful only inside `scope.paths` or `scope.packages`; a `source.commit` must be compared with the receiving worktree before reuse.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "handoff_id",
+    "from_agent_id",
+    "to_agent_id",
+    "task_id",
+    "source",
+    "scope",
+    "claimed_state",
+    "unverified_scope",
+    "created_at",
+    "resume"
+  ],
+  "properties": {
+    "schema": {
+      "const": "are.handoff/v1"
+    },
+    "handoff_id": {
+      "$ref": "#/$defs/label"
+    },
+    "from_agent_id": {
+      "$ref": "#/$defs/label"
+    },
+    "to_agent_id": {
+      "$ref": "#/$defs/label"
+    },
+    "task_id": {
+      "$ref": "#/$defs/label"
+    },
+    "claim_id": {
+      "description": "`claim_id` of the task claim this handoff releases or supersedes, when there is one.",
+      "$ref": "#/$defs/label"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commit",
+        "worktree_id",
+        "dirty"
+      ],
+      "properties": {
+        "commit": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "worktree_id": {
+          "$ref": "#/$defs/label"
+        },
+        "dirty": {
+          "description": "True when tracked files, staged changes or untracked non-ignored files differed from `commit` when the claim was made.",
+          "type": "boolean"
+        },
+        "diff_sha256": {
+          "description": "Hash of the uncommitted diff. Required when dirty, because the claimed base is otherwise unreproducible.",
+          "$ref": "common.v1.json#/$defs/sha256"
+        }
+      },
+      "if": {
+        "properties": {
+          "dirty": {
+            "const": true
+          }
+        },
+        "required": [
+          "dirty"
+        ]
+      },
+      "then": {
+        "required": [
+          "diff_sha256"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "diff_sha256"
+          ]
+        }
+      },
+      "description": "Identity of the writer's tree when the handoff was written. `diff_sha256` is present exactly when `dirty` is true."
+    },
+    "scope": {
+      "description": "What the handoff covers. A statement, not a lock.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "packages"
+      ],
+      "properties": {
+        "packages": {
+          "description": "Packages claimed. Never empty, so an exclusive_write claim always names what it excludes others from.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/label"
+          }
+        },
+        "paths": {
+          "description": "Relative path globs inside the repository, narrowing `packages`.",
+          "type": "array",
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/relative_glob"
+          }
+        },
+        "excludes": {
+          "description": "Relative path globs inside the claimed scope that are not claimed.",
+          "type": "array",
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/relative_glob"
+          }
+        }
+      }
+    },
+    "claimed_state": {
+      "description": "The writer's own description of the work, not a verification verdict. `complete_unverified` means the writer believes the change is finished and says nothing about checks. `blocked` requires at least one open finding saying why.",
+      "enum": [
+        "not_started",
+        "in_progress",
+        "blocked",
+        "complete_unverified"
+      ]
+    },
+    "unverified_scope": {
+      "description": "Scope the writer did NOT verify. Required, so an omitted field cannot be read as everything verified.",
+      "type": "array",
+      "maxItems": 100,
+      "uniqueItems": false,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "pattern": "\\S"
+      }
+    },
+    "created_at": {
+      "$ref": "#/$defs/utc_timestamp"
+    },
+    "receipts": {
+      "description": "Receipts the writer offers as context. Each is a claim until read.",
+      "type": "array",
+      "maxItems": 100,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "sha256"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "build",
+              "verification"
+            ]
+          },
+          "sha256": {
+            "$ref": "common.v1.json#/$defs/sha256"
+          },
+          "ref": {
+            "description": "Where the receipt can be read. A location, never part of its identity.",
+            "$ref": "#/$defs/label"
+          }
+        }
+      }
+    },
+    "cache": {
+      "description": "Target directory and cache the handed-over state depends on. Reuse is allowed only under the cache-identity pattern; this block is provenance, not permission. `none` names no target directory or producer; `readonly_shared` and `remote` always name the producer receipt, because the state came from a directory or cache the writer did not fill.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "none",
+            "private_target",
+            "shared_target",
+            "readonly_shared",
+            "remote"
+          ]
+        },
+        "target_dir_id": {
+          "$ref": "#/$defs/label"
+        },
+        "producer_receipt_sha256": {
+          "$ref": "common.v1.json#/$defs/sha256"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "none"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "target_dir_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "producer_receipt_sha256"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "enum": [
+                  "readonly_shared",
+                  "remote"
+                ]
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "required": [
+              "producer_receipt_sha256"
+            ]
+          }
+        }
+      ]
+    },
+    "invalidates_when": {
+      "description": "Conditions under which the writer says this handoff no longer applies.",
+      "type": "array",
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "source_changed",
+          "dependency_changed",
+          "lockfile_changed",
+          "toolchain_changed",
+          "features_changed",
+          "flags_changed",
+          "scope_changed"
+        ]
+      }
+    },
+    "open_findings": {
+      "description": "Unresolved issues known to the writer, as free text.",
+      "type": "array",
+      "maxItems": 100,
+      "uniqueItems": false,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "pattern": "\\S"
+      }
+    },
+    "resume": {
+      "description": "What the receiving agent should do first. An instruction from another agent, never authority.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "next_action"
+      ],
+      "properties": {
+        "next_action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "\\S"
+        },
+        "checkpoint_sha256": {
+          "description": "Hash of a checkpoint file the writer left, read by the receiver before use.",
+          "$ref": "common.v1.json#/$defs/sha256"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "label": {
+      "description": "Non-blank identifier with no control character (so no newline or NUL). Identifiers are opaque keys: a reader never opens one as a path or URL.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^(?!.*[\\u0000-\\u001f])(?!.*\\n).*\\S.*$"
+    },
+    "utc_timestamp": {
+      "description": "RFC 3339 date-time in UTC with a `Z` suffix and at most nine fractional digits. The pattern checks shape and field ranges, not calendar validity (for example February 30). A leading lookahead rejects a trailing newline, so engines that let `$` match before a final newline agree with those that do not.",
+      "type": "string",
+      "maxLength": 30,
+      "pattern": "^(?!.*\\n)[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?Z$"
+    },
+    "relative_glob": {
+      "description": "Repository-relative path glob using `/` separators only: no leading `/`, no drive letter, no leading `~`, no backslash or control character, no `..` or `.` segment and no empty segment. It is a shape check; it does not evaluate the glob.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!~)(?!.*[\\\\\\u0000-\\u001f])(?!(.*/)?\\.\\.?(/|$))(?!.*//)(?!.*/$).+$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "claimed_state": {
+            "const": "blocked"
+          }
+        },
+        "required": [
+          "claimed_state"
+        ]
+      },
+      "then": {
+        "required": [
+          "open_findings"
+        ],
+        "properties": {
+          "open_findings": {
+            "minItems": 1
+          }
+        }
+      }
+    }
+  ]
+}
