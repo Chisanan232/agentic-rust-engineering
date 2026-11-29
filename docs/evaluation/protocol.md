@@ -35,7 +35,8 @@ skill, B a team using one named third-party skill, C a team with the ARE entrypo
 it loads named in the case, and D stays `NOT_APPLICABLE`. The case records the agent
 count and the concurrency. System-level metrics for such cases are defined in
 [system-metrics.md](system-metrics.md) and the families under test are tracked in
-[coverage-matrix.md](coverage-matrix.md); until the `eval-result` schema is extended,
+[coverage-matrix.md](coverage-matrix.md); the procedure for running and scoring such a
+case is [arms-runbook.md](arms-runbook.md). Until the `eval-result` schema is extended,
 none of those metrics can be recorded and the case schema has no agent-count field.
 
 ## What an agent under evaluation may see
