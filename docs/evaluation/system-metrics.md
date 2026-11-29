@@ -14,12 +14,15 @@ the people around it.
 
 Each metric carries one status per run:
 
-- `measured`: a collector below produced it from the run itself, and the collector
-  and its version are recorded.
-- `simulated`: computed from a simulated or synthetic run. It exercises the grader
-  and never supports an effectiveness claim (ADR 0006).
+- `measured`: valid only for a run whose evidence class is `real_agent_run` (ADR
+  0006). A collector below produced it from that run itself, and the collector and
+  its version are recorded.
+- `simulated` or `synthetic`: named by the run's own ADR 0006 evidence class. A
+  value from such a run exercises the grader and never supports an effectiveness
+  claim. A `static` run carries none of these metrics.
 - `unsupported`: no collector exists on this host, or the metric does not apply.
-  It is recorded as `{"not_measured": true}` with a reason.
+  It is recorded as `{"not_measured": true}`, the marker ADR 0006 defines; any
+  reason belongs in the run's uncertainty text until a schema field exists for it.
 
 Collectors named here are candidates. Each is unverified until a run records the
 exact command, tool version and platform; a collector that cannot be run on a host
@@ -59,10 +62,12 @@ makes the metric `unsupported` there, not zero.
 ## Rules for using the metrics
 
 - A metric is compared only between runs of the same case, the same hardware and the
-  same limits. A comparison across hardware is a different case.
+  same limits. A comparison across hardware is a different case; the resource-aware
+  family is realized as paired cases, each internally on the same hardware.
 - Throughput and cost are reported together. An arm that is faster on one build and
-  worse on duplicate compilations, lock contention or aggregate memory is not
-  reported as better.
+  worse on duplicate compilations, lock contention or aggregate memory is reported
+  with that trade-off stated, and is not summarized as better unless the case names
+  the metric it treats as primary. There are no universal weights.
 - No metric overrides correctness, security, safety or a stated compatibility
   requirement. A faster run that regressed is a regression.
 - Optimizing a metric by weakening a check (skipping tests, narrowing the oracle
