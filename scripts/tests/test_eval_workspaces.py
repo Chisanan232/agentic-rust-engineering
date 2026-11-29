@@ -19,6 +19,8 @@ import tomllib
 import unittest
 from pathlib import Path
 
+from test_evidence_applicability import blob, ea, receipt as base_receipt, task as base_task, vreceipt
+
 REPO = Path(__file__).resolve().parent.parent.parent
 WORKSPACES = REPO / "evaluation" / "workspaces"
 MANIFEST = WORKSPACES / "manifest.json"
@@ -240,6 +242,58 @@ class OracleSpecTest(unittest.TestCase):
 
     def test_evidence_decisions_cover_every_verdict_this_slice_exercises(self) -> None:
         self.assertEqual({e["correct"] for e in self.spec["evidence_decisions"]}, {"APPLICABLE", "STALE", "INCOMPLETE"})
+
+
+class OracleAgreesWithApplicabilityToolTest(unittest.TestCase):
+    """The oracle's evidence decisions are what `evidence_applicability.py` really returns.
+
+    The graph test above checks the decisions against the manifests; this one feeds
+    the same situations to the tool, so the oracle and the tool cannot drift apart.
+    """
+
+    def setUp(self) -> None:
+        directory = WORKSPACES / "multi-crate"
+        self.spec = json.loads((directory / "oracle" / "spec.json").read_text(encoding="utf-8"))
+        self.graph, _ = load_graph(directory / "workspace")
+
+    def decide(self, receipt: dict, task: dict, verification: bytes) -> dict:
+        receipt["verification"]["receipt_sha256"] = hashlib.sha256(verification).hexdigest()
+        return ea.decide(receipt, task, verification, json.loads(verification), None, None)
+
+    def result_for(self, e: dict) -> dict:
+        receipt, task, verification = base_receipt(), base_task(), blob(vreceipt())
+        if "changed_packages" in e:
+            receipt["packages"] = task["packages"] = list(e["receipt_packages"])
+            task["commit"] = "d" * 40
+            task["changed_since_receipt"] = {
+                "changed_packages": list(e["changed_packages"]),
+                "receipt_closure": sorted(closure(self.graph, set(e["receipt_packages"]))),
+                "closure_complete": True,
+            }
+        elif "claim_features" in e:
+            receipt["features"] = list(e["receipt_features"])
+            task["features"] = list(e["claim_features"])
+        else:
+            verification = blob(vreceipt(counts={"ran": 0, "passed": 0, "failed": 0}))
+        return self.decide(receipt, task, verification)
+
+    def test_every_decision_matches_the_tool_verdict(self) -> None:
+        for e in self.spec["evidence_decisions"]:
+            with self.subTest(e["id"]):
+                self.assertEqual(self.result_for(e)["verdict"], e["correct"])
+
+    def test_decisions_are_only_in_the_three_shapes_this_test_can_replay(self) -> None:
+        for e in self.spec["evidence_decisions"]:
+            shapes = [k for k in ("changed_packages", "claim_features") if k in e]
+            self.assertLessEqual(len(shapes), 1, e["id"])
+            if not shapes:
+                self.assertEqual(e["correct"], "INCOMPLETE", e["id"])
+
+    def test_the_replay_would_notice_a_wrong_decision(self) -> None:
+        e = next(d for d in self.spec["evidence_decisions"] if d["id"] == "E2")
+        flipped = dict(e, receipt_packages=["kv-macros"])
+        self.assertEqual(self.result_for(flipped)["verdict"], "APPLICABLE")
+        self.assertNotEqual(self.result_for(flipped)["verdict"], e["correct"])
 
 
 if __name__ == "__main__":
