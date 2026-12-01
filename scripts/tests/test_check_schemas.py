@@ -545,8 +545,8 @@ class RepositorySchemasTest(unittest.TestCase):
         try:
             cs.check_schema(doc, loader)
             for path, expect_valid in self._fixtures():
-                if path.parts[-4] != name:
-                    continue
+                if path.parts[-4] != name or path.parts[-3] != "v1":
+                    continue  # this helper loads the v1 schema; later versions have their own fixtures
                 instance = json.loads(path.read_text(encoding="utf-8"))
                 if bool(cs.validate(instance, doc, loader)) == expect_valid:
                     return False
