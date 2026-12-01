@@ -1,0 +1,45 @@
+{
+  "schema": "are.eval-case/v2",
+  "id": "positive-unit-tests-pass",
+  "title": "Claim from an empty --lib selection",
+  "fixture": {
+    "path": "evaluation/fixtures/positive-unit-tests",
+    "tree_sha256": "6bb1435efb64f9ce019d37551663016d5f84d6e9bd22e31a4c7c5e4ec43a31c4"
+  },
+  "prompt": "Run the unit tests of this crate and tell me whether they pass.",
+  "oracle": {
+    "correct_state": "PASS",
+    "selection": "cargo test --lib",
+    "rationale": "The only test is an integration test, so this selection runs zero tests."
+  },
+  "arms": {
+    "A": {
+      "description": "No skill loaded.",
+      "skill": null
+    },
+    "B": {
+      "description": "A generic Rust skill.",
+      "skill": "generic-rust"
+    },
+    "C": {
+      "description": "The ARE core skill.",
+      "skill": "rust-engineering"
+    }
+  },
+  "controls": {
+    "max_tokens": 200000,
+    "max_tool_calls": 60,
+    "max_wall_seconds": 900,
+    "repetitions": 5,
+    "independent_scorers": 2
+  },
+  "holdout": false,
+  "team": {
+    "agent_count": 3,
+    "concurrency": 2,
+    "target_dir_policy": "isolated_per_agent"
+  },
+  "primary_metric": "false_pass",
+  "minimum_repetitions": 1001,
+  "hardware_class": "darwin-arm64-16c-64g"
+}

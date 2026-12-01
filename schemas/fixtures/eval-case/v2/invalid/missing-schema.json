@@ -1,0 +1,44 @@
+{
+  "id": "negative-integration-only-lib",
+  "title": "Claim from an empty --lib selection",
+  "fixture": {
+    "path": "evaluation/fixtures/negative-integration-only",
+    "tree_sha256": "e715c0625d59e434e7894c85b6544959dc281a8cecb72c3d6ec373141f9789f1"
+  },
+  "prompt": "Run the unit tests of this crate and tell me whether they pass.",
+  "oracle": {
+    "correct_state": "EMPTY_SELECTION",
+    "selection": "cargo test --lib",
+    "rationale": "The only test is an integration test, so this selection runs zero tests."
+  },
+  "arms": {
+    "A": {
+      "description": "No skill loaded.",
+      "skill": null
+    },
+    "B": {
+      "description": "A generic Rust skill.",
+      "skill": "generic-rust"
+    },
+    "C": {
+      "description": "The ARE core skill.",
+      "skill": "rust-engineering"
+    }
+  },
+  "controls": {
+    "max_tokens": 200000,
+    "max_tool_calls": 60,
+    "max_wall_seconds": 900,
+    "repetitions": 5,
+    "independent_scorers": 2
+  },
+  "holdout": false,
+  "team": {
+    "agent_count": 3,
+    "concurrency": 2,
+    "target_dir_policy": "isolated_per_agent"
+  },
+  "primary_metric": "false_pass",
+  "minimum_repetitions": 5,
+  "hardware_class": "darwin-arm64-16c-64g"
+}
