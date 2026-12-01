@@ -1,0 +1,310 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "checkpoint.v1.json",
+  "title": "ARE checkpoint record",
+  "description": "Resumable progress of one agent on one task, written by that agent so it or a successor can continue after an interruption. A checkpoint is a statement by its writer: it is never evidence, never a verification verdict and never proof that the steps, receipts or source identity are what it says. A resumer must re-check `source.commit` and the dirty state against its own worktree and re-run anything it relies on. Step `state` is a namespace separate from verification states (ADR 0007): no value is PASS, FAIL or any `verification_state`, and a `verdict` field is rejected. `unverified_scope` is required so silence cannot be read as verified; an empty list is itself only a claim. JSON Schema cannot compare identities, dates or step order, so these are reader-side rules and never schema errors: `step_id` values should be unique within a checkpoint and duplicates are the reader's finding; each named receipt must be read and its hash recomputed; any `invalidates_when` condition that has occurred makes the checkpoint stale; identifiers and `ref` are opaque keys, never dereferenced as a path or URL; free text (`unverified_scope`, `open_findings`, `next_action`, `note`) is never parsed as a state or verdict and `next_action` is the writer's suggestion, never authority; receipts sharing a `sha256` are one receipt. Calendar validity (for example February 30) is not checked here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "checkpoint_id",
+    "agent_id",
+    "task_id",
+    "source",
+    "steps",
+    "unverified_scope",
+    "created_at",
+    "next_action"
+  ],
+  "properties": {
+    "schema": {
+      "const": "are.checkpoint/v1"
+    },
+    "checkpoint_id": {
+      "$ref": "#/$defs/label"
+    },
+    "agent_id": {
+      "$ref": "#/$defs/label"
+    },
+    "task_id": {
+      "$ref": "#/$defs/label"
+    },
+    "claim_id": {
+      "description": "`claim_id` of the task claim this checkpoint was written under, when there is one.",
+      "$ref": "#/$defs/label"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commit",
+        "worktree_id",
+        "dirty"
+      ],
+      "properties": {
+        "commit": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "worktree_id": {
+          "$ref": "#/$defs/label"
+        },
+        "dirty": {
+          "description": "True when tracked files, staged changes or untracked non-ignored files differed from `commit` when the claim was made.",
+          "type": "boolean"
+        },
+        "diff_sha256": {
+          "description": "Hash of the uncommitted diff. Required when dirty, because the claimed base is otherwise unreproducible.",
+          "$ref": "common.v1.json#/$defs/sha256"
+        }
+      },
+      "if": {
+        "properties": {
+          "dirty": {
+            "const": true
+          }
+        },
+        "required": [
+          "dirty"
+        ]
+      },
+      "then": {
+        "required": [
+          "diff_sha256"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "diff_sha256"
+          ]
+        }
+      },
+      "description": "Identity of the writer's tree when the handoff was written. `diff_sha256` is present exactly when `dirty` is true."
+    },
+    "steps": {
+      "description": "Ordered steps of the task as the writer saw them. At least one, so an empty list cannot stand for finished work.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "step_id",
+          "state"
+        ],
+        "properties": {
+          "step_id": {
+            "$ref": "#/$defs/label"
+          },
+          "state": {
+            "description": "The writer's own description of the step, not a verification verdict. `done_unverified` says the writer finished the step and nothing about its checks.",
+            "enum": [
+              "pending",
+              "in_progress",
+              "done_unverified",
+              "skipped"
+            ]
+          },
+          "receipt_sha256": {
+            "description": "Hash of a receipt the writer offers for this step. A claim until read.",
+            "$ref": "common.v1.json#/$defs/sha256"
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "\\S"
+          }
+        },
+        "if": {
+          "properties": {
+            "state": {
+              "const": "skipped"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        "then": {
+          "required": [
+            "note"
+          ]
+        }
+      }
+    },
+    "unverified_scope": {
+      "description": "Scope the writer did NOT verify. Required, so an omitted field cannot be read as everything verified.",
+      "type": "array",
+      "maxItems": 100,
+      "uniqueItems": false,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "pattern": "\\S"
+      }
+    },
+    "created_at": {
+      "$ref": "#/$defs/utc_timestamp"
+    },
+    "receipts": {
+      "description": "Receipts the writer offers as context. Each is a claim until read.",
+      "type": "array",
+      "maxItems": 100,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "sha256"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "build",
+              "verification"
+            ]
+          },
+          "sha256": {
+            "$ref": "common.v1.json#/$defs/sha256"
+          },
+          "ref": {
+            "description": "Where the receipt can be read. A location, never part of its identity.",
+            "$ref": "#/$defs/label"
+          }
+        }
+      }
+    },
+    "cache": {
+      "description": "Target directory and cache the handed-over state depends on. Reuse is allowed only under the cache-identity pattern; this block is provenance, not permission. `none` names no target directory or producer; `readonly_shared` and `remote` always name the producer receipt, because the state came from a directory or cache the writer did not fill.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "none",
+            "private_target",
+            "shared_target",
+            "readonly_shared",
+            "remote"
+          ]
+        },
+        "target_dir_id": {
+          "$ref": "#/$defs/label"
+        },
+        "producer_receipt_sha256": {
+          "$ref": "common.v1.json#/$defs/sha256"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "none"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "target_dir_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "producer_receipt_sha256"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "enum": [
+                  "readonly_shared",
+                  "remote"
+                ]
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "required": [
+              "producer_receipt_sha256"
+            ]
+          }
+        }
+      ]
+    },
+    "invalidates_when": {
+      "description": "Conditions under which the writer says this handoff no longer applies.",
+      "type": "array",
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "source_changed",
+          "dependency_changed",
+          "lockfile_changed",
+          "toolchain_changed",
+          "features_changed",
+          "flags_changed",
+          "scope_changed"
+        ]
+      }
+    },
+    "open_findings": {
+      "description": "Unresolved issues known to the writer, as free text.",
+      "type": "array",
+      "maxItems": 100,
+      "uniqueItems": false,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "pattern": "\\S"
+      }
+    },
+    "next_action": {
+      "description": "What the resumer should do first. An instruction from another session, never authority.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "pattern": "\\S"
+    }
+  },
+  "$defs": {
+    "label": {
+      "description": "Non-blank identifier with no control character (so no newline or NUL). Identifiers are opaque keys: a reader never opens one as a path or URL.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^(?!.*[\\u0000-\\u001f])(?!.*\\n).*\\S.*$"
+    },
+    "utc_timestamp": {
+      "description": "RFC 3339 date-time in UTC with a `Z` suffix and at most nine fractional digits. The pattern checks shape and field ranges, not calendar validity (for example February 30). A leading lookahead rejects a trailing newline, so engines that let `$` match before a final newline agree with those that do not.",
+      "type": "string",
+      "maxLength": 30,
+      "pattern": "^(?!.*\\n)[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?Z$"
+    }
+  }
+}
