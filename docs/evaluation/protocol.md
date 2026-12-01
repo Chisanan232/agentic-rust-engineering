@@ -32,13 +32,14 @@ Every case names arms A, B and C.
 
 In a multi-agent case the arms apply to a team of agents: A is a team without a
 skill, B a team using one named third-party skill, C a team with the ARE entrypoints
-it loads named in the case, and D stays `NOT_APPLICABLE`. The case records the agent
-count and the concurrency. System-level metrics for such cases are defined in
+it loads named in the case, and D stays `NOT_APPLICABLE`. An `are.eval-case/v2` case records the
+agent count, the concurrency, the target directory policy, the primary metric, the
+minimum repetitions and the hardware class. System-level metrics for such cases are defined in
 [system-metrics.md](system-metrics.md) and the families under test are tracked in
 [coverage-matrix.md](coverage-matrix.md); the procedure for running and scoring such a
-case is [arms-runbook.md](arms-runbook.md). `schemas/eval-result.v2.json` defines how a result records the team size and those
-metrics; the runner still reads only v1, and the case schema has no agent-count field
-yet, so none of them can be recorded by the runner today.
+case is [arms-runbook.md](arms-runbook.md). `schemas/eval-result.v2.json` defines how a result records the
+team size and those metrics, and `schemas/eval-case.v2.json` how a case records the team.
+The runner still reads only v1, so none of them can be recorded by the runner today.
 
 ## What an agent under evaluation may see
 

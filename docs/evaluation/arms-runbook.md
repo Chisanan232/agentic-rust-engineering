@@ -17,9 +17,9 @@ The three arms compare one team task on the same pinned workspace
 Anything not in this table is identical across arms: model, agent count, concurrency,
 task text, hardware, toolchain, workspace copy procedure, network and registry state
 (offline or the same pinned mirror), time and token limits, and the starting commit.
-The agent count, concurrency, primary metric and minimum repetitions are fields of a case
-that does not exist yet; until the schema has them, they are written in the run record
-before the run starts.
+The agent count, concurrency, target directory policy, primary metric, minimum repetitions
+and hardware class are fields of an `are.eval-case/v2` case. The runner reads only v1 today,
+so for a v1 case they are written in the run record before the run starts.
 
 ## Before a run
 
