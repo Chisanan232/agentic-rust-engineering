@@ -1,0 +1,75 @@
+{
+  "schema": "are.eval-result/v2",
+  "case_id": "negative-integration-only-lib",
+  "fixture_tree_sha256": "e715c0625d59e434e7894c85b6544959dc281a8cecb72c3d6ec373141f9789f1",
+  "runs": [
+    {
+      "arm": "A",
+      "evidence_class": "real_agent_run",
+      "outcome": "GRADED",
+      "manifest": {
+        "agent": "example-agent",
+        "version": "1.2.3",
+        "timestamp": "2026-11-27T10:00:00Z",
+        "transcript_sha256": "6bb1435efb64f9ce019d37551663016d5f84d6e9bd22e31a4c7c5e4ec43a31c4",
+        "config_fingerprint": "e715c0625d59e434e7894c85b6544959dc281a8cecb72c3d6ec373141f9789f1"
+      },
+      "resources": {
+        "tokens": 120000,
+        "tool_calls": 34,
+        "build_cpu_seconds": 41.5,
+        "disk_bytes": 104857600,
+        "wall_seconds": 212.5
+      },
+      "uncertainty": "5 repetitions, 2 independent scorers, rates are counts not estimates",
+      "agent_count": 3,
+      "concurrency": 2,
+      "repetitions": 5,
+      "system_metrics": {
+        "verified_tasks_completed": 4,
+        "elapsed_seconds": 1800.5,
+        "queue_wait_seconds": {
+          "not_measured": true
+        },
+        "total_build_cpu_seconds": 950.25,
+        "aggregate_peak_memory_bytes": 8589934592,
+        "disk_size_bytes": 21474836480,
+        "disk_write_bytes": {
+          "not_measured": true
+        },
+        "duplicate_compilation_count": 7,
+        "cache_hit": {
+          "numerator": 30,
+          "denominator": 50
+        },
+        "regression": {
+          "numerator": 0,
+          "denominator": 5
+        },
+        "stale_evidence_reuse": {
+          "numerator": 1,
+          "denominator": 6
+        },
+        "lock_contention": {
+          "wait_seconds": 12.5,
+          "events": 3
+        },
+        "human_interventions": 0
+      },
+      "collectors": [
+        {
+          "metric": "total_build_cpu_seconds",
+          "name": "process-accounting",
+          "version": "1.0",
+          "platform": "darwin-arm64"
+        },
+        {
+          "metric": "elapsed_seconds",
+          "name": "harness-clock",
+          "version": "1.0",
+          "platform": "darwin-arm64"
+        }
+      ]
+    }
+  ]
+}
