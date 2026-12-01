@@ -36,8 +36,9 @@ it loads named in the case, and D stays `NOT_APPLICABLE`. The case records the a
 count and the concurrency. System-level metrics for such cases are defined in
 [system-metrics.md](system-metrics.md) and the families under test are tracked in
 [coverage-matrix.md](coverage-matrix.md); the procedure for running and scoring such a
-case is [arms-runbook.md](arms-runbook.md). Until the `eval-result` schema is extended,
-none of those metrics can be recorded and the case schema has no agent-count field.
+case is [arms-runbook.md](arms-runbook.md). `schemas/eval-result.v2.json` defines how a result records the team size and those
+metrics; the runner still reads only v1, and the case schema has no agent-count field
+yet, so none of them can be recorded by the runner today.
 
 ## What an agent under evaluation may see
 

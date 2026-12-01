@@ -1,9 +1,10 @@
 # System-level metrics
 
-Status: definitions only. The `eval-result` schema (ADR 0006) records five rates
-and five resource measures per graded run; the metrics below extend it and need a
-new schema version with fixtures before the runner can store them. Until then none
-of them is collected, and every one is `not_measured`, never zero.
+Status: the format exists, nothing is collected. The `eval-result` v1 schema (ADR 0006)
+records five rates and five resource measures per graded run. `schemas/eval-result.v2.json`
+extends it with the team size, the repetition count and every metric below, but the
+offline runner reads only v1 and no collector has been run, so no metric has a value.
+Every one is `not_measured`, never zero.
 
 Why these exist: the fastest single Cargo build is not assumed to give the best
 throughput of a team of agents (ADR 0007). A result is judged on the whole system:
@@ -22,7 +23,9 @@ Each metric carries one status per run:
   claim. A `static` run carries none of these metrics.
 - `unsupported`: no collector exists on this host, or the metric does not apply.
   It is recorded as `{"not_measured": true}`, the marker ADR 0006 defines; any
-  reason belongs in the run's uncertainty text until a schema field exists for it.
+  reason belongs in the run's uncertainty text. In a v2 result every graded run lists
+  every metric, and `collectors` (real runs only) names the collector, version and
+  platform of each measured number.
 
 Collectors named here are candidates. Each is unverified until a run records the
 exact command, tool version and platform; a collector that cannot be run on a host
