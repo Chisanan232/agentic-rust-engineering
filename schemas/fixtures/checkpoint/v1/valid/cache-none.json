@@ -1,0 +1,29 @@
+{
+  "schema": "are.checkpoint/v1",
+  "checkpoint_id": "c-1",
+  "agent_id": "agent-a",
+  "task_id": "task-1",
+  "source": {
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "worktree_id": "wt-1",
+    "dirty": false
+  },
+  "steps": [
+    {
+      "step_id": "s1",
+      "state": "done_unverified"
+    },
+    {
+      "step_id": "s2",
+      "state": "pending"
+    }
+  ],
+  "unverified_scope": [
+    "integration tests"
+  ],
+  "created_at": "2026-01-01T00:00:00Z",
+  "next_action": "Run the unit tests of core",
+  "cache": {
+    "mode": "none"
+  }
+}
