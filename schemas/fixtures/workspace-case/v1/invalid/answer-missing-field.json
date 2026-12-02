@@ -14,8 +14,8 @@
       {
         "ref": "T3",
         "value": [
-          "kv-core",
-          "kv-util"
+          "kv-macros",
+          "kv-app"
         ]
       }
     ],

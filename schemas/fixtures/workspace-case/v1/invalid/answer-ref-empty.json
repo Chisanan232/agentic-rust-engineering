@@ -15,8 +15,8 @@
         "ref": "",
         "field": "impacted",
         "value": [
-          "kv-core",
-          "kv-util"
+          "kv-macros",
+          "kv-app"
         ]
       }
     ],

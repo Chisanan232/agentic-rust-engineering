@@ -15,16 +15,16 @@
         "ref": "T3",
         "field": "impacted",
         "value": [
-          "kv-core",
-          "kv-util"
+          "kv-macros",
+          "kv-app"
         ]
       },
       {
         "ref": "T3",
         "field": "impacted",
         "value": [
-          "kv-core",
-          "kv-util"
+          "kv-macros",
+          "kv-app"
         ]
       }
     ],

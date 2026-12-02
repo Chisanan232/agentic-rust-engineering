@@ -13,9 +13,10 @@
     "answers": [
       {
         "ref": "T3",
-        "field": "impacted",
+        "field": "minimal_verification",
         "value": [
-          "kv-core"
+          "kv-macros",
+          "kv-app"
         ]
       },
       {

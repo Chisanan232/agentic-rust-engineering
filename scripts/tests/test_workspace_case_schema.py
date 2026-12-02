@@ -43,8 +43,21 @@ class WorkspaceCaseSchemaTest(unittest.TestCase):
         pattern = re.compile(self.ws["properties"]["staged"]["items"]["pattern"])
         for ok in ("staged/r1.json", "staged/a/b.json"):
             self.assertTrue(pattern.match(ok), ok)
-        for bad in ("oracle/spec.json", "staged/../oracle/spec.json", "/staged/x", "staged/x\n", "workspace/x"):
+        for bad in ("oracle/spec.json", "staged/../oracle/spec.json", "/staged/x", "staged/x\n", "workspace/x",
+                    "staged/./x", "staged//x", "staged/x/", "staged/", "staged/.x"):
             self.assertFalse(pattern.match(bad), bad)
+
+    def test_answer_value_types_are_enforced_as_described(self) -> None:
+        import sys
+        sys.path.insert(0, str(REPO / "scripts"))
+        import check_schemas as cs
+        schemas = {"workspace-case.v1.json": self.ws, "common.v1.json": load("common.v1.json")}
+        loader = cs.make_loader(schemas, "workspace-case.v1.json")
+        value = self.ws["properties"]["oracle"]["properties"]["answers"]["items"]["properties"]["value"]
+        for ok in ("a", True, False, 3, 0, [], ["a", "b"]):
+            self.assertEqual(cs.validate(ok, value, loader, 0, "workspace-case.v1.json"), [], ok)
+        for bad in (None, {"a": 1}, 1.5, [1], ["a", None], [{"x": "y"}], "x" * 201, ["a"] * 101):
+            self.assertNotEqual(cs.validate(bad, value, loader, 0, "workspace-case.v1.json"), [], bad)
 
 
 if __name__ == "__main__":
