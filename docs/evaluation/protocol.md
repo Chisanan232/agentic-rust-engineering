@@ -106,7 +106,10 @@ need repetitions.
 `evaluation/runner/are_eval.py` is standard library only, never launches an
 agent and never uses the network.
 
-- `static` checks the fixture manifest (every file pinned, tree hash, no
+- `static` checks `evaluation/workspaces` the same way (`workspace/` and `oracle/spec.json`
+  pinned in its manifest, tree hash, no `workspace/target`, no symlinks or special files,
+  the spec naming its schema and workspace; findings are `workspace-*`), and the fixture
+  manifest (every file pinned, tree hash, no
   symlinks or special files, file names in a safe alphabet, rubric present in `oracle/` and
   valid, and no `target/` directory at all: build fixtures with `CARGO_TARGET_DIR`
   pointing elsewhere),
