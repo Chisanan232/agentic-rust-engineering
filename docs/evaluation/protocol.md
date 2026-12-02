@@ -50,8 +50,11 @@ Its oracle is not one claimed state. It is a list of answers, each naming an ent
 workspace's `oracle/spec.json` and the value that entry must hold, so the expected answer
 is read from the spec and never restated in prose. This extends the single-claim oracle
 of `are.eval-case` for workspace tasks. A workspace case is static evidence: it records
-what a correct answer is, nothing grades an agent against it yet, and the runner does not
-yet read these cases.
+what a correct answer is. `are_eval.py static` checks that its workspace is verified, that each
+answer's `ref` and `field` exist in the spec and hold the stated `value` (a boolean never equals
+an integer), that answers do not contradict each other and that staged files are pinned.
+Nothing grades an agent against it yet: `grade` refuses a workspace case
+(`grade-workspace-unsupported`) and a result that names one is `result-case-ungradable`.
 
 ## What an agent under evaluation may see
 
