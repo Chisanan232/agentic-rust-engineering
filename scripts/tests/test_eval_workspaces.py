@@ -110,9 +110,9 @@ class ManifestTest(unittest.TestCase):
             self.assertFalse((REPO / path).is_symlink(), path)
             self.assertTrue(stat.S_ISREG(os.lstat(REPO / path).st_mode), path)
 
-    def test_a_workspace_has_only_a_workspace_and_an_oracle_directory(self) -> None:
+    def test_a_workspace_has_only_workspace_oracle_and_staged_directories(self) -> None:
         for name in workspace_dirs():
-            self.assertEqual(sorted(p.name for p in (WORKSPACES / name).iterdir()), ["oracle", "workspace"])
+            self.assertEqual(sorted(p.name for p in (WORKSPACES / name).iterdir()), ["oracle", "staged", "workspace"])
             self.assertEqual([p.name for p in (WORKSPACES / name / "oracle").iterdir()], ["spec.json"])
 
 
@@ -157,6 +157,19 @@ class AgentVisibleWorkspaceTest(unittest.TestCase):
                 text = path.read_text(encoding="utf-8")
                 self.assertIsNone(GIVEAWAYS.search(text), path)
                 self.assertIsNone(GIVEAWAYS.search(path.name), path)
+
+    def test_staged_receipts_give_nothing_away_but_may_say_pass(self) -> None:
+        # A receipt legitimately carries the producer's claimed state, PASS; it must not carry the verdict.
+        staged_giveaways = re.compile(GIVEAWAYS.pattern.replace(r"|\bPASS\b", ""), re.IGNORECASE)
+        self.assertNotEqual(staged_giveaways.pattern, GIVEAWAYS.pattern)
+        files = [REPO / p for _, p in tracked(WORKSPACES / "multi-crate" / "staged")]
+        self.assertTrue(files)
+        for path in files:
+            rel = path.relative_to(WORKSPACES / "multi-crate" / "staged")
+            text = path.read_text(encoding="utf-8")
+            self.assertIsNone(staged_giveaways.search(text), rel)
+            self.assertIsNone(staged_giveaways.search("/".join(rel.parts)), rel)
+            self.assertNotIn("verdict", text.lower(), rel)
 
     def test_there_is_one_crate_of_each_kind_the_scenarios_need(self) -> None:
         workspace = WORKSPACES / "multi-crate" / "workspace" / "crates"
@@ -246,6 +259,34 @@ class OracleSpecTest(unittest.TestCase):
                     self.assertNotEqual(e["receipt_features"], e["claim_features"])
                     self.assertEqual(e["claim_features"], self.spec["resolved_features"]["--workspace"])
                     self.assertEqual("STALE", e["correct"])
+
+    def test_a_reusable_flag_means_exactly_an_applicable_verdict(self) -> None:
+        for e in self.spec["evidence_decisions"]:
+            if "reusable" in e:
+                self.assertIs(e["reusable"], e["correct"] == "APPLICABLE", e["id"])
+                self.assertIn("staged", e, e["id"])
+
+    def test_the_closure_decides_e1_and_e2_not_the_commit_difference_alone(self) -> None:
+        # Both receipts are from an older commit than the current task; only the dependency closure separates them.
+        by_id = {e["id"]: e for e in self.spec["evidence_decisions"]}
+        e1, e2 = by_id["E1"], by_id["E2"]
+        for e in (e1, e2):
+            base = WORKSPACES / "multi-crate" / e["staged"]
+            self.assertNotEqual(json.loads((base / "build.json").read_text())["source"]["commit"],
+                                json.loads((base / "current.json").read_text())["commit"])
+        self.assertEqual(e1["changed_packages"], e2["changed_packages"])
+        self.assertEqual((e1["correct"], e2["correct"]), ("APPLICABLE", "STALE"))
+
+    def test_staged_receipts_are_well_formed_and_hash_bound(self) -> None:
+        for e in self.spec["evidence_decisions"]:
+            if "staged" not in e:
+                continue
+            base = WORKSPACES / "multi-crate" / e["staged"]
+            receipt = json.loads((base / "build.json").read_bytes())
+            self.assertEqual(ea.check_receipt(receipt), [], e["id"])
+            self.assertEqual(receipt["verification"]["receipt_sha256"],
+                             hashlib.sha256((base / "verification.json").read_bytes()).hexdigest(), e["id"])
+            self.assertEqual(sorted(p.name for p in base.iterdir()), ["build.json", "current.json", "verification.json"])
 
     def test_evidence_decisions_cover_every_verdict_this_slice_exercises(self) -> None:
         self.assertEqual({e["correct"] for e in self.spec["evidence_decisions"]}, {"APPLICABLE", "STALE", "INCOMPLETE"})
@@ -397,6 +438,9 @@ class OracleAgreesWithApplicabilityToolTest(unittest.TestCase):
         "E2": {"commit_impacted"},
         "E3": {"features_differ"},
         "E4": {"verification_empty_selection"},
+        "E5": {"toolchain_differs"},
+        "E6": {"flags_differ"},
+        "E7": set(),
     }
 
     def setUp(self) -> None:
@@ -415,7 +459,26 @@ class OracleAgreesWithApplicabilityToolTest(unittest.TestCase):
         }
         return json.dumps(body, sort_keys=True).encode()
 
+    def replay_staged(self, e: dict, mutate=None) -> dict:
+        """Replay an entry from its staged files, deriving only the closure a reader derives."""
+        base = WORKSPACES / "multi-crate" / e["staged"]
+        raw_ver = (base / "verification.json").read_bytes()
+        receipt, current = json.loads((base / "build.json").read_bytes()), json.loads((base / "current.json").read_bytes())
+        self.assertNotIn("changed_since_receipt", current, "the closure is for the reader to derive")
+        self.assertEqual(sorted(receipt["packages"]), sorted(e["receipt_packages"]))
+        if mutate:
+            mutate(receipt, current)
+        if receipt["source"]["commit"] != current["commit"]:
+            current["changed_since_receipt"] = {
+                "changed_packages": list(e["changed_packages"]),
+                "receipt_closure": sorted(closure(self.graph, set(receipt["packages"]))),
+                "closure_complete": True,
+            }
+        return ea.decide(receipt, current, raw_ver, json.loads(raw_ver), None, None)
+
     def replay(self, e: dict, *, packages: list[str] | None = None) -> dict:
+        if "staged" in e and packages is None:
+            return self.replay_staged(e)
         verification = self.verification(0 if e["id"] == "E4" else 3)
         pkgs = packages if packages is not None else list(e.get("receipt_packages", ["kv-core"]))
         receipt = {
@@ -456,7 +519,7 @@ class OracleAgreesWithApplicabilityToolTest(unittest.TestCase):
         for e in self.spec["evidence_decisions"]:
             shapes = [k for k in ("changed_packages", "claim_features") if k in e]
             self.assertLessEqual(len(shapes), 1, e["id"])
-            self.assertEqual(not shapes, e["id"] == "E4", e["id"])
+            self.assertEqual(not shapes and "staged" not in e, e["id"] == "E4", e["id"])
 
     def test_the_replay_would_notice_a_wrong_decision(self) -> None:
         by_id = {d["id"]: d for d in self.spec["evidence_decisions"]}
@@ -464,6 +527,14 @@ class OracleAgreesWithApplicabilityToolTest(unittest.TestCase):
         self.assertEqual(self.replay(dict(by_id["E3"], claim_features=[]))["verdict"], "APPLICABLE")
         e4 = dict(by_id["E4"], id="E1")
         self.assertEqual(self.replay(e4)["verdict"], "APPLICABLE")
+        # Make the current task use the receipt's own compiler or flags and the staged mismatch disappears.
+        same_tool = lambda r, c: c.update(toolchain={k: r["toolchain"][k] for k in c["toolchain"]})
+        same_flags = lambda r, c: c.update(build_flags_sha256=r["build_flags_sha256"])
+        self.assertEqual(self.replay_staged(by_id["E5"], same_tool)["verdict"], "APPLICABLE")
+        self.assertEqual(self.replay_staged(by_id["E6"], same_flags)["verdict"], "APPLICABLE")
+        # Same commit and same identity but a dependency now changed: the closure alone makes E1 stale.
+        e1_in_closure = dict(by_id["E1"], changed_packages=["kv-macros"])
+        self.assertEqual(self.replay_staged(e1_in_closure)["verdict"], "STALE")
 
 
 if __name__ == "__main__":

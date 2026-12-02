@@ -1,0 +1,21 @@
+{
+  "build_flags_recipe": "cargo-test-default/v1",
+  "build_flags_sha256": "75cc434ecfa663c2d1385c5712239ca2f931413c1123fd4eb275a5c6ff3450f6",
+  "commit": "3287d4180e6037e0d89aea675878429416f61530",
+  "dirty": false,
+  "features": [
+    "kv-core/checksum"
+  ],
+  "lockfile_sha256": "0c030586945fe504b604ecc2e875c38ede400cd5cd73da9730302162e6b02c6f",
+  "packages": [
+    "kv-util"
+  ],
+  "profile": "dev",
+  "run_kind": "test",
+  "toolchain": {
+    "channel": "stable",
+    "host": "aarch64-apple-darwin",
+    "rustc_commit_hash": "f4c855b4c854b28b72f21e8b3596afddcbbd0d2a",
+    "target": "aarch64-apple-darwin"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "claim": "unit tests of kv-util",
+  "counts": {
+    "failed": 0,
+    "passed": 5,
+    "ran": 5
+  },
+  "evidence": [
+    {
+      "kind": "observed",
+      "text": "test result: ok. 5 passed; 0 failed"
+    }
+  ],
+  "invocation": {
+    "args": [
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "kv-util"
+    ],
+    "exit": 0,
+    "tool": "cargo"
+  },
+  "raw_output_ref": "logs/kv-util-test.txt",
+  "schema": "are.verification-receipt/v1",
+  "state": "PASS",
+  "unverified_scope": []
+}

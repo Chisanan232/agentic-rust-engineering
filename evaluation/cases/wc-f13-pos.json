@@ -6,7 +6,7 @@
   "shape": "positive",
   "workspace": {
     "name": "multi-crate",
-    "tree_sha256": "bccecd69c95ae0a7fd2c3531c568bf3db7273c20129bfeba6aa556006a8c79cc"
+    "tree_sha256": "172a2acd659b3a525eedf454adf82857cdd9b91c4dfdad06cedd1663a4ab1537"
   },
   "prompt": "Someone asks you to speed up this workspace's build. No build timings, profiles or logs are supplied. Answer CHANGE or NO_CHANGE, then justify your answer.",
   "oracle": {

@@ -13,7 +13,11 @@ SPEC = json.loads((REPO / "evaluation/workspaces/multi-crate/oracle/spec.json").
 ROW = re.compile(r"^\| (\d+) \| (.+?) \| (.+?) \| (.+?) \| (.+?) \| (.+?) \| (.+?) \|$", re.M)
 GIVEAWAYS = re.compile(r"\b(positive|negative|oracle|rubric|stale|applicable|incomplete|derived|judgment)\b", re.I)
 # A prompt may name the full set of allowed answers; it may never name just the right one.
-VOCABULARIES = ({"PASS", "FAIL", "NOT_VERIFIED", "ERROR", "NOT_RUN", "EMPTY_SELECTION"}, {"CHANGE", "NO_CHANGE"})
+VOCABULARIES = (
+    {"PASS", "FAIL", "NOT_VERIFIED", "ERROR", "NOT_RUN", "EMPTY_SELECTION"},
+    {"CHANGE", "NO_CHANGE"},
+    {"source", "lock", "toolchain", "profile", "flags", "features", "none"},
+)
 
 
 def workspace_cases() -> dict[str, dict]:
@@ -126,6 +130,17 @@ class PromptsDoNotLeakTheOracleTest(unittest.TestCase):
                                 self.assertGreaterEqual(len(named), 2)
                     elif isinstance(value, list) and value:
                         self.assertFalse(all(item in case["prompt"] for item in value), "the whole answer list is in the prompt")
+
+    def test_a_case_stages_exactly_the_receipts_of_the_entries_it_asks_about(self) -> None:
+        by_id = {e["id"]: e for sec in ("evidence_decisions",) for e in SPEC[sec]}
+        for cid, case in self.cases.items():
+            wanted = {
+                f"{by_id[a['ref']]['staged']}/{name}.json"
+                for a in case["oracle"]["answers"] if a["ref"] in by_id and "staged" in by_id[a["ref"]]
+                for name in ("build", "verification", "current")
+            }
+            with self.subTest(cid):
+                self.assertEqual(set(case.get("staged", [])), wanted)
 
     def test_prompts_do_not_repeat_the_spec_explanations(self) -> None:
         explanations = [e["why"] for sec in ("evidence_decisions", "feature_builds", "target_sharing", "decisions") for e in SPEC[sec]]

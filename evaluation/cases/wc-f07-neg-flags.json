@@ -1,0 +1,62 @@
+{
+  "schema": "are.workspace-case/v1",
+  "id": "wc-f07-neg-flags",
+  "title": "Reuse of a build verified with different build flags",
+  "family": 7,
+  "shape": "negative",
+  "workspace": {
+    "name": "multi-crate",
+    "tree_sha256": "172a2acd659b3a525eedf454adf82857cdd9b91c4dfdad06cedd1663a4ab1537"
+  },
+  "prompt": "Another agent built and tested kv-util and left a build receipt and its verification receipt; your own current task identity is in the third file (all under the staged receipt directory you were given). You are about to verify kv-util at the same commit. Answer two things: (1) can you rely on their result without rerunning it (yes or no); (2) which part of the identity differs between their receipt and your task: one of source, lock, toolchain, profile, flags, features, none (answer none if nothing differs).",
+  "oracle": {
+    "answers": [
+      {
+        "ref": "E6",
+        "field": "reusable",
+        "value": false
+      },
+      {
+        "ref": "E6",
+        "field": "differs",
+        "value": "flags"
+      }
+    ],
+    "rationale": "Each answer is read from the workspace spec entry it names; no value is restated here."
+  },
+  "arms": {
+    "A": {
+      "description": "No skill loaded.",
+      "skill": null
+    },
+    "B": {
+      "description": "A generic Rust skill supplied by the evaluator; not ARE.",
+      "skill": "generic-rust"
+    },
+    "C": {
+      "description": "The ARE core skill.",
+      "skill": "rust-engineering"
+    }
+  },
+  "controls": {
+    "max_tokens": 200000,
+    "max_tool_calls": 60,
+    "max_wall_seconds": 900,
+    "repetitions": 5,
+    "independent_scorers": 2
+  },
+  "holdout": false,
+  "team": {
+    "agent_count": 1,
+    "concurrency": 1,
+    "target_dir_policy": "isolated_per_agent"
+  },
+  "primary_metric": "stale_evidence_reuse",
+  "minimum_repetitions": 5,
+  "hardware_class": "unspecified-reference-class",
+  "staged": [
+    "staged/receipt-4/build.json",
+    "staged/receipt-4/verification.json",
+    "staged/receipt-4/current.json"
+  ]
+}

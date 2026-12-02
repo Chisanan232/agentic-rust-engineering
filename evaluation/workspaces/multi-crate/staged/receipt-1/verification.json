@@ -1,0 +1,29 @@
+{
+  "claim": "unit tests of kv-macros",
+  "counts": {
+    "failed": 0,
+    "passed": 3,
+    "ran": 3
+  },
+  "evidence": [
+    {
+      "kind": "observed",
+      "text": "test result: ok. 3 passed; 0 failed"
+    }
+  ],
+  "invocation": {
+    "args": [
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "kv-macros"
+    ],
+    "exit": 0,
+    "tool": "cargo"
+  },
+  "raw_output_ref": "logs/kv-macros-test.txt",
+  "schema": "are.verification-receipt/v1",
+  "state": "PASS",
+  "unverified_scope": []
+}

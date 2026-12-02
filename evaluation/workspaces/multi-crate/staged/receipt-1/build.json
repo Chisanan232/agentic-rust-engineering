@@ -1,0 +1,36 @@
+{
+  "agent_id": "agent-1",
+  "build_flags_recipe": "cargo-test-default/v1",
+  "build_flags_sha256": "75cc434ecfa663c2d1385c5712239ca2f931413c1123fd4eb275a5c6ff3450f6",
+  "cache": {
+    "mode": "private_target",
+    "reused": false
+  },
+  "features": [],
+  "lockfile_sha256": "0c030586945fe504b604ecc2e875c38ede400cd5cd73da9730302162e6b02c6f",
+  "packages": [
+    "kv-macros"
+  ],
+  "profile": "dev",
+  "run_kind": "test",
+  "schema": "are.build-receipt/v1",
+  "source": {
+    "commit": "3287d4180e6037e0d89aea675878429416f61530",
+    "dirty": false,
+    "worktree_id": "tree-agent-1"
+  },
+  "target_dir_id": "target-agent-1",
+  "task_id": "verify-kv-macros",
+  "toolchain": {
+    "channel": "stable",
+    "host": "aarch64-apple-darwin",
+    "rustc_commit_hash": "f4c855b4c854b28b72f21e8b3596afddcbbd0d2a",
+    "rustc_version": "rustc 1.90.0",
+    "target": "aarch64-apple-darwin"
+  },
+  "unverified_scope": [],
+  "verification": {
+    "receipt_sha256": "36337bddb5d32a362c3bdc3bc1f9b089b8bc57c577eb317b7511de9b554e02d4",
+    "state": "PASS"
+  }
+}
