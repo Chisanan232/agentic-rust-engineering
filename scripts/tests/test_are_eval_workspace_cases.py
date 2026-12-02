@@ -124,6 +124,26 @@ class WorkspaceCaseTest(unittest.TestCase):
         self.answers(tree, {"ref": "T1", "field": "impacted", "value": ["a", "b"]})
         self.finding("case-answer-ref-ambiguous", f"{CASE}#/oracle/answers/0")
 
+    def test_a_spec_section_that_is_not_a_list_is_a_finding_not_a_crash(self) -> None:
+        for bad in (None, 5, 1.5, True, "x", {"id": "T1"}):
+            with self.subTest(bad):
+                self.spec["tasks"] = bad
+                tree = self.build_workspace()
+                self.case(tree)
+                proc = self.h.static()
+                self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertIn("workspace-spec-invalid at evaluation/workspaces/ws/oracle/spec.json", proc.stdout)
+
+    def test_the_case_check_alone_survives_a_malformed_section(self) -> None:
+        # check_workspace_case is also reachable with a spec that skipped the workspace check.
+        workspace = {"tree_sha256": "a" * 64, "files": {}, "spec": {"tasks": None, "decisions": [7, {"id": 3}, {"id": "N1", "correct": "NO_CHANGE"}]}}
+        case = {"team": {"agent_count": 1, "concurrency": 1}, "workspace": {"name": "ws", "tree_sha256": "a" * 64},
+                "oracle": {"answers": [{"ref": "N1", "field": "correct", "value": "NO_CHANGE"}, {"ref": "T1", "field": "x", "value": "y"}]}}
+        findings: list[str] = []
+        ev.check_workspace_case(case, "case", {"ws": workspace}, findings)
+        self.assertEqual(findings, ["evaluation: case-answer-ref-unknown at case#/oracle/answers/1"])
+
     def test_contradicting_answers(self) -> None:
         tree = self.build_workspace()
         self.answers(tree, {"ref": "T1", "field": "count", "value": 1}, {"ref": "T1", "field": "count", "value": 2})
