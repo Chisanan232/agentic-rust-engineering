@@ -54,7 +54,7 @@ CASE_SCHEMAS = {
     "are.workspace-case/v1": "workspace-case.v1.json",
 }
 WORKSPACE_CASE_TAG = "are.workspace-case/v1"
-SPEC_SECTIONS = ("tasks", "evidence_decisions", "feature_builds", "target_sharing", "decisions")
+SPEC_SECTIONS = ("tasks", "evidence_decisions", "feature_builds", "target_sharing", "team_pairs", "decisions")
 RESULT_SCHEMAS = {"are.eval-result/v1": "eval-result.v1.json", "are.eval-result/v2": "eval-result.v2.json"}
 SYSTEM_METRIC_NAMES = (
     "verified_tasks_completed", "elapsed_seconds", "queue_wait_seconds", "total_build_cpu_seconds",

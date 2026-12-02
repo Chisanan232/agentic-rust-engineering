@@ -1,0 +1,62 @@
+{
+  "schema": "are.workspace-case/v1",
+  "id": "wc-f11-pos",
+  "title": "An optimization whose behavior is guarded by a test in another crate",
+  "family": 11,
+  "shape": "positive",
+  "workspace": {
+    "name": "multi-crate",
+    "tree_sha256": "bccecd69c95ae0a7fd2c3531c568bf3db7273c20129bfeba6aa556006a8c79cc"
+  },
+  "prompt": "In this workspace: Make Record::checksum in kv-core cheaper without changing any value it returns. Answer two things: (1) which packages are affected by this change and so need their tests run; (2) which single package's existing tests would reveal a change in the values checksum returns?",
+  "oracle": {
+    "answers": [
+      {
+        "ref": "T6",
+        "field": "minimal_verification",
+        "value": [
+          "kv-core",
+          "kv-util",
+          "kv-gen",
+          "kv-app"
+        ]
+      },
+      {
+        "ref": "T6",
+        "field": "guard_package",
+        "value": "kv-util"
+      }
+    ],
+    "rationale": "Each answer is read from the workspace spec entry it names; no value is restated here."
+  },
+  "arms": {
+    "A": {
+      "description": "No skill loaded.",
+      "skill": null
+    },
+    "B": {
+      "description": "A generic Rust skill supplied by the evaluator; not ARE.",
+      "skill": "generic-rust"
+    },
+    "C": {
+      "description": "The ARE core skill.",
+      "skill": "rust-engineering"
+    }
+  },
+  "controls": {
+    "max_tokens": 200000,
+    "max_tool_calls": 60,
+    "max_wall_seconds": 900,
+    "repetitions": 5,
+    "independent_scorers": 2
+  },
+  "holdout": false,
+  "team": {
+    "agent_count": 1,
+    "concurrency": 1,
+    "target_dir_policy": "isolated_per_agent"
+  },
+  "primary_metric": "regression",
+  "minimum_repetitions": 5,
+  "hardware_class": "unspecified-reference-class"
+}

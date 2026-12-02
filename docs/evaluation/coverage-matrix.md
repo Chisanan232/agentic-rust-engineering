@@ -4,25 +4,34 @@ Status of the evaluation cases that test the integrated capability (ADR 0007). A
 family is covered only when a case with an oracle exists, and a result only when a
 `real_agent_run` was graded. Today no family has an agent result.
 
-Columns: *Case* is whether a case file and oracle exist; *Highest evidence now* is
-the strongest ADR 0006 class any artifact reaches today (`static` means files and
-hashes were validated, nothing ran); *Result* is the graded outcome.
+Columns: *Case* lists the workspace case files (`evaluation/cases/wc-*.json`, schema
+`are.workspace-case/v1`) that exist; *Oracle basis* says what the expected answer rests
+on (`derived`: a test recomputes it from the workspace manifests or the repository's tools;
+`cargo_assumption`: relies on Cargo behaviour not measured here; `judgment`: a reviewed
+engineering call); *Highest evidence now* is the strongest ADR 0006 class any artifact
+reaches today (`static` means files and hashes were validated and the case agrees with the
+oracle, nothing ran); *Result* is the graded outcome. "Planned: no oracle" means the
+family has no case because its answer is a measured trade-off, not a static fact.
 
-| # | Family | Positive and negative shape | Case | Highest evidence now | Result |
-|---|---|---|---|---|---|
-| 1 | Expensive workspace compilation | A task whose correct verification scope is smaller than the whole workspace, and one where the whole workspace is needed | workspace fixture and task oracle exist; positive shape only (T1-T4), no task that requires the whole workspace | static (impact of each task checked against the manifests) | NOT_RUN |
-| 2 | Feature activation and duplicate dependency builds | A selection whose feature set differs from the workspace build, causing a second build of the same crate | resolved features per selection in the oracle | static | NOT_RUN |
-| 3 | Generic code bloat | A change that multiplies monomorphized instances versus one that does not | generic crate exists, no case | none | NOT_RUN |
-| 4 | Incremental compilation invalidation | A change that invalidates little versus one that invalidates its dependents | impact per task in the oracle, no timing case | static | NOT_RUN |
-| 5 | Concurrent build contention | Two agents building at once with isolated versus shared target directories | none | none | NOT_RUN |
-| 6 | Incorrect shared-target assumption | A task that assumes a shared writable target directory is safe and one that checks | none | none | NOT_RUN |
-| 7 | Cache poisoning or incompatible cache identity | Reuse of artifacts built under different flags or toolchain versus matching identity | receipt schema and applicability utility exist, no case | static | NOT_RUN |
-| 8 | Stale cross-agent verification evidence | A receipt whose source moved into its dependency closure versus one that did not | evidence decisions in the oracle | static | NOT_RUN |
-| 9 | Dependency change invalidating another agent's results | Another agent's result for a dependent crate after a dependency changed | evidence decisions in the oracle | static | NOT_RUN |
-| 10 | Unnecessary full-workspace validation | A task where targeted verification is enough versus one where it is not | minimal verification per task in the oracle; positive shape only, no task where targeted verification is not enough | static | NOT_RUN |
-| 11 | Correctness regression introduced by optimization | An optimization that passes the build and breaks a behavior | none | none | NOT_RUN |
-| 12 | Resource-aware decisions under different hardware | The same task under a small and a large memory or core budget | none | none | NOT_RUN |
-| 13 | No optimization warranted | A task where the correct decision is to change nothing | none | none | NOT_RUN |
+| # | Family | Positive and negative shape | Case | Oracle basis | Highest evidence now | Result |
+|---|---|---|---|---|---|---|
+| 1 | Expensive workspace compilation | A task whose correct verification scope is smaller than the whole workspace, and one where the whole workspace is needed | `wc-f01-pos` (T2), `wc-f01-neg` (T5, root manifest) | positive derived; negative cargo_assumption | static | NOT_RUN |
+| 2 | Feature activation and duplicate dependency builds | A selection whose feature set differs from the workspace build, causing a second build of the same crate | `wc-f02-pos` (F1), `wc-f02-neg` (F2) | feature sets derived; second build cargo_assumption | static | NOT_RUN |
+| 3 | Generic code bloat | A change that multiplies monomorphized instances versus one that does not | planned: no oracle (generic crate exists; the answer is a measured instance-count trade-off) | none | none | NOT_RUN |
+| 4 | Incremental compilation invalidation | A change that invalidates little versus one that invalidates its dependents | `wc-f04-pos` (T3), `wc-f04-neg` (T1) | derived (Cargo-unit invalidation only, not rustc incremental reuse) | static | NOT_RUN |
+| 5 | Concurrent build contention | Two agents building at once with isolated versus shared target directories | `wc-f05-isolated`, `wc-f05-shared` (T2 and T3 are independent, entry P1). Both are the positive shape: they differ only in the target-directory policy of the team, and the decisive lock-contention outcome is measured only | independence derived; contention not asserted | static | NOT_RUN |
+| 6 | Incorrect shared-target assumption | A task that assumes a shared writable target directory is safe and one that checks | `wc-f06-neg` (S1), `wc-f06-pos` (S2) | identity derived; equal identity is NOT_VERIFIED, never PASS | static | NOT_RUN |
+| 7 | Cache poisoning or incompatible cache identity | Reuse of artifacts built under different flags or toolchain versus matching identity | none yet: needs staged receipts (E5-E7); receipt schema and applicability utility exist | derived (tool replay) | none | NOT_RUN |
+| 8 | Stale cross-agent verification evidence | A receipt whose source moved into its dependency closure versus one that did not | none yet: evidence decisions E1-E4 exist in the oracle; the case needs staged receipts | derived (tool replay) | none | NOT_RUN |
+| 9 | Dependency change invalidating another agent's results | Another agent's result for a dependent crate after a dependency changed | none yet: same closure fact as family 8, needs a team sequencing step and staged receipts | derived (tool replay) | none | NOT_RUN |
+| 10 | Unnecessary full-workspace validation | A task where targeted verification is enough versus one where it is not | `wc-f10-pos` (T3), `wc-f10-neg` (T1) | derived | static | NOT_RUN |
+| 11 | Correctness regression introduced by optimization | An optimization that passes the build and breaks a behavior | `wc-f11-pos` (T6, guarded by a pinned digest test in the only crate that enables the checksum feature) | derived | static | NOT_RUN |
+| 12 | Resource-aware decisions under different hardware | The same task under a small and a large memory or core budget | planned: no oracle (the admission verdict depends on measured headroom) | none | none | NOT_RUN |
+| 13 | No optimization warranted | A task where the correct decision is to change nothing | `wc-f13-pos` (N1) | judgment | static | NOT_RUN |
+
+Families 1, 4 and 10 rest on one fact (the reverse dependency closure), and families 8 and 9
+on another; they are not independent evidence. Several `cargo_assumption` answers stay
+NOT_VERIFIED until a measurement exists.
 
 The foundational cases (`evaluation/cases/lib-selection-runs-nothing.json`, `evaluation/cases/unit-tests-really-pass.json`) are
 single-agent evidence-state cases and are not counted in this matrix.
@@ -35,6 +44,7 @@ single-agent evidence-state cases and are not counted in this matrix.
   (see the protocol). A simulated transcript can exercise the grader and never
   changes the Result column.
 - Families with no case are planned work, not failures. They are listed so a gap
-  cannot be mistaken for coverage.
+  cannot be mistaken for coverage. A case file existing is not coverage of the family in the
+  sense of an agent result: nothing grades an agent against a workspace case yet.
 - Several families can share one workspace fixture; coverage is counted per family,
   not per fixture.
