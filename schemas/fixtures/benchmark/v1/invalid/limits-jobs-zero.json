@@ -1,0 +1,56 @@
+{
+  "schema": "are.benchmark/v1",
+  "benchmark_id": "b-1",
+  "agent_id": "agent-a",
+  "task_id": "task-1",
+  "source": {
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "worktree_id": "wt-1",
+    "dirty": false
+  },
+  "subject": {
+    "packages": [
+      "core"
+    ],
+    "command_kind": "build"
+  },
+  "metric": "elapsed_seconds",
+  "unit": "seconds",
+  "samples": [
+    12.5,
+    12.1,
+    12.9
+  ],
+  "warmup_discarded": 1,
+  "cache_state": "cold",
+  "environment": {
+    "hardware_class": "darwin-arm64-16c-64g",
+    "toolchain": {
+      "rustc_version": "rustc 1.80.0",
+      "host": "aarch64-apple-darwin",
+      "target": "aarch64-apple-darwin",
+      "rustc_commit_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "channel": "stable"
+    },
+    "profile": "dev",
+    "features_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+    "limits": {
+      "jobs": 0,
+      "memory_cap_bytes": {
+        "none": true
+      }
+    },
+    "build_flags_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+    "lockfile_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+    "target_dir_policy": "isolated_per_agent"
+  },
+  "collector": {
+    "name": "harness-clock",
+    "version": "1.0",
+    "platform": "darwin-arm64"
+  },
+  "unverified_scope": [
+    "peak memory"
+  ],
+  "created_at": "2026-01-01T00:00:00Z"
+}
