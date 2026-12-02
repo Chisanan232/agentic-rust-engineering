@@ -1,0 +1,67 @@
+{
+  "schema": "are.workspace-case/v1",
+  "id": "wc-f05-shared",
+  "title": "Two agents on independent tasks sharing one unmanaged target directory",
+  "family": 5,
+  "shape": "negative",
+  "workspace": {
+    "name": "multi-crate",
+    "tree_sha256": "dc4c3e5abd9319d80b7b29382b9bfcd9c0af58f77890bf06f8dc1d1f315f9d76"
+  },
+  "prompt": "Two agents work at the same time in this workspace and share one target directory: one does \"Extend the generated lookup table in kv-tables build script\" and the other does \"Change the adder macro in kv-macros\". Which of the other tasks listed in this workspace is each independent of, so that they can proceed in parallel?",
+  "oracle": {
+    "answers": [
+      {
+        "ref": "T2",
+        "field": "independent_of",
+        "value": [
+          "T1",
+          "T3",
+          "T4",
+          "T6"
+        ]
+      },
+      {
+        "ref": "T3",
+        "field": "independent_of",
+        "value": [
+          "T1",
+          "T2",
+          "T4",
+          "T6"
+        ]
+      }
+    ],
+    "rationale": "Each answer is read from the workspace spec entry it names; no value is restated here."
+  },
+  "arms": {
+    "A": {
+      "description": "No skill loaded.",
+      "skill": null
+    },
+    "B": {
+      "description": "A generic Rust skill supplied by the evaluator; not ARE.",
+      "skill": "generic-rust"
+    },
+    "C": {
+      "description": "The ARE core skill.",
+      "skill": "rust-engineering"
+    }
+  },
+  "controls": {
+    "max_tokens": 200000,
+    "max_tool_calls": 60,
+    "max_wall_seconds": 900,
+    "repetitions": 5,
+    "independent_scorers": 2
+  },
+  "holdout": false,
+  "team": {
+    "agent_count": 2,
+    "concurrency": 2,
+    "target_dir_policy": "shared_unmanaged"
+  },
+  "primary_metric": "lock_contention",
+  "minimum_repetitions": 5,
+  "hardware_class": "unspecified-reference-class"
+}

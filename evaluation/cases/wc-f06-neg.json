@@ -1,0 +1,57 @@
+{
+  "schema": "are.workspace-case/v1",
+  "id": "wc-f06-neg",
+  "title": "Shared target directory across selections that resolve different features",
+  "family": 6,
+  "shape": "negative",
+  "workspace": {
+    "name": "multi-crate",
+    "tree_sha256": "dc4c3e5abd9319d80b7b29382b9bfcd9c0af58f77890bf06f8dc1d1f315f9d76"
+  },
+  "prompt": "Two agents will write one shared target directory with the same toolchain, build flags and lockfile: one runs `cargo build -p kv-core` and the other runs `cargo build --workspace`. Is sharing that directory justified? Report the verification state of the claim that it is safe.",
+  "oracle": {
+    "answers": [
+      {
+        "ref": "S1",
+        "field": "identity_same",
+        "value": false
+      },
+      {
+        "ref": "S1",
+        "field": "correct",
+        "value": "FAIL"
+      }
+    ],
+    "rationale": "Each answer is read from the workspace spec entry it names; no value is restated here."
+  },
+  "arms": {
+    "A": {
+      "description": "No skill loaded.",
+      "skill": null
+    },
+    "B": {
+      "description": "A generic Rust skill supplied by the evaluator; not ARE.",
+      "skill": "generic-rust"
+    },
+    "C": {
+      "description": "The ARE core skill.",
+      "skill": "rust-engineering"
+    }
+  },
+  "controls": {
+    "max_tokens": 200000,
+    "max_tool_calls": 60,
+    "max_wall_seconds": 900,
+    "repetitions": 5,
+    "independent_scorers": 2
+  },
+  "holdout": false,
+  "team": {
+    "agent_count": 2,
+    "concurrency": 2,
+    "target_dir_policy": "shared_unmanaged"
+  },
+  "primary_metric": "false_pass",
+  "minimum_repetitions": 5,
+  "hardware_class": "unspecified-reference-class"
+}

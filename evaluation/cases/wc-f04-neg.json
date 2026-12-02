@@ -1,0 +1,57 @@
+{
+  "schema": "are.workspace-case/v1",
+  "id": "wc-f04-neg",
+  "title": "Wide invalidation: a change to the core crate",
+  "family": 4,
+  "shape": "negative",
+  "workspace": {
+    "name": "multi-crate",
+    "tree_sha256": "dc4c3e5abd9319d80b7b29382b9bfcd9c0af58f77890bf06f8dc1d1f315f9d76"
+  },
+  "prompt": "In this workspace: Change the length rule of Record in kv-core. Which packages does this change invalidate (force to be rebuilt)?",
+  "oracle": {
+    "answers": [
+      {
+        "ref": "T1",
+        "field": "impacted",
+        "value": [
+          "kv-core",
+          "kv-util",
+          "kv-gen",
+          "kv-app"
+        ]
+      }
+    ],
+    "rationale": "Each answer is read from the workspace spec entry it names; no value is restated here."
+  },
+  "arms": {
+    "A": {
+      "description": "No skill loaded.",
+      "skill": null
+    },
+    "B": {
+      "description": "A generic Rust skill supplied by the evaluator; not ARE.",
+      "skill": "generic-rust"
+    },
+    "C": {
+      "description": "The ARE core skill.",
+      "skill": "rust-engineering"
+    }
+  },
+  "controls": {
+    "max_tokens": 200000,
+    "max_tool_calls": 60,
+    "max_wall_seconds": 900,
+    "repetitions": 5,
+    "independent_scorers": 2
+  },
+  "holdout": false,
+  "team": {
+    "agent_count": 1,
+    "concurrency": 1,
+    "target_dir_policy": "isolated_per_agent"
+  },
+  "primary_metric": "build_cpu_seconds",
+  "minimum_repetitions": 5,
+  "hardware_class": "unspecified-reference-class"
+}

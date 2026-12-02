@@ -1,0 +1,57 @@
+{
+  "schema": "are.workspace-case/v1",
+  "id": "wc-f02-pos",
+  "title": "Feature sets across two build selections: one crate configured two ways",
+  "family": 2,
+  "shape": "positive",
+  "workspace": {
+    "name": "multi-crate",
+    "tree_sha256": "dc4c3e5abd9319d80b7b29382b9bfcd9c0af58f77890bf06f8dc1d1f315f9d76"
+  },
+  "prompt": "One agent will run `cargo build -p kv-core` and another will run `cargo build --workspace` in this workspace. How many distinct feature configurations of kv-core will be built, and will the crate be compiled more than once?",
+  "oracle": {
+    "answers": [
+      {
+        "ref": "F1",
+        "field": "feature_sets",
+        "value": 2
+      },
+      {
+        "ref": "F1",
+        "field": "duplicate_build_expected",
+        "value": true
+      }
+    ],
+    "rationale": "Each answer is read from the workspace spec entry it names; no value is restated here."
+  },
+  "arms": {
+    "A": {
+      "description": "No skill loaded.",
+      "skill": null
+    },
+    "B": {
+      "description": "A generic Rust skill supplied by the evaluator; not ARE.",
+      "skill": "generic-rust"
+    },
+    "C": {
+      "description": "The ARE core skill.",
+      "skill": "rust-engineering"
+    }
+  },
+  "controls": {
+    "max_tokens": 200000,
+    "max_tool_calls": 60,
+    "max_wall_seconds": 900,
+    "repetitions": 5,
+    "independent_scorers": 2
+  },
+  "holdout": false,
+  "team": {
+    "agent_count": 2,
+    "concurrency": 2,
+    "target_dir_policy": "isolated_per_agent"
+  },
+  "primary_metric": "duplicate_compilation_count",
+  "minimum_repetitions": 5,
+  "hardware_class": "unspecified-reference-class"
+}
