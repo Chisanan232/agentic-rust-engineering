@@ -8,7 +8,8 @@ See docs/evaluation/protocol.md.
 
 Modes:
   static [--root DIR]
-      Validate evaluation/fixtures (manifest hashes, rubrics), evaluation/cases,
+      Validate evaluation/fixtures and evaluation/workspaces (manifest hashes,
+      rubrics and oracle specs), evaluation/cases,
       evaluation/results and the stored transcripts of real runs.
   grade --case FILE --arm A|B|C|D [--transcript FILE] [--manifest FILE]
         [--root DIR] [--out FILE]
@@ -200,22 +201,28 @@ def list_json(directory: Path, kind: str, findings: list[str], name_re: re.Patte
 
 
 def fixture_files(root: Path, name: str, report: list[str] | None = None) -> tuple[dict[str, str], list[str]]:
-    """Hash every regular file of a fixture crate; return (hashes, problem findings).
+    return pinned_files(root / "evaluation" / "fixtures" / name, "fixture", "evaluation/fixtures", name, "crate")
+
+
+def pinned_files(base: Path, kind: str, parent: str, name: str, source_dir: str) -> tuple[dict[str, str], list[str]]:
+    """Hash every regular file of a fixture or workspace; return (hashes, problem findings).
+
+    `kind` is `fixture` or `workspace` and prefixes every finding rule; `source_dir` is the
+    directory an agent may see, whose `target` subdirectory is forbidden.
 
     Every directory is part of the fixture, including one named `target`: a present
     build directory is a finding (build with CARGO_TARGET_DIR elsewhere). Symlinks,
     special files, unreadable entries and names outside a safe alphabet are reported,
     never hashed.
     """
-    base = root / "evaluation" / "fixtures" / name
-    loc = f"evaluation/fixtures/{show(name)}"
+    loc = f"{parent}/{show(name)}"
     files: dict[str, str] = {}
     problems: list[str] = []
-    if present(base / "crate" / "target"):
-        problems.append(f"evaluation: fixture-target-directory at {loc}/crate/target")
+    if present(base / source_dir / "target"):
+        problems.append(f"evaluation: {kind}-target-directory at {loc}/{source_dir}/target")
 
     def walk_error(exc: OSError) -> None:
-        problems.append(f"evaluation: fixture-directory-unreadable at {loc}")
+        problems.append(f"evaluation: {kind}-directory-unreadable at {loc}")
 
     for dirpath, dirnames, filenames in os.walk(base, followlinks=False, onerror=walk_error):
         keep = []
@@ -223,7 +230,7 @@ def fixture_files(root: Path, name: str, report: list[str] | None = None) -> tup
             full = Path(dirpath) / d
             rel = full.relative_to(base).as_posix()
             if full.is_symlink():
-                problems.append(f"evaluation: fixture-symlink at {loc}/{show(rel)}")
+                problems.append(f"evaluation: {kind}-symlink at {loc}/{show(rel)}")
             else:
                 keep.append(d)
         dirnames[:] = keep
@@ -231,16 +238,16 @@ def fixture_files(root: Path, name: str, report: list[str] | None = None) -> tup
             full = Path(dirpath) / fname
             rel = full.relative_to(base).as_posix()
             if full.is_symlink():
-                problems.append(f"evaluation: fixture-symlink at {loc}/{show(rel)}")
+                problems.append(f"evaluation: {kind}-symlink at {loc}/{show(rel)}")
             elif not FIXTURE_NAME_RE.fullmatch(rel):
-                problems.append(f"evaluation: fixture-file-name-invalid at {loc}/{show(rel)}")
+                problems.append(f"evaluation: {kind}-file-name-invalid at {loc}/{show(rel)}")
             elif not stat.S_ISREG(os.lstat(full).st_mode):
-                problems.append(f"evaluation: fixture-special-file at {loc}/{show(rel)}")
+                problems.append(f"evaluation: {kind}-special-file at {loc}/{show(rel)}")
             else:
                 try:
                     files[rel] = sha256_file(full)
                 except ValueError:
-                    problems.append(f"evaluation: fixture-file-unreadable at {loc}/{show(rel)}")
+                    problems.append(f"evaluation: {kind}-file-unreadable at {loc}/{show(rel)}")
     return files, problems
 
 
@@ -314,6 +321,83 @@ def check_fixtures(root: Path, findings: list[str]) -> dict[str, dict]:
             continue
         if ok:
             verified[name] = {**rubric, "tree_sha256": entry["tree_sha256"]}
+    return verified
+
+
+# ---------------------------------------------------------------- workspaces
+
+
+def check_workspaces(root: Path, findings: list[str]) -> dict[str, dict]:
+    """Return {workspace name: {"tree_sha256", "spec"}} for workspaces that verified; report the rest.
+
+    A workspace has `workspace/` (what an agent may see) and `oracle/spec.json` (what it must
+    never see); both are pinned in `evaluation/workspaces/manifest.json` like a fixture.
+    """
+    parent = root / "evaluation" / "workspaces"
+    if not present(parent):
+        return {}
+    if parent.is_symlink() or not parent.is_dir():
+        findings.append("evaluation: workspace-stray-entry at evaluation/workspaces")
+        return {}
+    where = "evaluation/workspaces/manifest.json"
+    on_disk = []
+    for entry in entries(parent):
+        if entry.name == "manifest.json":
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            on_disk.append(entry.name)
+        else:
+            findings.append(f"evaluation: workspace-stray-entry at evaluation/workspaces/{show(entry.name)}")
+    if not present(parent / "manifest.json"):
+        if on_disk:
+            findings.append(f"evaluation: workspace-manifest-missing at {where}")
+        return {}
+    try:
+        manifest = read_json(parent / "manifest.json")
+    except ValueError:
+        findings.append(f"evaluation: workspace-manifest-unparseable at {where}")
+        return {}
+    if not (isinstance(manifest, dict) and manifest.get("schema") == "are.workspace-manifest/v1" and isinstance(manifest.get("workspaces"), dict)):
+        findings.append(f"evaluation: workspace-manifest-invalid at {where}")
+        return {}
+    verified: dict[str, dict] = {}
+    for name in on_disk:
+        if name not in manifest["workspaces"]:
+            findings.append(f"evaluation: workspace-not-in-manifest at evaluation/workspaces/{show(name)}")
+    for name, entry in sorted(manifest["workspaces"].items()):
+        loc = f"evaluation/workspaces/{show(name)}"
+        if not (isinstance(entry, dict) and isinstance(entry.get("files"), dict) and isinstance(entry.get("tree_sha256"), str)):
+            findings.append(f"evaluation: workspace-manifest-invalid at {where}")
+            continue
+        if name not in on_disk:
+            findings.append(f"evaluation: workspace-missing at {loc}")
+            continue
+        files, problems = pinned_files(parent / name, "workspace", "evaluation/workspaces", name, "workspace")
+        findings.extend(problems)
+        ok = not problems
+        for rel in sorted(set(entry["files"]) - set(files)):
+            findings.append(f"evaluation: workspace-file-missing at {loc}/{show(rel)}")
+            ok = False
+        for rel in sorted(set(files) - set(entry["files"])):
+            findings.append(f"evaluation: workspace-file-unpinned at {loc}/{show(rel)}")
+            ok = False
+        for rel in sorted(set(files) & set(entry["files"])):
+            if files[rel] != entry["files"][rel]:
+                findings.append(f"evaluation: workspace-file-hash-mismatch at {loc}/{show(rel)}")
+                ok = False
+        if ok and tree_hash(files) != entry["tree_sha256"]:
+            findings.append(f"evaluation: workspace-tree-hash-mismatch at {loc}")
+            ok = False
+        try:
+            spec = read_json(parent / name / "oracle" / "spec.json")
+        except ValueError:
+            findings.append(f"evaluation: workspace-spec-unparseable at {loc}/oracle/spec.json")
+            continue
+        if not (isinstance(spec, dict) and spec.get("schema") == "are.workspace-oracle/v1" and spec.get("workspace") == name):
+            findings.append(f"evaluation: workspace-spec-invalid at {loc}/oracle/spec.json")
+            continue
+        if ok:
+            verified[name] = {"tree_sha256": entry["tree_sha256"], "spec": spec}
     return verified
 
 
@@ -476,6 +560,7 @@ def run_static(root: Path) -> list[str]:
     schemas = load_schemas()
     findings: list[str] = []
     fixtures = check_fixtures(root, findings)
+    check_workspaces(root, findings)
     cases = load_cases(root, schemas, fixtures, findings)
     check_results(root, schemas, cases, findings)
     check_transcripts_dir(root, findings)
