@@ -1,0 +1,199 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "invalidation.v1.json",
+  "title": "ARE invalidation record",
+  "description": "One agent's statement that earlier evidence no longer applies. It is a claim by its writer: it never marks anything PASS, FAIL or stale by itself, it is never a verification verdict, and it is no proof that the cause occurred or that the named items exist. A reader must re-derive staleness itself (for example with the evidence-applicability utility) before acting, and must never treat the absence of an invalidation as evidence that something still applies. `cause` reuses the `invalidates_when` vocabulary of handoff and checkpoint records. Reader-side rules, never schema errors: `source.after` should differ from `source.before` when the cause is `source_changed`; an item `sha256` must be recomputed from the receipt it names and `id` values are opaque lookup keys, never dereferenced as a path or URL; free text (`note`) is never parsed as a state or verdict; items sharing a kind and key are one item and duplicates are the reader's finding; `scope.excludes` is meaningful only inside `scope.paths` or `scope.packages`. Calendar validity (for example February 30) is not checked here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "invalidation_id",
+    "agent_id",
+    "cause",
+    "source",
+    "scope",
+    "items",
+    "created_at"
+  ],
+  "properties": {
+    "schema": {
+      "const": "are.invalidation/v1"
+    },
+    "invalidation_id": {
+      "$ref": "#/$defs/label"
+    },
+    "agent_id": {
+      "$ref": "#/$defs/label"
+    },
+    "cause": {
+      "description": "Why the writer says the evidence no longer applies.",
+      "enum": [
+        "source_changed",
+        "dependency_changed",
+        "lockfile_changed",
+        "toolchain_changed",
+        "features_changed",
+        "flags_changed",
+        "scope_changed"
+      ]
+    },
+    "source": {
+      "description": "The source identity the writer compared. Both are commits of the same repository; `before` is the identity the evidence was produced at.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "before",
+        "after"
+      ],
+      "properties": {
+        "before": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "after": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^[0-9a-f]{40}$"
+        }
+      }
+    },
+    "scope": {
+      "description": "What the handoff covers. A statement, not a lock.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "packages"
+      ],
+      "properties": {
+        "packages": {
+          "description": "Packages claimed. Never empty, so an exclusive_write claim always names what it excludes others from.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/label"
+          }
+        },
+        "paths": {
+          "description": "Relative path globs inside the repository, narrowing `packages`.",
+          "type": "array",
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/relative_glob"
+          }
+        },
+        "excludes": {
+          "description": "Relative path globs inside the claimed scope that are not claimed.",
+          "type": "array",
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/relative_glob"
+          }
+        }
+      }
+    },
+    "items": {
+      "description": "Evidence the writer says is affected. At least one. A receipt is named by content hash, every other kind by an opaque identifier.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "build_receipt",
+              "verification_receipt",
+              "handoff",
+              "checkpoint",
+              "claim"
+            ]
+          },
+          "sha256": {
+            "$ref": "common.v1.json#/$defs/sha256"
+          },
+          "id": {
+            "$ref": "#/$defs/label"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "enum": [
+                    "build_receipt",
+                    "verification_receipt"
+                  ]
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "then": {
+              "required": [
+                "sha256"
+              ],
+              "not": {
+                "required": [
+                  "id"
+                ]
+              }
+            },
+            "else": {
+              "required": [
+                "id"
+              ],
+              "not": {
+                "required": [
+                  "sha256"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    "created_at": {
+      "$ref": "#/$defs/utc_timestamp"
+    },
+    "note": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "pattern": "\\S"
+    }
+  },
+  "$defs": {
+    "label": {
+      "description": "Non-blank identifier with no control character (so no newline or NUL). Identifiers are opaque keys: a reader never opens one as a path or URL.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^(?!.*[\\u0000-\\u001f])(?!.*\\n).*\\S.*$"
+    },
+    "utc_timestamp": {
+      "description": "RFC 3339 date-time in UTC with a `Z` suffix and at most nine fractional digits. The pattern checks shape and field ranges, not calendar validity (for example February 30). A leading lookahead rejects a trailing newline, so engines that let `$` match before a final newline agree with those that do not.",
+      "type": "string",
+      "maxLength": 30,
+      "pattern": "^(?!.*\\n)[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?Z$"
+    },
+    "relative_glob": {
+      "description": "Repository-relative path glob using `/` separators only: no leading `/`, no drive letter, no leading `~`, no backslash or control character, no `..` or `.` segment and no empty segment. It is a shape check; it does not evaluate the glob.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!~)(?!.*[\\\\\\u0000-\\u001f])(?!(.*/)?\\.\\.?(/|$))(?!.*//)(?!.*/$).+$"
+    }
+  }
+}

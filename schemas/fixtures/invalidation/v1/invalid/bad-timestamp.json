@@ -1,0 +1,22 @@
+{
+  "schema": "are.invalidation/v1",
+  "invalidation_id": "i-1",
+  "agent_id": "agent-a",
+  "cause": "source_changed",
+  "source": {
+    "before": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "after": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "scope": {
+    "packages": [
+      "core"
+    ]
+  },
+  "items": [
+    {
+      "kind": "verification_receipt",
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    }
+  ],
+  "created_at": "yesterday"
+}
