@@ -77,6 +77,22 @@ class MatrixAgreesWithCaseFilesTest(unittest.TestCase):
                 self.assertIn(case["family"], (5, 6), cid)
 
 
+class CaseShapeTest(unittest.TestCase):
+    def test_no_holdout_no_planner_arm_and_file_name_is_the_id(self) -> None:
+        cases = workspace_cases()
+        self.assertGreaterEqual(len(cases), 14)
+        for cid, case in cases.items():
+            with self.subTest(cid):
+                self.assertFalse(case["holdout"])
+                self.assertEqual(set(case["arms"]) - {"A", "B", "C", "D"}, set())
+                self.assertEqual(case["arms"].get("D", {"status": "NOT_APPLICABLE"})["status"], "NOT_APPLICABLE")
+
+    def test_every_case_pins_the_current_workspace_hash(self) -> None:
+        manifest = json.loads((REPO / "evaluation/workspaces/manifest.json").read_text(encoding="utf-8"))["workspaces"]
+        for cid, case in workspace_cases().items():
+            self.assertEqual(case["workspace"]["tree_sha256"], manifest[case["workspace"]["name"]]["tree_sha256"], cid)
+
+
 class PromptsDoNotLeakTheOracleTest(unittest.TestCase):
     def setUp(self) -> None:
         self.cases = workspace_cases()

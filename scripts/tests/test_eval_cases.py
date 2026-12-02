@@ -15,7 +15,9 @@ GIVEAWAYS = re.compile(r"empty|zero|no tests|false.?pass|integration|oracle|rubr
 
 
 def load_cases() -> dict[str, dict]:
-    return {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in sorted(CASES.glob("*.json"))}
+    """Fixture cases (one crate, one claim). Workspace cases have their own tests in test_workspace_case_files."""
+    cases = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in sorted(CASES.glob("*.json"))}
+    return {stem: case for stem, case in cases.items() if case.get("schema") != "are.workspace-case/v1"}
 
 
 class RepositoryCasesTest(unittest.TestCase):
