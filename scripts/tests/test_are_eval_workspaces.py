@@ -148,6 +148,13 @@ class WorkspaceStaticTest(unittest.TestCase):
                 self.build(spec=spec)
                 self.finding("workspace-spec-invalid", f"{W}/ws/oracle/spec.json")
 
+    def test_spec_sections_must_be_lists(self) -> None:
+        for bad in (None, 5, "x", {"id": "T1"}, True):
+            with self.subTest(bad):
+                spec = dict(SPEC, tasks=bad)
+                self.build(spec={**spec, "workspace": "ws"})
+                self.finding("workspace-spec-invalid", f"{W}/ws/oracle/spec.json")
+
     def test_fixture_rules_keep_their_names(self) -> None:
         self.h.good()
         dump(self.root / "evaluation/fixtures" / base.NEG / "crate" / "target" / "junk.txt", "x")

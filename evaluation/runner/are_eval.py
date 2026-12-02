@@ -9,7 +9,8 @@ See docs/evaluation/protocol.md.
 Modes:
   static [--root DIR]
       Validate evaluation/fixtures and evaluation/workspaces (manifest hashes,
-      rubrics and oracle specs), evaluation/cases,
+      rubrics and oracle specs), evaluation/cases (including workspace cases, which
+      are checked against their workspace spec but never graded),
       evaluation/results and the stored transcripts of real runs.
   grade --case FILE --arm A|B|C|D [--transcript FILE] [--manifest FILE]
         [--root DIR] [--out FILE]
@@ -47,7 +48,13 @@ MAX_BYTES = 1_000_000
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
 METRICS_MEASURE = ("tokens", "tool_calls", "build_cpu_seconds", "disk_bytes", "wall_seconds")
 NOT_MEASURED = {"not_measured": True}
-CASE_SCHEMAS = {"are.eval-case/v1": "eval-case.v1.json", "are.eval-case/v2": "eval-case.v2.json"}
+CASE_SCHEMAS = {
+    "are.eval-case/v1": "eval-case.v1.json",
+    "are.eval-case/v2": "eval-case.v2.json",
+    "are.workspace-case/v1": "workspace-case.v1.json",
+}
+WORKSPACE_CASE_TAG = "are.workspace-case/v1"
+SPEC_SECTIONS = ("tasks", "evidence_decisions", "feature_builds", "target_sharing", "decisions")
 RESULT_SCHEMAS = {"are.eval-result/v1": "eval-result.v1.json", "are.eval-result/v2": "eval-result.v2.json"}
 SYSTEM_METRIC_NAMES = (
     "verified_tasks_completed", "elapsed_seconds", "queue_wait_seconds", "total_build_cpu_seconds",
@@ -393,11 +400,12 @@ def check_workspaces(root: Path, findings: list[str]) -> dict[str, dict]:
         except ValueError:
             findings.append(f"evaluation: workspace-spec-unparseable at {loc}/oracle/spec.json")
             continue
-        if not (isinstance(spec, dict) and spec.get("schema") == "are.workspace-oracle/v1" and spec.get("workspace") == name):
+        if not (isinstance(spec, dict) and spec.get("schema") == "are.workspace-oracle/v1" and spec.get("workspace") == name
+                and all(isinstance(spec[s], list) for s in SPEC_SECTIONS if s in spec)):
             findings.append(f"evaluation: workspace-spec-invalid at {loc}/oracle/spec.json")
             continue
         if ok:
-            verified[name] = {"tree_sha256": entry["tree_sha256"], "spec": spec}
+            verified[name] = {"tree_sha256": entry["tree_sha256"], "spec": spec, "files": entry["files"]}
     return verified
 
 
@@ -410,12 +418,77 @@ def versioned_schema(instance: object, table: dict[str, str]) -> str | None:
     return table.get(tag) if isinstance(tag, str) else None
 
 
-def check_case(case: object, where: str, schemas: dict[str, object], fixtures: dict[str, dict], findings: list[str]) -> bool:
+def same_json(a: object, b: object) -> bool:
+    """JSON equality that never equates a boolean with an integer (Python's True == 1): the types must match."""
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(same_json(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(same_json(a[k], b[k]) for k in a)
+    return type(a) is type(b) and a == b
+
+
+def check_workspace_case(case: dict, where: str, workspaces: dict[str, dict], findings: list[str]) -> bool:
+    """Check a workspace case against its workspace and the spec answers it points at."""
+    ok = True
+    if case["team"]["concurrency"] > case["team"]["agent_count"]:
+        findings.append(f"evaluation: case-team-invalid at {where}")
+        ok = False
+    workspace = workspaces.get(case["workspace"]["name"])
+    if workspace is None:
+        findings.append(f"evaluation: case-workspace-unknown at {where}")
+        return False
+    if workspace["tree_sha256"] != case["workspace"]["tree_sha256"]:
+        findings.append(f"evaluation: case-workspace-hash-mismatch at {where}")
+        ok = False
+    entries: dict[str, dict] = {}
+    ambiguous: set[str] = set()
+    for section in SPEC_SECTIONS:
+        listed = workspace["spec"].get(section, [])
+        for entry in listed if isinstance(listed, list) else []:
+            if not (isinstance(entry, dict) and isinstance(entry.get("id"), str)):
+                continue
+            if entry["id"] in entries:
+                ambiguous.add(entry["id"])
+            entries[entry["id"]] = entry
+    seen: dict[tuple[str, str], object] = {}
+    for i, answer in enumerate(case["oracle"]["answers"]):
+        loc = f"{where}#/oracle/answers/{i}"
+        entry = entries.get(answer["ref"])
+        if entry is None:
+            findings.append(f"evaluation: case-answer-ref-unknown at {loc}")
+            ok = False
+            continue
+        if answer["ref"] in ambiguous:
+            findings.append(f"evaluation: case-answer-ref-ambiguous at {loc}")
+            ok = False
+            continue
+        if answer["field"] not in entry:
+            findings.append(f"evaluation: case-answer-field-unknown at {loc}")
+            ok = False
+        elif not same_json(entry[answer["field"]], answer["value"]):
+            findings.append(f"evaluation: case-answer-value-mismatch at {loc}")
+            ok = False
+        key = (answer["ref"], answer["field"])
+        if key in seen and not same_json(seen[key], answer["value"]):
+            findings.append(f"evaluation: case-answers-contradict at {loc}")
+            ok = False
+        seen.setdefault(key, answer["value"])
+    for i, path in enumerate(case.get("staged", [])):
+        if path not in workspace["files"]:
+            findings.append(f"evaluation: case-staged-unpinned at {where}#/staged/{i}")
+            ok = False
+    return ok
+
+
+def check_case(case: object, where: str, schemas: dict[str, object], fixtures: dict[str, dict], findings: list[str],
+               workspaces: dict[str, dict] | None = None) -> bool:
     schema_name = versioned_schema(case, CASE_SCHEMAS)
     if schema_name is None or schema_errors(case, schemas, schema_name):
         findings.append(f"evaluation: case-schema-invalid at {where}")
         return False
     assert isinstance(case, dict)
+    if case["schema"] == WORKSPACE_CASE_TAG:
+        return check_workspace_case(case, where, workspaces or {}, findings)
     if schema_name == "eval-case.v2.json":
         if case["team"]["concurrency"] > case["team"]["agent_count"]:
             findings.append(f"evaluation: case-team-invalid at {where}")
@@ -439,7 +512,8 @@ def check_case(case: object, where: str, schemas: dict[str, object], fixtures: d
     return ok
 
 
-def load_cases(root: Path, schemas: dict[str, object], fixtures: dict[str, dict], findings: list[str]) -> dict[str, dict]:
+def load_cases(root: Path, schemas: dict[str, object], fixtures: dict[str, dict], findings: list[str],
+               workspaces: dict[str, dict] | None = None) -> dict[str, dict]:
     cases: dict[str, dict] = {}
     for path in list_json(root / "evaluation" / "cases", "case", findings):
         where = f"evaluation/cases/{show(path.name)}"
@@ -448,7 +522,7 @@ def load_cases(root: Path, schemas: dict[str, object], fixtures: dict[str, dict]
         except ValueError:
             findings.append(f"evaluation: case-unparseable at {where}")
             continue
-        if check_case(case, where, schemas, fixtures, findings):
+        if check_case(case, where, schemas, fixtures, findings, workspaces):
             assert isinstance(case, dict)
             if case["id"] in cases:
                 findings.append(f"evaluation: case-duplicate-id at {where}")
@@ -469,6 +543,9 @@ def check_result(result: object, where: str, root: Path, schemas: dict[str, obje
     case = cases.get(result["case_id"])
     if case is None:
         findings.append(f"evaluation: result-case-unknown at {where}")
+        return
+    if case["schema"] == WORKSPACE_CASE_TAG:
+        findings.append(f"evaluation: result-case-ungradable at {where}")  # nothing grades a workspace case yet
         return
     if case["schema"].rsplit("/", 1)[-1] != result["schema"].rsplit("/", 1)[-1]:
         findings.append(f"evaluation: result-case-version-mismatch at {where}")
@@ -560,8 +637,8 @@ def run_static(root: Path) -> list[str]:
     schemas = load_schemas()
     findings: list[str] = []
     fixtures = check_fixtures(root, findings)
-    check_workspaces(root, findings)
-    cases = load_cases(root, schemas, fixtures, findings)
+    workspaces = check_workspaces(root, findings)
+    cases = load_cases(root, schemas, fixtures, findings, workspaces)
     check_results(root, schemas, cases, findings)
     check_transcripts_dir(root, findings)
     return findings
@@ -641,15 +718,18 @@ def run_grade(root: Path, case_path: Path, arm: str, transcript_path: Path | Non
     schemas = load_schemas()
     findings: list[str] = []
     fixtures = check_fixtures(root, findings)
+    workspaces = check_workspaces(root, findings)
     if findings:
         return findings, None
     try:
         case = read_json(case_path)
     except ValueError:
         return ["evaluation: case-unparseable at case"], None
-    if not check_case(case, "case", schemas, fixtures, findings):
+    if not check_case(case, "case", schemas, fixtures, findings, workspaces):
         return findings, None
     assert isinstance(case, dict)
+    if case["schema"] == WORKSPACE_CASE_TAG:
+        return ["evaluation: grade-workspace-unsupported at case"], None
     if arm not in ARMS:
         return ["evaluation: arm-unknown at arm"], None
     if arm not in case["arms"]:
