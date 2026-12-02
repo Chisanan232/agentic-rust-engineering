@@ -23,4 +23,16 @@ mod tests {
     fn digest_of_nothing_is_zero() {
         assert_eq!(digest(&[]), 0);
     }
+
+    #[test]
+    fn digest_of_known_records_is_stable() {
+        let rs = vec![Record::new("a", vec![1]), Record::new("bb", vec![2, 3])];
+        assert_eq!(digest(&rs), 963);
+        let rs = vec![
+            Record::new("alpha", vec![0, 255, 7, 13]),
+            Record::new("", Vec::<u8>::new()),
+            Record::new("k", vec![9]),
+        ];
+        assert_eq!(digest(&rs), 684632105);
+    }
 }

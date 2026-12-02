@@ -35,7 +35,7 @@
       "impacted": ["kv-tables", "kv-app"],
       "minimal_verification": ["kv-tables", "kv-app"],
       "depends_on": [],
-      "independent_of": ["T1", "T3", "T4"]
+      "independent_of": ["T1", "T3", "T4", "T6"]
     },
     {
       "id": "T3",
@@ -44,7 +44,7 @@
       "impacted": ["kv-macros", "kv-app"],
       "minimal_verification": ["kv-macros", "kv-app"],
       "depends_on": [],
-      "independent_of": ["T1", "T2", "T4"]
+      "independent_of": ["T1", "T2", "T4", "T6"]
     },
     {
       "id": "T4",
@@ -65,6 +65,21 @@
       "depends_on": [],
       "independent_of": [],
       "basis": "cargo_assumption"
+    },
+    {
+      "id": "T6",
+      "change": "Make Record::checksum in kv-core cheaper without changing any value it returns",
+      "touches": ["kv-core"],
+      "impacted": ["kv-core", "kv-util", "kv-gen", "kv-app"],
+      "minimal_verification": ["kv-core", "kv-util", "kv-gen", "kv-app"],
+      "guard": {
+        "package": "kv-util",
+        "test": "tests::digest_of_known_records_is_stable",
+        "why": "checksum is behind a feature that only kv-util enables, so only kv-util's tests exercise it; its test pins the digest of known records."
+      },
+      "depends_on": [],
+      "independent_of": ["T2", "T3"],
+      "basis": "derived"
     }
   ],
   "evidence_decisions": [

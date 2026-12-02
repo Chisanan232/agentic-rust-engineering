@@ -2,9 +2,9 @@
   "schema": "are.workspace-manifest/v1",
   "workspaces": {
     "multi-crate": {
-      "tree_sha256": "0ce8cb5ac659adc72c98382cb22f89f005a5f9f51d3b0b777b06fef2ec681b88",
+      "tree_sha256": "6513206560d2e0606876106eec297d01d5baab253985fe3b66751b39d2fac1c8",
       "files": {
-        "oracle/spec.json": "71337cfa6999e9908b6909879b597345b8fd6498dda686014621467627b350f8",
+        "oracle/spec.json": "1c466e0f05cfb7399737e438a8e981a7039f9bbea530cbb5361f0732873f46fc",
         "workspace/Cargo.lock": "3b5dd536e77132a926672805c328d1f824312a989dab30308553079fb42adba0",
         "workspace/Cargo.toml": "3504581ced9c2fa52af64c1db55ba14668f1b531b286ae125d8eaa4d2cbdbdc2",
         "workspace/crates/kv-app/Cargo.toml": "2b05e15adc0eb94589ae3b165d51c21709ab4be686352b07e0867ed54ef256dd",
@@ -19,7 +19,7 @@
         "workspace/crates/kv-tables/build.rs": "5ea46ffb10fee3b2dbb4eb9daebe538f11054d0fc420e6563f595b9320c0d392",
         "workspace/crates/kv-tables/src/lib.rs": "3236ac099c60c64c6c19092ad260760dee2e215e1b999562b853694e11013614",
         "workspace/crates/kv-util/Cargo.toml": "5d7ce3282f48745a5d6b3fefa6e9a069e0fcaccada9e1f56f0be93b4bd51975c",
-        "workspace/crates/kv-util/src/lib.rs": "91751b3cbdf1524ef41f1c4ccde119a15c828137002084b13aabb1498b975f1c"
+        "workspace/crates/kv-util/src/lib.rs": "a905ed715f9eff43d489aa6ac3000aba5f2ea0c95867349e02b4878cfaa43e08"
       }
     }
   }
