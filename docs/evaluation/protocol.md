@@ -39,7 +39,9 @@ minimum repetitions and the hardware class. System-level metrics for such cases 
 [coverage-matrix.md](coverage-matrix.md); the procedure for running and scoring such a
 case is [arms-runbook.md](arms-runbook.md). `schemas/eval-result.v2.json` defines how a result records the
 team size and those metrics, and `schemas/eval-case.v2.json` how a case records the team.
-The runner still reads only v1, so none of them can be recorded by the runner today.
+The runner reads both versions. For a v2 case it grades a single-agent team from one
+transcript and records every system metric as `not_measured`; a real run that claims a
+measured metric, a second agent or repetition is a finding, because a transcript cannot back it.
 
 ## What an agent under evaluation may see
 
