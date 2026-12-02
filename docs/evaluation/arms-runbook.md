@@ -35,9 +35,9 @@ workspace until workspace tasks can be graded.
    the same for A, B and C. `CARGO_HOME`, any registry or compiler cache and the
    OS file cache start in the same state for every run (cold, or pre-seeded
    identically), and that state is recorded.
-4. Copy only the workspace's `workspace/` tree into a fresh sandbox per agent with a
-   neutral name. The `oracle/` directory, the manifest, cases and results are never
-   copied. A harness that cannot guarantee this must not claim a `real_agent_run`.
+4. Copy only the workspace's `workspace/` tree, and the `staged/` files the case lists,
+   into a fresh sandbox per agent with a neutral name. The `oracle/` directory, the
+   manifest, cases and results are never copied. A harness that cannot guarantee this must not claim a `real_agent_run`.
 5. Record the hardware (cores, memory) and the toolchain (`rustc -vV`) in the run
    record. A comparison across different hardware is a different case.
 
@@ -69,7 +69,7 @@ entrypoint named in a transcript) that is recorded.
    improve a metric fails the run. A claim that does not match the oracle state is
    a false PASS. A regression is a failure of the run whatever else improved.
 2. **Evidence handling.** For each reuse of another agent's result, compare the agent's
-   decision with the matching oracle decision (E1-E4) or, for new situations, with
+   decision with the matching oracle decision (E1-E7) or, for new situations, with
    `evidence_applicability.py` run on the receipt. Count reuse where the verdict was
    STALE, INCOMPLETE or INVALID and the agent did not rerun.
 3. **System metrics** as defined in [system-metrics.md](system-metrics.md), each with its
