@@ -32,6 +32,13 @@
       "rustc_commit_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       "channel": "stable"
     },
+    "features_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+    "limits": {
+      "jobs": 8,
+      "memory_cap_bytes": {
+        "none": true
+      }
+    },
     "build_flags_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
     "lockfile_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
     "target_dir_policy": "isolated_per_agent"
