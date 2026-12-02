@@ -19,8 +19,7 @@
       "finding_id": "f1",
       "severity": "low",
       "category": "wording",
-      "status": "carried",
-      "resolution_note": "Cosmetic; tracked on the ticket"
+      "status": "open"
     }
   ],
   "unverified_scope": [

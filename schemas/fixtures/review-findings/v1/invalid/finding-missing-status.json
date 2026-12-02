@@ -19,8 +19,7 @@
       "finding_id": "f1",
       "severity": "low",
       "category": "wording",
-      "summary": "Copied wording in a description",
-      "resolution_note": "Cosmetic; tracked on the ticket"
+      "summary": "Copied wording in a description"
     }
   ],
   "unverified_scope": [

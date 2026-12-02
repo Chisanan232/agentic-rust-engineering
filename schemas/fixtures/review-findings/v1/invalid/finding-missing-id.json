@@ -19,8 +19,7 @@
       "severity": "low",
       "category": "wording",
       "summary": "Copied wording in a description",
-      "status": "carried",
-      "resolution_note": "Cosmetic; tracked on the ticket"
+      "status": "open"
     }
   ],
   "unverified_scope": [
