@@ -400,7 +400,8 @@ def check_workspaces(root: Path, findings: list[str]) -> dict[str, dict]:
         except ValueError:
             findings.append(f"evaluation: workspace-spec-unparseable at {loc}/oracle/spec.json")
             continue
-        if not (isinstance(spec, dict) and spec.get("schema") == "are.workspace-oracle/v1" and spec.get("workspace") == name):
+        if not (isinstance(spec, dict) and spec.get("schema") == "are.workspace-oracle/v1" and spec.get("workspace") == name
+                and all(isinstance(spec[s], list) for s in SPEC_SECTIONS if s in spec)):
             findings.append(f"evaluation: workspace-spec-invalid at {loc}/oracle/spec.json")
             continue
         if ok:
@@ -442,7 +443,8 @@ def check_workspace_case(case: dict, where: str, workspaces: dict[str, dict], fi
     entries: dict[str, dict] = {}
     ambiguous: set[str] = set()
     for section in SPEC_SECTIONS:
-        for entry in workspace["spec"].get(section, []):
+        listed = workspace["spec"].get(section, [])
+        for entry in listed if isinstance(listed, list) else []:
             if not (isinstance(entry, dict) and isinstance(entry.get("id"), str)):
                 continue
             if entry["id"] in entries:
