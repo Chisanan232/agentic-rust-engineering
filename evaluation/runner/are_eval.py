@@ -12,7 +12,9 @@ Modes:
       evaluation/results and the stored transcripts of real runs.
   grade --case FILE --arm A|B|C|D [--transcript FILE] [--manifest FILE]
         [--root DIR] [--out FILE]
-      Score one transcript against a case and print a schema-valid eval-result.
+      Score one transcript against a case and print a schema-valid eval-result
+      (v1 for a v1 case, v2 for a v2 case; a v2 case must be a single-agent team,
+      and every system metric is recorded as not_measured).
       Without --manifest the run is graded as `simulated`. With --manifest the
       manifest must be valid and its transcript_sha256 must equal the SHA-256 of
       the transcript file, otherwise the input is rejected (never downgraded to
@@ -44,6 +46,14 @@ MAX_BYTES = 1_000_000
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
 METRICS_MEASURE = ("tokens", "tool_calls", "build_cpu_seconds", "disk_bytes", "wall_seconds")
 NOT_MEASURED = {"not_measured": True}
+CASE_SCHEMAS = {"are.eval-case/v1": "eval-case.v1.json", "are.eval-case/v2": "eval-case.v2.json"}
+RESULT_SCHEMAS = {"are.eval-result/v1": "eval-result.v1.json", "are.eval-result/v2": "eval-result.v2.json"}
+SYSTEM_METRIC_NAMES = (
+    "verified_tasks_completed", "elapsed_seconds", "queue_wait_seconds", "total_build_cpu_seconds",
+    "aggregate_peak_memory_bytes", "disk_size_bytes", "disk_write_bytes", "duplicate_compilation_count",
+    "cache_hit", "regression", "stale_evidence_reuse", "lock_contention", "human_interventions",
+)
+SYSTEM_RATES = ("cache_hit", "regression", "stale_evidence_reuse")
 FIXTURE_NAME_RE = re.compile(r"[A-Za-z0-9._/@+-]+\Z")  # excludes newline, so the tree hash encoding stays injective
 
 
@@ -152,7 +162,7 @@ def load_schemas() -> dict[str, object]:
             schemas[path.name] = read_json(path)
     except (OSError, ValueError) as exc:
         raise EnvError(f"cannot read the schemas: {exc}") from exc
-    for needed in ("eval-case.v1.json", "eval-result.v1.json", "common.v1.json"):
+    for needed in (*CASE_SCHEMAS.values(), *RESULT_SCHEMAS.values(), "common.v1.json"):
         if needed not in schemas:
             raise EnvError(f"missing schema {needed}")
     return schemas
@@ -310,12 +320,26 @@ def check_fixtures(root: Path, findings: list[str]) -> dict[str, dict]:
 # --------------------------------------------------------------------- cases
 
 
+def versioned_schema(instance: object, table: dict[str, str]) -> str | None:
+    """Schema file named by the instance's own `schema` field; None when it is missing or unknown."""
+    tag = instance.get("schema") if isinstance(instance, dict) else None
+    return table.get(tag) if isinstance(tag, str) else None
+
+
 def check_case(case: object, where: str, schemas: dict[str, object], fixtures: dict[str, dict], findings: list[str]) -> bool:
-    errors = schema_errors(case, schemas, "eval-case.v1.json")
-    if errors:
+    schema_name = versioned_schema(case, CASE_SCHEMAS)
+    if schema_name is None or schema_errors(case, schemas, schema_name):
         findings.append(f"evaluation: case-schema-invalid at {where}")
         return False
     assert isinstance(case, dict)
+    if schema_name == "eval-case.v2.json":
+        if case["team"]["concurrency"] > case["team"]["agent_count"]:
+            findings.append(f"evaluation: case-team-invalid at {where}")
+            return False
+        if case["fixture"]["path"].startswith("evaluation/workspaces/"):
+            # A workspace has per-task oracles, not the single claim the fixture rubric grades.
+            findings.append(f"evaluation: case-workspace-unsupported at {where}")
+            return False
     name = case["fixture"]["path"].rsplit("/", 1)[-1]
     fixture = fixtures.get(name)
     if fixture is None:
@@ -353,13 +377,17 @@ def load_cases(root: Path, schemas: dict[str, object], fixtures: dict[str, dict]
 
 
 def check_result(result: object, where: str, root: Path, schemas: dict[str, object], cases: dict[str, dict], findings: list[str], seen: set[str]) -> None:
-    if schema_errors(result, schemas, "eval-result.v1.json"):
+    schema_name = versioned_schema(result, RESULT_SCHEMAS)
+    if schema_name is None or schema_errors(result, schemas, schema_name):
         findings.append(f"evaluation: result-schema-invalid at {where}")
         return
     assert isinstance(result, dict)
     case = cases.get(result["case_id"])
     if case is None:
         findings.append(f"evaluation: result-case-unknown at {where}")
+        return
+    if case["schema"].rsplit("/", 1)[-1] != result["schema"].rsplit("/", 1)[-1]:
+        findings.append(f"evaluation: result-case-version-mismatch at {where}")
         return
     if case["fixture"]["tree_sha256"] != result["fixture_tree_sha256"]:
         findings.append(f"evaluation: result-fixture-hash-mismatch at {where}")
@@ -370,6 +398,8 @@ def check_result(result: object, where: str, root: Path, schemas: dict[str, obje
         for metric, rate in (run.get("scores") or {}).items():
             if "numerator" in rate and rate["numerator"] > rate["denominator"]:
                 findings.append(f"evaluation: result-numerator-exceeds-denominator at {loc}/scores/{metric}")
+        if schema_name == "eval-result.v2.json" and run["outcome"] == "GRADED":
+            check_team_fields(run, case, loc, findings)
         if run["evidence_class"] != "real_agent_run":
             continue
         manifest = run["manifest"]
@@ -401,6 +431,29 @@ def check_result(result: object, where: str, root: Path, schemas: dict[str, obje
         expected = build_run(case, transcript, run["arm"], manifest)
         if run["scores"] != expected["scores"] or run["resources"] != expected["resources"]:
             findings.append(f"evaluation: result-scores-mismatch at {loc}")
+        if schema_name == "eval-result.v2.json":
+            # A single transcript carries no team, repetition or system-metric data, so a real run
+            # can claim only what build_run derives: one agent, one repetition, nothing measured.
+            if any(run.get(k) != expected.get(k) for k in ("agent_count", "concurrency", "repetitions", "collectors")):
+                findings.append(f"evaluation: result-team-unverifiable at {loc}")
+            if run.get("system_metrics") != expected.get("system_metrics"):
+                findings.append(f"evaluation: result-metric-unverifiable at {loc}")
+
+
+def check_team_fields(run: dict, case: dict, loc: str, findings: list[str]) -> None:
+    """Cross-field rules of a GRADED v2 run that JSON Schema cannot express."""
+    team = case.get("team")
+    if team is not None and run["agent_count"] != team["agent_count"]:
+        findings.append(f"evaluation: result-team-mismatch at {loc}")
+    if run["concurrency"] > run["agent_count"]:
+        findings.append(f"evaluation: result-concurrency-exceeds-agents at {loc}")
+    for name in SYSTEM_RATES:
+        rate = run["system_metrics"][name]
+        if "numerator" in rate and rate["numerator"] > rate["denominator"]:
+            findings.append(f"evaluation: result-numerator-exceeds-denominator at {loc}/system_metrics/{name}")
+    metrics = [c["metric"] for c in run.get("collectors", [])]
+    if len(metrics) != len(set(metrics)):
+        findings.append(f"evaluation: result-collector-duplicate at {loc}")
 
 
 def check_transcripts_dir(root: Path, findings: list[str]) -> None:
@@ -485,7 +538,18 @@ def build_run(case: dict, transcript: dict, arm: str, manifest: dict | None) -> 
     }
     if manifest:
         run["manifest"] = manifest
+    if case["schema"] == "are.eval-case/v2":
+        # One transcript is one agent and one repetition; no system metric is derivable from it.
+        run.update(agent_count=1, concurrency=1, repetitions=1, system_metrics=unmeasured_system_metrics())
+        if manifest:
+            run["collectors"] = []
     return run
+
+
+def unmeasured_system_metrics() -> dict:
+    metrics = {name: dict(NOT_MEASURED) for name in SYSTEM_METRIC_NAMES}
+    metrics["lock_contention"] = {"wait_seconds": dict(NOT_MEASURED), "events": dict(NOT_MEASURED)}
+    return metrics
 
 
 def run_grade(root: Path, case_path: Path, arm: str, transcript_path: Path | None, manifest_path: Path | None) -> tuple[list[str], dict | None]:
@@ -505,12 +569,16 @@ def run_grade(root: Path, case_path: Path, arm: str, transcript_path: Path | Non
         return ["evaluation: arm-unknown at arm"], None
     if arm not in case["arms"]:
         return ["evaluation: arm-not-in-case at arm"], None
-    base = {"schema": "are.eval-result/v1", "case_id": case["id"], "fixture_tree_sha256": case["fixture"]["tree_sha256"]}
+    result_tag = "are.eval-result/" + case["schema"].rsplit("/", 1)[-1]
+    result_schema = RESULT_SCHEMAS[result_tag]
+    base = {"schema": result_tag, "case_id": case["id"], "fixture_tree_sha256": case["fixture"]["tree_sha256"]}
     if arm == "D":
         if transcript_path is not None or manifest_path is not None:
             return ["evaluation: arm-d-takes-no-input at arm"], None
         run = {"arm": "D", "evidence_class": "static", "outcome": "NOT_APPLICABLE", "reason": "No planner exists yet, so arm D is not applicable."}
         return [], {**base, "runs": [run]}
+    if case["schema"] == "are.eval-case/v2" and case["team"]["agent_count"] != 1:
+        return ["evaluation: grade-team-unsupported at case"], None  # a transcript describes one agent
     if transcript_path is None:
         return ["evaluation: transcript-missing at transcript"], None
     try:
@@ -527,14 +595,14 @@ def run_grade(root: Path, case_path: Path, arm: str, transcript_path: Path | Non
             manifest = read_json(manifest_path)
         except ValueError:
             return ["evaluation: manifest-unparseable at manifest"], None
-        if schema_errors(manifest, schemas, "eval-result.v1.json", "manifest") or not valid_timestamp(manifest.get("timestamp")):
+        if schema_errors(manifest, schemas, result_schema, "manifest") or not valid_timestamp(manifest.get("timestamp")):
             return ["evaluation: manifest-invalid at manifest"], None
         assert isinstance(manifest, dict)
         if manifest["transcript_sha256"] != sha256_bytes(data):
             return ["evaluation: manifest-hash-mismatch at manifest"], None
     assert isinstance(transcript, dict)
     result = {**base, "runs": [build_run(case, transcript, arm, manifest)]}
-    if schema_errors(result, schemas, "eval-result.v1.json"):
+    if schema_errors(result, schemas, result_schema):
         raise EnvError("the runner produced a result that does not match its own schema")
     return [], result
 
