@@ -1,0 +1,389 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workspace-case.v1.json",
+  "title": "ARE workspace evaluation case",
+  "description": "One task over one pinned multi-crate workspace for the case families of docs/evaluation/coverage-matrix.md. The oracle is a list of answers, each pointing at an entry of the workspace's `oracle/spec.json` by `ref` and naming the `field` and expected `value` there; the runner checks that the case and the spec agree (a later step), so the oracle is derived from the spec and never restated in prose. A case is static evidence: it says what a correct answer is, not that any agent produced it, and no run is graded against it until a transcript format for workspace claims exists. `family` says which matrix family the case tests and is not evidence that the family is covered. `staged` lists files an agent may be given besides `workspace/`; they must lie under `staged/` and never under `oracle/`. The arms, controls, holdout, team, primary metric, trade-off statement, minimum repetitions and hardware class follow eval-case v2 (a test asserts the copies equal it). JSON Schema cannot compare fields, so these are reader-side rules and never schema errors: `concurrency` must not exceed `agent_count`; every `ref` must exist in the workspace spec and its `field` must hold the stated `value`; a result's `repetitions` must be at least `minimum_repetitions` before it supports a claim; comparisons are valid only within one hardware class.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "title",
+    "family",
+    "shape",
+    "workspace",
+    "prompt",
+    "oracle",
+    "arms",
+    "controls",
+    "holdout",
+    "team",
+    "primary_metric",
+    "minimum_repetitions",
+    "hardware_class"
+  ],
+  "properties": {
+    "schema": {
+      "const": "are.workspace-case/v1"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,62}$(?![\\s\\S])"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "\\S"
+    },
+    "family": {
+      "description": "Number of the coverage-matrix family this case tests.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 13
+    },
+    "shape": {
+      "description": "Whether the case is the positive or the negative shape of its family.",
+      "enum": [
+        "positive",
+        "negative"
+      ]
+    },
+    "workspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "tree_sha256"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^[a-z0-9][a-z0-9-]*$(?![\\s\\S])"
+        },
+        "tree_sha256": {
+          "$ref": "common.v1.json#/$defs/sha256"
+        }
+      }
+    },
+    "prompt": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000,
+      "pattern": "\\S"
+    },
+    "oracle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "answers",
+        "rationale"
+      ],
+      "properties": {
+        "answers": {
+          "description": "Expected facts, each read from the workspace spec. At least one.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "ref",
+              "field",
+              "value"
+            ],
+            "properties": {
+              "ref": {
+                "description": "Id of an entry in the workspace spec.",
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$(?![\\s\\S])"
+              },
+              "field": {
+                "description": "Field of that entry.",
+                "type": "string",
+                "maxLength": 64,
+                "pattern": "^[a-z][a-z0-9_]*$(?![\\s\\S])"
+              },
+              "value": {
+                "description": "Expected value: a string, boolean, integer or array of strings; never null.",
+                "not": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "pattern": "\\S"
+        }
+      }
+    },
+    "staged": {
+      "description": "Files under `staged/` an agent may be given besides `workspace/`.",
+      "type": "array",
+      "maxItems": 50,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "maxLength": 200,
+        "pattern": "^staged/(?!.*\\.\\.)[A-Za-z0-9._/-]+$(?![\\s\\S])"
+      }
+    },
+    "arms": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "A",
+        "B",
+        "C"
+      ],
+      "properties": {
+        "A": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "description",
+            "skill"
+          ],
+          "properties": {
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "pattern": "\\S"
+            },
+            "skill": {
+              "type": "null"
+            }
+          }
+        },
+        "B": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "description",
+            "skill"
+          ],
+          "properties": {
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "pattern": "\\S"
+            },
+            "skill": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100,
+              "pattern": "\\S"
+            }
+          }
+        },
+        "C": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "description",
+            "skill"
+          ],
+          "properties": {
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "pattern": "\\S"
+            },
+            "skill": {
+              "const": "rust-engineering"
+            }
+          }
+        },
+        "D": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "description",
+            "status"
+          ],
+          "properties": {
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "pattern": "\\S"
+            },
+            "status": {
+              "const": "NOT_APPLICABLE"
+            }
+          }
+        }
+      }
+    },
+    "controls": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_tokens",
+        "max_tool_calls",
+        "max_wall_seconds",
+        "repetitions",
+        "independent_scorers"
+      ],
+      "properties": {
+        "max_tokens": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_tool_calls": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_wall_seconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "repetitions": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "independent_scorers": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "holdout": {
+      "type": "boolean"
+    },
+    "team": {
+      "description": "The team under test. `isolated_per_agent` gives each agent its own empty target directory (the default of the arms runbook); `shared_unmanaged` and `shared_coordinated` name the shared-target variants, which a case uses only to measure them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agent_count",
+        "concurrency",
+        "target_dir_policy"
+      ],
+      "properties": {
+        "agent_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
+        },
+        "target_dir_policy": {
+          "enum": [
+            "isolated_per_agent",
+            "shared_unmanaged",
+            "shared_coordinated"
+          ]
+        }
+      },
+      "if": {
+        "properties": {
+          "agent_count": {
+            "const": 1
+          }
+        },
+        "required": [
+          "agent_count"
+        ]
+      },
+      "then": {
+        "properties": {
+          "concurrency": {
+            "const": 1
+          }
+        }
+      }
+    },
+    "primary_metric": {
+      "description": "The metric the case treats as decisive, or `none` when the case reports a trade-off and says so in `tradeoff_statement`.",
+      "enum": [
+        "verified_tasks_completed",
+        "elapsed_seconds",
+        "queue_wait_seconds",
+        "total_build_cpu_seconds",
+        "aggregate_peak_memory_bytes",
+        "disk_size_bytes",
+        "disk_write_bytes",
+        "duplicate_compilation_count",
+        "cache_hit",
+        "regression",
+        "stale_evidence_reuse",
+        "lock_contention",
+        "human_interventions",
+        "task_success",
+        "root_cause",
+        "false_pass",
+        "security",
+        "unnecessary_changes",
+        "tokens",
+        "tool_calls",
+        "build_cpu_seconds",
+        "disk_bytes",
+        "wall_seconds",
+        "none"
+      ]
+    },
+    "tradeoff_statement": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "pattern": "\\S"
+    },
+    "minimum_repetitions": {
+      "description": "Repetitions a result needs before it may support a claim, fixed before any run.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000
+    },
+    "hardware_class": {
+      "description": "Opaque label of the hardware and limits a comparison is valid within.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100,
+      "pattern": "^(?!.*[\\u0000-\\u001f]).*\\S.*$"
+    },
+    "extensions": {
+      "type": "object"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "primary_metric": {
+            "const": "none"
+          }
+        },
+        "required": [
+          "primary_metric"
+        ]
+      },
+      "then": {
+        "required": [
+          "tradeoff_statement"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "tradeoff_statement"
+          ]
+        }
+      }
+    }
+  ]
+}
