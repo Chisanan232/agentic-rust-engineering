@@ -1,0 +1,29 @@
+{
+  "schema": "are.invalidation/v1",
+  "invalidation_id": "i-1",
+  "agent_id": "agent-a",
+  "cause": "source_changed",
+  "source": {
+    "before": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "after": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "scope": {
+    "packages": [
+      "core",
+      "util"
+    ],
+    "paths": [
+      "crates/core/**"
+    ],
+    "excludes": [
+      "crates/core/tests/**"
+    ]
+  },
+  "items": [
+    {
+      "kind": "verification_receipt",
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    }
+  ],
+  "created_at": "2026-01-01T00:00:00Z"
+}

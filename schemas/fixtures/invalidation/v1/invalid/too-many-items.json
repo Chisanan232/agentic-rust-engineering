@@ -1,0 +1,822 @@
+{
+  "schema": "are.invalidation/v1",
+  "invalidation_id": "i-1",
+  "agent_id": "agent-a",
+  "cause": "source_changed",
+  "source": {
+    "before": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "after": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "scope": {
+    "packages": [
+      "core"
+    ]
+  },
+  "items": [
+    {
+      "kind": "handoff",
+      "id": "h-0"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-1"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-2"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-3"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-4"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-5"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-6"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-7"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-8"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-9"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-10"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-11"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-12"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-13"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-14"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-15"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-16"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-17"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-18"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-19"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-20"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-21"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-22"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-23"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-24"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-25"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-26"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-27"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-28"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-29"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-30"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-31"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-32"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-33"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-34"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-35"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-36"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-37"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-38"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-39"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-40"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-41"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-42"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-43"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-44"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-45"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-46"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-47"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-48"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-49"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-50"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-51"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-52"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-53"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-54"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-55"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-56"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-57"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-58"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-59"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-60"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-61"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-62"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-63"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-64"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-65"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-66"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-67"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-68"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-69"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-70"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-71"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-72"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-73"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-74"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-75"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-76"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-77"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-78"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-79"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-80"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-81"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-82"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-83"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-84"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-85"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-86"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-87"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-88"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-89"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-90"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-91"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-92"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-93"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-94"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-95"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-96"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-97"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-98"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-99"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-100"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-101"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-102"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-103"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-104"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-105"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-106"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-107"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-108"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-109"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-110"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-111"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-112"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-113"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-114"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-115"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-116"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-117"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-118"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-119"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-120"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-121"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-122"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-123"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-124"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-125"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-126"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-127"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-128"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-129"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-130"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-131"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-132"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-133"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-134"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-135"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-136"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-137"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-138"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-139"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-140"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-141"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-142"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-143"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-144"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-145"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-146"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-147"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-148"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-149"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-150"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-151"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-152"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-153"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-154"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-155"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-156"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-157"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-158"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-159"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-160"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-161"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-162"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-163"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-164"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-165"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-166"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-167"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-168"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-169"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-170"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-171"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-172"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-173"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-174"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-175"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-176"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-177"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-178"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-179"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-180"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-181"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-182"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-183"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-184"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-185"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-186"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-187"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-188"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-189"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-190"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-191"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-192"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-193"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-194"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-195"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-196"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-197"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-198"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-199"
+    },
+    {
+      "kind": "handoff",
+      "id": "h-200"
+    }
+  ],
+  "created_at": "2026-01-01T00:00:00Z"
+}
