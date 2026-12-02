@@ -3,7 +3,8 @@
 Status: the format exists, nothing is collected. The `eval-result` v1 schema (ADR 0006)
 records five rates and five resource measures per graded run. `schemas/eval-result.v2.json`
 extends it with the team size, the repetition count and every metric below, but the
-offline runner reads only v1 and no collector has been run, so no metric has a value.
+offline runner validates v2 results but can derive none of these metrics from a transcript (a real
+run may claim only `not_measured`) and no collector has been run, so no metric has a value.
 Every one is `not_measured`, never zero.
 
 Why these exist: the fastest single Cargo build is not assumed to give the best

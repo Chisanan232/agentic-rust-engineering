@@ -18,8 +18,10 @@ Anything not in this table is identical across arms: model, agent count, concurr
 task text, hardware, toolchain, workspace copy procedure, network and registry state
 (offline or the same pinned mirror), time and token limits, and the starting commit.
 The agent count, concurrency, target directory policy, primary metric, minimum repetitions
-and hardware class are fields of an `are.eval-case/v2` case. The runner reads only v1 today,
-so for a v1 case they are written in the run record before the run starts.
+and hardware class are fields of an `are.eval-case/v2` case. For a v1 case
+they are written in the run record before the run starts. The runner checks v2 cases
+and results but grades only a single-agent case, and refuses a case whose fixture path is a
+workspace until workspace tasks can be graded.
 
 ## Before a run
 
