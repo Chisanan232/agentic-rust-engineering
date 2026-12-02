@@ -1,4 +1,4 @@
-"""Runner behaviour for eval-case v2 and eval-result v2 (HORO-2844), using throwaway roots.
+"""Runner behaviour for eval-case v2 and eval-result v2, using throwaway roots.
 
 Reuses the builders of test_are_eval.RunnerTest by composition so its own tests do not run twice.
 """
