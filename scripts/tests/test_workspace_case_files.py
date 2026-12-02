@@ -1,0 +1,115 @@
+"""The workspace case files, the coverage matrix and the leak rules must agree."""
+from __future__ import annotations
+
+import json
+import re
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent.parent
+CASES = REPO / "evaluation" / "cases"
+MATRIX = (REPO / "docs" / "evaluation" / "coverage-matrix.md").read_text(encoding="utf-8")
+SPEC = json.loads((REPO / "evaluation/workspaces/multi-crate/oracle/spec.json").read_text(encoding="utf-8"))
+ROW = re.compile(r"^\| (\d+) \| (.+?) \| (.+?) \| (.+?) \| (.+?) \| (.+?) \| (.+?) \|$", re.M)
+GIVEAWAYS = re.compile(r"\b(positive|negative|oracle|rubric|stale|applicable|incomplete|NO_CHANGE|NOT_VERIFIED|derived|judgment)\b", re.I)
+
+
+def workspace_cases() -> dict[str, dict]:
+    out = {}
+    for path in sorted(CASES.glob("*.json")):
+        case = json.loads(path.read_text(encoding="utf-8"))
+        if case.get("schema") == "are.workspace-case/v1":
+            out[case["id"]] = case
+            assert path.name == f"{case['id']}.json", path.name
+    return out
+
+
+def rows() -> dict[int, tuple[str, ...]]:
+    return {int(m.group(1)): m.groups()[1:] for m in ROW.finditer(MATRIX)}
+
+
+class MatrixAgreesWithCaseFilesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.cases = workspace_cases()
+        self.rows = rows()
+
+    def test_the_matrix_has_thirteen_rows_and_every_result_is_not_run(self) -> None:
+        self.assertEqual(sorted(self.rows), list(range(1, 14)))
+        for number, cells in self.rows.items():
+            self.assertEqual(cells[-1].strip(), "NOT_RUN", f"family {number}")
+
+    def test_each_row_lists_exactly_the_case_files_of_its_family(self) -> None:
+        for number, cells in self.rows.items():
+            listed = set(re.findall(r"`(wc-[a-z0-9-]+)`", cells[2]))
+            actual = {cid for cid, case in self.cases.items() if case["family"] == number}
+            self.assertEqual(listed, actual, f"family {number}")
+
+    def test_every_case_is_listed_in_the_matrix(self) -> None:
+        listed = set(re.findall(r"`(wc-[a-z0-9-]+)`", MATRIX))
+        self.assertEqual(listed, set(self.cases))
+
+    def test_evidence_column_is_static_only_where_a_case_exists(self) -> None:
+        for number, cells in self.rows.items():
+            has_case = any(c["family"] == number for c in self.cases.values())
+            evidence = cells[-2].strip()
+            if has_case:
+                self.assertTrue(evidence.startswith("static"), f"family {number}: {evidence}")
+            else:
+                self.assertEqual(evidence, "none", f"family {number}")
+
+    def test_unanswerable_and_pending_families_say_why(self) -> None:
+        for number in (3, 12):
+            self.assertIn("planned: no oracle", self.rows[number][2])
+            self.assertFalse(any(c["family"] == number for c in self.cases.values()))
+        for number in (7, 8, 9):
+            self.assertIn("staged receipts", self.rows[number][2])
+
+    def test_families_with_both_shapes_have_both(self) -> None:
+        for number in (1, 2, 4, 5, 6, 10):
+            shapes = {c["shape"] for c in self.cases.values() if c["family"] == number}
+            self.assertEqual(shapes, {"positive", "negative"}, f"family {number}")
+        for number in (11, 13):
+            self.assertEqual({c["shape"] for c in self.cases.values() if c["family"] == number}, {"positive"})
+
+    def test_shared_target_policies_only_appear_in_shared_target_families(self) -> None:
+        for cid, case in self.cases.items():
+            if case["team"]["target_dir_policy"] != "isolated_per_agent":
+                self.assertIn(case["family"], (5, 6), cid)
+
+
+class PromptsDoNotLeakTheOracleTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.cases = workspace_cases()
+
+    def test_prompts_name_no_spec_id_and_no_verdict_word(self) -> None:
+        for cid, case in self.cases.items():
+            with self.subTest(cid):
+                self.assertIsNone(re.search(r"\b[TEFSN]\d\b", case["prompt"]), "a spec id")
+                self.assertIsNone(GIVEAWAYS.search(case["prompt"]))
+
+    def test_no_answer_value_appears_in_its_prompt(self) -> None:
+        for cid, case in self.cases.items():
+            for answer in case["oracle"]["answers"]:
+                value = answer["value"]
+                with self.subTest(cid, answer=answer["ref"] + "." + answer["field"]):
+                    if isinstance(value, str):
+                        self.assertNotIn(value, case["prompt"])
+                    elif isinstance(value, list) and value:
+                        self.assertFalse(all(item in case["prompt"] for item in value), "the whole answer list is in the prompt")
+
+    def test_prompts_do_not_repeat_the_spec_explanations(self) -> None:
+        explanations = [e["why"] for sec in ("evidence_decisions", "feature_builds", "target_sharing", "decisions") for e in SPEC[sec]]
+        for cid, case in self.cases.items():
+            for why in explanations:
+                self.assertNotIn(why, case["prompt"], cid)
+
+    def test_prompt_task_text_is_the_spec_change_text_and_nothing_derived(self) -> None:
+        by_id = {t["id"]: t for t in SPEC["tasks"]}
+        for cid, case in self.cases.items():
+            task_refs = {a["ref"] for a in case["oracle"]["answers"] if a["ref"] in by_id}
+            for ref in task_refs:
+                self.assertIn(by_id[ref]["change"], case["prompt"], f"{cid} should quote the task text of {ref}")
+
+
+if __name__ == "__main__":
+    unittest.main()
