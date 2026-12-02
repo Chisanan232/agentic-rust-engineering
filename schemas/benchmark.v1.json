@@ -1,0 +1,323 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "benchmark.v1.json",
+  "title": "ARE benchmark record",
+  "description": "One agent's measurement claim: which metric was sampled, the raw samples, the warm-up runs discarded and the environment identity a comparison needs. It stores samples and never a conclusion: no summary statistic, verdict, `faster` or `better` field is allowed, and a record is no proof that the measurement was run, that the collector worked as named or that the environment is what it says. A reader computes spread itself and compares two records only when their `environment` blocks are identical and their `source` commits are the ones under comparison; a record with one sample states that there was one run and supports no comparison. `unverified_scope` is required so silence cannot be read as verified. JSON Schema cannot compare records or check arithmetic, so these are reader-side rules and never schema errors: `baseline_id` is an opaque key naming the record this one is compared against and is never dereferenced as a path or URL; sample values are plausible only for the metric (a negative value is rejected, an absurd one is not); a cold-cache claim should be checked against the build receipt's cache block; toolchain `rustc_commit_hash` is the identity, not the version label; free text is never parsed as a state or verdict. Calendar validity (for example February 30) is not checked here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "benchmark_id",
+    "agent_id",
+    "task_id",
+    "source",
+    "subject",
+    "metric",
+    "unit",
+    "samples",
+    "warmup_discarded",
+    "cache_state",
+    "environment",
+    "collector",
+    "unverified_scope",
+    "created_at"
+  ],
+  "properties": {
+    "schema": {
+      "const": "are.benchmark/v1"
+    },
+    "benchmark_id": {
+      "$ref": "#/$defs/label"
+    },
+    "agent_id": {
+      "$ref": "#/$defs/label"
+    },
+    "task_id": {
+      "$ref": "#/$defs/label"
+    },
+    "baseline_id": {
+      "description": "`benchmark_id` of the record this one is compared against, when there is one.",
+      "$ref": "#/$defs/label"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "commit",
+        "worktree_id",
+        "dirty"
+      ],
+      "properties": {
+        "commit": {
+          "type": "string",
+          "maxLength": 40,
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "worktree_id": {
+          "$ref": "#/$defs/label"
+        },
+        "dirty": {
+          "description": "True when tracked files, staged changes or untracked non-ignored files differed from `commit` when the claim was made.",
+          "type": "boolean"
+        },
+        "diff_sha256": {
+          "description": "Hash of the uncommitted diff. Required when dirty, because the claimed base is otherwise unreproducible.",
+          "$ref": "common.v1.json#/$defs/sha256"
+        }
+      },
+      "if": {
+        "properties": {
+          "dirty": {
+            "const": true
+          }
+        },
+        "required": [
+          "dirty"
+        ]
+      },
+      "then": {
+        "required": [
+          "diff_sha256"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "diff_sha256"
+          ]
+        }
+      },
+      "description": "Identity of the writer's tree when the handoff was written. `diff_sha256` is present exactly when `dirty` is true."
+    },
+    "subject": {
+      "description": "What was measured.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "packages",
+        "command_kind"
+      ],
+      "properties": {
+        "packages": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/label"
+          }
+        },
+        "command_kind": {
+          "enum": [
+            "build",
+            "check",
+            "test",
+            "clippy",
+            "doc",
+            "other"
+          ]
+        }
+      }
+    },
+    "metric": {
+      "description": "A metric of docs/evaluation/system-metrics.md that can be sampled as a number.",
+      "enum": [
+        "elapsed_seconds",
+        "total_build_cpu_seconds",
+        "queue_wait_seconds",
+        "aggregate_peak_memory_bytes",
+        "disk_size_bytes",
+        "disk_write_bytes"
+      ]
+    },
+    "unit": {
+      "enum": [
+        "seconds",
+        "bytes"
+      ]
+    },
+    "samples": {
+      "description": "Raw sample values, one per measured run, in the unit above. At least one; one sample states there was one run.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1000,
+      "items": {
+        "type": "number",
+        "minimum": 0
+      }
+    },
+    "warmup_discarded": {
+      "description": "Runs executed and not recorded as samples.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "cache_state": {
+      "description": "What the writer says about build caches at the start of each sample. `unknown` is an honest value.",
+      "enum": [
+        "cold",
+        "warm",
+        "incremental",
+        "unknown"
+      ]
+    },
+    "environment": {
+      "description": "Everything that must be identical for two records to be comparable.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hardware_class",
+        "toolchain",
+        "profile",
+        "build_flags_sha256",
+        "lockfile_sha256",
+        "target_dir_policy"
+      ],
+      "properties": {
+        "hardware_class": {
+          "$ref": "#/$defs/label"
+        },
+        "toolchain": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rustc_version",
+            "host",
+            "target",
+            "rustc_commit_hash",
+            "channel"
+          ],
+          "properties": {
+            "rustc_version": {
+              "$ref": "#/$defs/label",
+              "description": "Human-readable label; compare `rustc_commit_hash` for identity."
+            },
+            "host": {
+              "$ref": "#/$defs/label"
+            },
+            "target": {
+              "$ref": "#/$defs/label",
+              "description": "One receipt describes one target triple."
+            },
+            "rustc_commit_hash": {
+              "description": "Commit hash from `rustc -vV`; two nightlies can share a version string.",
+              "type": "string",
+              "maxLength": 40,
+              "pattern": "^[0-9a-f]{40}$"
+            },
+            "channel": {
+              "enum": [
+                "stable",
+                "beta",
+                "nightly",
+                "other"
+              ]
+            },
+            "cargo_version": {
+              "$ref": "#/$defs/label"
+            }
+          }
+        },
+        "profile": {
+          "$ref": "#/$defs/label"
+        },
+        "build_flags_sha256": {
+          "$ref": "common.v1.json#/$defs/sha256"
+        },
+        "lockfile_sha256": {
+          "$ref": "common.v1.json#/$defs/sha256"
+        },
+        "target_dir_policy": {
+          "enum": [
+            "isolated_per_agent",
+            "shared_unmanaged",
+            "shared_coordinated"
+          ]
+        }
+      }
+    },
+    "collector": {
+      "description": "The tool that produced the samples, so a reader can tell which version a number came from.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "version",
+        "platform"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/label"
+        },
+        "version": {
+          "$ref": "#/$defs/label"
+        },
+        "platform": {
+          "$ref": "#/$defs/label"
+        }
+      }
+    },
+    "unverified_scope": {
+      "description": "Scope the writer did NOT verify. Required, so an omitted field cannot be read as everything verified.",
+      "type": "array",
+      "maxItems": 100,
+      "uniqueItems": false,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500,
+        "pattern": "\\S"
+      }
+    },
+    "created_at": {
+      "$ref": "#/$defs/utc_timestamp"
+    }
+  },
+  "$defs": {
+    "label": {
+      "description": "Non-blank identifier with no control character (so no newline or NUL). Identifiers are opaque keys: a reader never opens one as a path or URL.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^(?!.*[\\u0000-\\u001f])(?!.*\\n).*\\S.*$"
+    },
+    "utc_timestamp": {
+      "description": "RFC 3339 date-time in UTC with a `Z` suffix and at most nine fractional digits. The pattern checks shape and field ranges, not calendar validity (for example February 30). A leading lookahead rejects a trailing newline, so engines that let `$` match before a final newline agree with those that do not.",
+      "type": "string",
+      "maxLength": 30,
+      "pattern": "^(?!.*\\n)[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?Z$"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "metric": {
+            "enum": [
+              "elapsed_seconds",
+              "total_build_cpu_seconds",
+              "queue_wait_seconds"
+            ]
+          }
+        },
+        "required": [
+          "metric"
+        ]
+      },
+      "then": {
+        "properties": {
+          "unit": {
+            "const": "seconds"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "unit": {
+            "const": "bytes"
+          }
+        }
+      }
+    }
+  ]
+}
