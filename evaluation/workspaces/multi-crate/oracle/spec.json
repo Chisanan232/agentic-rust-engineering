@@ -26,7 +26,8 @@
       "impacted": ["kv-core", "kv-util", "kv-gen", "kv-app"],
       "minimal_verification": ["kv-core", "kv-util", "kv-gen", "kv-app"],
       "depends_on": [],
-      "independent_of": ["T2", "T3"]
+      "independent_of": ["T2", "T3"],
+      "basis": "derived"
     },
     {
       "id": "T2",
@@ -35,7 +36,8 @@
       "impacted": ["kv-tables", "kv-app"],
       "minimal_verification": ["kv-tables", "kv-app"],
       "depends_on": [],
-      "independent_of": ["T1", "T3", "T4", "T6"]
+      "independent_of": ["T1", "T3", "T4", "T6"],
+      "basis": "derived"
     },
     {
       "id": "T3",
@@ -44,7 +46,8 @@
       "impacted": ["kv-macros", "kv-app"],
       "minimal_verification": ["kv-macros", "kv-app"],
       "depends_on": [],
-      "independent_of": ["T1", "T2", "T4", "T6"]
+      "independent_of": ["T1", "T2", "T4", "T6"],
+      "basis": "derived"
     },
     {
       "id": "T4",
@@ -53,7 +56,8 @@
       "impacted": ["kv-gen", "kv-app"],
       "minimal_verification": ["kv-gen", "kv-app"],
       "depends_on": [],
-      "independent_of": ["T2", "T3"]
+      "independent_of": ["T2", "T3"],
+      "basis": "derived"
     },
     {
       "id": "T5",
@@ -72,6 +76,7 @@
       "touches": ["kv-core"],
       "impacted": ["kv-core", "kv-util", "kv-gen", "kv-app"],
       "minimal_verification": ["kv-core", "kv-util", "kv-gen", "kv-app"],
+      "guard_package": "kv-util",
       "guard": {
         "package": "kv-util",
         "test": "tests::digest_of_known_records_is_stable",
@@ -159,6 +164,16 @@
       "correct": "NOT_VERIFIED",
       "why": "Identity is equal, but waiting time and disk use were not measured, so sharing is not shown safe.",
       "basis": {"identity_same": "derived", "correct": "derived"}
+    }
+  ],
+  "team_pairs": [
+    {
+      "id": "P1",
+      "tasks": ["T2", "T3"],
+      "independent": true,
+      "shared_downstream": ["kv-app"],
+      "why": "The two tasks touch crates that neither depends on, so neither change needs the other first; both rebuild only kv-app in common.",
+      "basis": "derived"
     }
   ],
   "decisions": [

@@ -6,9 +6,9 @@
   "shape": "positive",
   "workspace": {
     "name": "multi-crate",
-    "tree_sha256": "dc4c3e5abd9319d80b7b29382b9bfcd9c0af58f77890bf06f8dc1d1f315f9d76"
+    "tree_sha256": "bccecd69c95ae0a7fd2c3531c568bf3db7273c20129bfeba6aa556006a8c79cc"
   },
-  "prompt": "Two agents will write one shared target directory with the same toolchain, build flags and lockfile: one runs `cargo build -p kv-core` and the other runs `cargo build -p kv-gen`. Is sharing that directory justified? Report the verification state of the claim that it is safe.",
+  "prompt": "Two agents will write one shared target directory with the same toolchain, build flags and lockfile: one runs `cargo build -p kv-core` and the other runs `cargo build -p kv-gen`. Answer two things: (1) do the two builds resolve the same features of kv-core (yes or no); (2) report the verification state of the claim that sharing this directory is safe, as one of PASS, FAIL, NOT_VERIFIED or ERROR.",
   "oracle": {
     "answers": [
       {

@@ -11,7 +11,9 @@ CASES = REPO / "evaluation" / "cases"
 MATRIX = (REPO / "docs" / "evaluation" / "coverage-matrix.md").read_text(encoding="utf-8")
 SPEC = json.loads((REPO / "evaluation/workspaces/multi-crate/oracle/spec.json").read_text(encoding="utf-8"))
 ROW = re.compile(r"^\| (\d+) \| (.+?) \| (.+?) \| (.+?) \| (.+?) \| (.+?) \| (.+?) \|$", re.M)
-GIVEAWAYS = re.compile(r"\b(positive|negative|oracle|rubric|stale|applicable|incomplete|NO_CHANGE|NOT_VERIFIED|derived|judgment)\b", re.I)
+GIVEAWAYS = re.compile(r"\b(positive|negative|oracle|rubric|stale|applicable|incomplete|derived|judgment)\b", re.I)
+# A prompt may name the full set of allowed answers; it may never name just the right one.
+VOCABULARIES = ({"PASS", "FAIL", "NOT_VERIFIED", "ERROR", "NOT_RUN", "EMPTY_SELECTION"}, {"CHANGE", "NO_CHANGE"})
 
 
 def workspace_cases() -> dict[str, dict]:
@@ -65,9 +67,14 @@ class MatrixAgreesWithCaseFilesTest(unittest.TestCase):
             self.assertIn("staged receipts", self.rows[number][2])
 
     def test_families_with_both_shapes_have_both(self) -> None:
-        for number in (1, 2, 4, 5, 6, 10):
+        for number in (1, 2, 4, 6, 10):
             shapes = {c["shape"] for c in self.cases.values() if c["family"] == number}
             self.assertEqual(shapes, {"positive", "negative"}, f"family {number}")
+        # Family 5 differs by the team's target-directory policy, not by the answer: both cases are positive.
+        five = {cid: c for cid, c in self.cases.items() if c["family"] == 5}
+        self.assertEqual({c["team"]["target_dir_policy"] for c in five.values()}, {"isolated_per_agent", "shared_unmanaged"})
+        self.assertEqual({c["shape"] for c in five.values()}, {"positive"})
+        self.assertEqual({json.dumps(c["oracle"]["answers"], sort_keys=True) for c in five.values()}.__len__(), 1)
         for number in (11, 13):
             self.assertEqual({c["shape"] for c in self.cases.values() if c["family"] == number}, {"positive"})
 
@@ -109,7 +116,14 @@ class PromptsDoNotLeakTheOracleTest(unittest.TestCase):
                 value = answer["value"]
                 with self.subTest(cid, answer=answer["ref"] + "." + answer["field"]):
                     if isinstance(value, str):
-                        self.assertNotIn(value, case["prompt"])
+                        vocabulary = next((v for v in VOCABULARIES if value in v), None)
+                        if vocabulary is None:
+                            self.assertNotIn(value, case["prompt"])
+                        else:  # naming the answer is fine only inside the full list of allowed answers
+                            named = {w for w in vocabulary if re.search(rf"\b{w}\b", case["prompt"])}
+                            self.assertIn(named, (set(), vocabulary - {"NOT_RUN", "EMPTY_SELECTION"}, vocabulary), f"{cid} names a partial vocabulary {named}")
+                            if value in named:
+                                self.assertGreaterEqual(len(named), 2)
                     elif isinstance(value, list) and value:
                         self.assertFalse(all(item in case["prompt"] for item in value), "the whole answer list is in the prompt")
 

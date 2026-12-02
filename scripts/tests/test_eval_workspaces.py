@@ -251,7 +251,7 @@ class OracleSpecTest(unittest.TestCase):
         self.assertEqual({e["correct"] for e in self.spec["evidence_decisions"]}, {"APPLICABLE", "STALE", "INCOMPLETE"})
 
     # ---- sections added for the case families (feature builds, target sharing, decisions, root manifest)
-    SECTIONS = ("tasks", "evidence_decisions", "feature_builds", "target_sharing", "decisions")
+    SECTIONS = ("tasks", "evidence_decisions", "feature_builds", "target_sharing", "team_pairs", "decisions")
 
     def test_ids_are_unique_across_every_section_so_a_case_can_point_at_one(self) -> None:
         ids = [e["id"] for section in self.SECTIONS for e in self.spec[section]]
@@ -267,7 +267,7 @@ class OracleSpecTest(unittest.TestCase):
                     continue
                 for value in (basis.values() if isinstance(basis, dict) else [basis]):
                     self.assertIn(value, legend, e["id"])
-        for e in self.spec["feature_builds"] + self.spec["target_sharing"] + self.spec["decisions"]:
+        for e in self.spec["tasks"] + self.spec["feature_builds"] + self.spec["target_sharing"] + self.spec["team_pairs"] + self.spec["decisions"]:
             self.assertIn("basis", e, f"{e['id']} must say what its answer rests on")
 
     def test_a_root_manifest_change_reaches_every_member_that_inherits_from_it(self) -> None:
@@ -358,6 +358,24 @@ class OracleSpecTest(unittest.TestCase):
         core = tomllib.loads((self.dir / "workspace/crates/kv-core/Cargo.toml").read_text())
         self.assertIn("checksum", core["features"])
         self.assertEqual([p for p, deps in self.raw.items() if "checksum" in deps.get("kv-core", {}).get("features", [])], ["kv-util"])
+
+    def test_team_pairs_follow_from_the_task_relations_and_impact(self) -> None:
+        by_id = {t["id"]: t for t in self.spec["tasks"]}
+        for pair in self.spec["team_pairs"]:
+            with self.subTest(pair["id"]):
+                a, b = (by_id[t] for t in pair["tasks"])
+                independent = not (set(a["touches"]) & closure(self.graph, set(b["touches"]))
+                                   or set(b["touches"]) & closure(self.graph, set(a["touches"])))
+                self.assertEqual(pair["independent"], independent)
+                self.assertEqual(pair["independent"], b["id"] in a["independent_of"] and a["id"] in b["independent_of"])
+                self.assertEqual(pair["shared_downstream"], sorted(set(a["impacted"]) & set(b["impacted"])))
+                self.assertEqual(pair["basis"], "derived")
+
+    def test_the_guard_package_is_the_only_one_that_turns_the_checksum_feature_on(self) -> None:
+        t6 = next(t for t in self.spec["tasks"] if t["id"] == "T6")
+        enabling = [p for p, deps in self.raw.items() if "checksum" in deps.get("kv-core", {}).get("features", [])]
+        self.assertEqual([t6["guard_package"]], enabling)
+        self.assertEqual(t6["guard"]["package"], t6["guard_package"])
 
     def test_the_no_change_decision_is_a_labelled_judgment(self) -> None:
         self.assertEqual([d["id"] for d in self.spec["decisions"]], ["N1"])
