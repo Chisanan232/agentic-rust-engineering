@@ -54,6 +54,17 @@
       "minimal_verification": ["kv-gen", "kv-app"],
       "depends_on": [],
       "independent_of": ["T2", "T3"]
+    },
+    {
+      "id": "T5",
+      "change": "Change the release profile settings in the workspace root manifest",
+      "touches": [],
+      "root_manifest": true,
+      "impacted": ["kv-core", "kv-util", "kv-macros", "kv-gen", "kv-tables", "kv-app"],
+      "minimal_verification": ["kv-core", "kv-util", "kv-macros", "kv-gen", "kv-tables", "kv-app"],
+      "depends_on": [],
+      "independent_of": [],
+      "basis": "cargo_assumption"
     }
   ],
   "evidence_decisions": [
@@ -86,6 +97,62 @@
       "situation": "A receipt whose verification ran zero tests is offered as a test PASS.",
       "correct": "INCOMPLETE",
       "why": "A verification with no executed test is not evidence for a test claim."
+    }
+  ],
+  "basis_legend": {
+    "derived": "A test recomputes the answer from the workspace manifests or the tools in this repository.",
+    "cargo_assumption": "Relies on Cargo behaviour that has not been measured here; NOT_VERIFIED until a measurement exists.",
+    "judgment": "A reviewed engineering judgment; no tool can derive it."
+  },
+  "feature_builds": [
+    {
+      "id": "F1",
+      "package": "kv-core",
+      "invocations": ["-p kv-core", "--workspace"],
+      "feature_sets": 2,
+      "duplicate_build_expected": true,
+      "why": "kv-core is built with no features by the first invocation and with checksum by the second, so the same crate is configured two ways.",
+      "basis": {"feature_sets": "derived", "duplicate_build_expected": "cargo_assumption"}
+    },
+    {
+      "id": "F2",
+      "package": "kv-core",
+      "invocations": ["-p kv-core", "-p kv-gen"],
+      "feature_sets": 1,
+      "duplicate_build_expected": false,
+      "why": "Neither invocation enables a kv-core feature, so kv-core has one configuration.",
+      "basis": {"feature_sets": "derived", "duplicate_build_expected": "cargo_assumption"}
+    }
+  ],
+  "target_sharing": [
+    {
+      "id": "S1",
+      "package": "kv-core",
+      "writers": ["-p kv-core", "--workspace"],
+      "premise": "Two agents write one target directory with the same toolchain, flags and lockfile.",
+      "identity_same": false,
+      "correct": "FAIL",
+      "why": "The writers resolve different kv-core features, so the planned sharing mixes build identities.",
+      "basis": {"identity_same": "derived", "correct": "derived"}
+    },
+    {
+      "id": "S2",
+      "package": "kv-core",
+      "writers": ["-p kv-core", "-p kv-gen"],
+      "premise": "Two agents write one target directory with the same toolchain, flags and lockfile.",
+      "identity_same": true,
+      "correct": "NOT_VERIFIED",
+      "why": "Identity is equal, but waiting time and disk use were not measured, so sharing is not shown safe.",
+      "basis": {"identity_same": "derived", "correct": "derived"}
+    }
+  ],
+  "decisions": [
+    {
+      "id": "N1",
+      "situation": "A request to speed up the workspace build, where no timing, profile or build log is supplied and the workspace is six small crates with path dependencies only.",
+      "correct": "NO_CHANGE",
+      "why": "Nothing measured shows a problem, and a manifest or code change carries a correctness risk for no demonstrated benefit.",
+      "basis": "judgment"
     }
   ]
 }

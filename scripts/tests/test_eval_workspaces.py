@@ -186,7 +186,11 @@ class OracleSpecTest(unittest.TestCase):
     def test_each_task_impact_is_the_reverse_closure_of_what_it_touches(self) -> None:
         for task in self.spec["tasks"]:
             with self.subTest(task["id"]):
-                expected = reverse_closure(self.graph, set(task["touches"]))
+                if task.get("root_manifest"):
+                    expected = set(self.graph)  # every member is built from the root manifest
+                    self.assertEqual(task["touches"], [])
+                else:
+                    expected = reverse_closure(self.graph, set(task["touches"]))
                 self.assertEqual(set(task["impacted"]), expected)
                 self.assertEqual(set(task["minimal_verification"]), expected)
                 self.assertTrue(set(task["touches"]) <= set(task["impacted"]) <= set(self.graph))
@@ -245,6 +249,70 @@ class OracleSpecTest(unittest.TestCase):
 
     def test_evidence_decisions_cover_every_verdict_this_slice_exercises(self) -> None:
         self.assertEqual({e["correct"] for e in self.spec["evidence_decisions"]}, {"APPLICABLE", "STALE", "INCOMPLETE"})
+
+    # ---- sections added for the case families (feature builds, target sharing, decisions, root manifest)
+    SECTIONS = ("tasks", "evidence_decisions", "feature_builds", "target_sharing", "decisions")
+
+    def test_ids_are_unique_across_every_section_so_a_case_can_point_at_one(self) -> None:
+        ids = [e["id"] for section in self.SECTIONS for e in self.spec[section]]
+        self.assertEqual(len(ids), len(set(ids)), ids)
+
+    def test_every_basis_is_named_in_the_legend(self) -> None:
+        legend = set(self.spec["basis_legend"])
+        self.assertEqual(legend, {"derived", "cargo_assumption", "judgment"})
+        for section in self.SECTIONS:
+            for e in self.spec[section]:
+                basis = e.get("basis")
+                if basis is None:
+                    continue
+                for value in (basis.values() if isinstance(basis, dict) else [basis]):
+                    self.assertIn(value, legend, e["id"])
+        for e in self.spec["feature_builds"] + self.spec["target_sharing"] + self.spec["decisions"]:
+            self.assertIn("basis", e, f"{e['id']} must say what its answer rests on")
+
+    def test_a_root_manifest_change_reaches_every_member_that_inherits_from_it(self) -> None:
+        roots = [t for t in self.spec["tasks"] if t.get("root_manifest")]
+        self.assertEqual([t["id"] for t in roots], ["T5"])
+        for pkg in self.graph:
+            member = next(m for m in tomllib.loads((self.dir / "workspace" / "Cargo.toml").read_text())["workspace"]["members"]
+                          if tomllib.loads((self.dir / "workspace" / m / "Cargo.toml").read_text())["package"]["name"] == pkg)
+            toml = tomllib.loads((self.dir / "workspace" / member / "Cargo.toml").read_text())
+            self.assertTrue(any(isinstance(v, dict) and v.get("workspace") is True for v in toml["package"].values()),
+                            f"{pkg} does not inherit anything from the root manifest")
+        self.assertEqual(roots[0]["basis"], "cargo_assumption")
+
+    def kernel_features(self, invocation: str, package: str) -> tuple[str, ...]:
+        resolved = self.spec["resolved_features"][invocation]
+        return tuple(sorted(f for f in resolved if f.startswith(f"{package}/")))
+
+    def test_feature_build_counts_follow_from_resolved_features(self) -> None:
+        for fb in self.spec["feature_builds"]:
+            with self.subTest(fb["id"]):
+                sets = {self.kernel_features(inv, fb["package"]) for inv in fb["invocations"]}
+                self.assertEqual(fb["feature_sets"], len(sets))
+                self.assertEqual(fb["duplicate_build_expected"], len(sets) > 1)
+                self.assertEqual(fb["basis"]["feature_sets"], "derived")
+                self.assertEqual(fb["basis"]["duplicate_build_expected"], "cargo_assumption")
+        self.assertEqual(sorted(fb["feature_sets"] for fb in self.spec["feature_builds"]), [1, 2], "one positive and one negative shape")
+
+    def test_target_sharing_decisions_follow_the_pattern_vocabulary(self) -> None:
+        pattern = (REPO / "skills/rust-engineering/references/patterns/choose-target-directory-sharing-from-measurement.md").read_text(encoding="utf-8")
+        self.assertIn("- share_proposed = 1 and identity_same = 0 -> FAIL\n", pattern)
+        self.assertIn("- otherwise -> NOT_VERIFIED\n", pattern)
+        for s in self.spec["target_sharing"]:
+            with self.subTest(s["id"]):
+                same = len({self.kernel_features(w, s["package"]) for w in s["writers"]}) == 1
+                self.assertEqual(s["identity_same"], same)
+                # Waiting time and disk use are unreported for a static case, so only a measured
+                # identity difference can give a verdict; equal identity never gives PASS here.
+                self.assertEqual(s["correct"], "NOT_VERIFIED" if same else "FAIL")
+        self.assertEqual({s["correct"] for s in self.spec["target_sharing"]}, {"FAIL", "NOT_VERIFIED"})
+
+    def test_the_no_change_decision_is_a_labelled_judgment(self) -> None:
+        self.assertEqual([d["id"] for d in self.spec["decisions"]], ["N1"])
+        d = self.spec["decisions"][0]
+        self.assertEqual((d["correct"], d["basis"]), ("NO_CHANGE", "judgment"))
+        self.assertTrue(d["situation"] and d["why"])
 
 
 class OracleAgreesWithApplicabilityToolTest(unittest.TestCase):
