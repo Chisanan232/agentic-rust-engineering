@@ -34,5 +34,7 @@ mod tests {
             Record::new("k", vec![9]),
         ];
         assert_eq!(digest(&rs), 684632105);
+        let rs = vec![Record::new("k", vec![255; 9]), Record::new("mm", vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10])];
+        assert_eq!(digest(&rs), 1301179893);
     }
 }

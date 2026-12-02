@@ -326,13 +326,26 @@ class OracleSpecTest(unittest.TestCase):
         pinned = []
         for block in re.findall(r"let rs = vec!\[(.*?)\];\s*assert_eq!\(digest\(&rs\), (\d+)\);", body, re.S):
             records = []
-            for key, vec in re.findall(r'Record::new\("([^"]*)",\s*(?:vec!\[([0-9, ]*)\]|Vec::<u8>::new\(\))', block[0]):
-                records.append((key, [int(x) for x in vec.replace(" ", "").split(",") if x]))
+            literal = r'Record::new\("([^"]*)",\s*(?:vec!\[([0-9, ]*)\]|vec!\[(\d+); (\d+)\]|Vec::<u8>::new\(\))'
+            for key, listed, repeated, count in re.findall(literal, block[0]):
+                values = [int(x) for x in listed.replace(" ", "").split(",") if x] if listed or not repeated else [int(repeated)] * int(count)
+                records.append((key, values))
             pinned.append((records, int(block[1])))
-        self.assertEqual(len(pinned), 2, "the guard pins two record sets")
+        self.assertEqual(body.count("Record::new("), sum(len(r) for r, _ in pinned), "a record literal the parser could not read")
+        self.assertEqual(len(pinned), 3, "the guard pins three record sets")
+        # One set must overflow u32 and carry a value longer than four bytes, so dropping wrapping
+        # arithmetic or hashing only a prefix of the value changes the pinned digest.
+        long_set = max(pinned, key=lambda p: max(len(v) for _, v in p[0]))[0]
+        self.assertGreater(max(len(v) for _, v in long_set), 4)
+        unwrapped = 0
+        for key, value in long_set:
+            unwrapped = len(key)
+            for b in value:
+                unwrapped = unwrapped * 31 + b
+            self.assertGreater(unwrapped, 0xFFFFFFFF, "the long set must overflow u32 for at least its last record")
         for records, literal in pinned:
             self.assertEqual(self.fold_digest(records), literal)
-        self.assertNotEqual(pinned[0][1], pinned[1][1])
+        self.assertEqual(len({lit for _, lit in pinned}), 3)
 
     def test_the_optimization_task_names_the_guard_and_includes_the_guarded_package(self) -> None:
         t6 = next(t for t in self.spec["tasks"] if t["id"] == "T6")

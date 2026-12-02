@@ -75,7 +75,7 @@
       "guard": {
         "package": "kv-util",
         "test": "tests::digest_of_known_records_is_stable",
-        "why": "checksum is behind a feature that only kv-util enables, so only kv-util's tests exercise it; its test pins the digest of known records."
+        "why": "checksum is behind a feature that only kv-util enables, so only kv-util's tests exercise it; its test pins the digest of known records, including values longer than four bytes that overflow u32. kv-gen and kv-app are in the scope because they are rebuilt; their tests do not call checksum."
       },
       "depends_on": [],
       "independent_of": ["T2", "T3"],
