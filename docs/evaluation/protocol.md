@@ -43,6 +43,16 @@ The runner reads both versions. For a v2 case it grades a single-agent team from
 transcript and records every system metric as `not_measured`; a real run that claims a
 measured metric, a second agent or repetition is a finding, because a transcript cannot back it.
 
+## Workspace cases
+
+A case over a multi-crate workspace is an `are.workspace-case/v1` file (`schemas/workspace-case.v1.json`).
+Its oracle is not one claimed state. It is a list of answers, each naming an entry of the
+workspace's `oracle/spec.json` and the value that entry must hold, so the expected answer
+is read from the spec and never restated in prose. This extends the single-claim oracle
+of `are.eval-case` for workspace tasks. A workspace case is static evidence: it records
+what a correct answer is, nothing grades an agent against it yet, and the runner does not
+yet read these cases.
+
 ## What an agent under evaluation may see
 
 Each fixture has two sides. `crate/` is the task material and is the only thing an
