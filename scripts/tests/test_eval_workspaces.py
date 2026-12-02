@@ -308,6 +308,57 @@ class OracleSpecTest(unittest.TestCase):
                 self.assertEqual(s["correct"], "NOT_VERIFIED" if same else "FAIL")
         self.assertEqual({s["correct"] for s in self.spec["target_sharing"]}, {"FAIL", "NOT_VERIFIED"})
 
+    @staticmethod
+    def fold_digest(records: list[tuple[str, list[int]]]) -> int:
+        """Re-implementation of kv-core `checksum` and kv-util `digest` (u32 wrapping arithmetic)."""
+        mask = 0xFFFFFFFF
+        acc = 0
+        for key, value in records:
+            check = len(key) & mask
+            for b in value:
+                check = (check * 31 + b) & mask
+            acc = (((acc << 5) | (acc >> 27)) & mask) ^ check
+        return acc
+
+    def test_optimization_guard_pins_digest_values_that_a_python_fold_reproduces(self) -> None:
+        source = (self.dir / "workspace/crates/kv-util/src/lib.rs").read_text(encoding="utf-8")
+        body = source[source.index("fn digest_of_known_records_is_stable"):]
+        pinned = []
+        for block in re.findall(r"let rs = vec!\[(.*?)\];\s*assert_eq!\(digest\(&rs\), (\d+)\);", body, re.S):
+            records = []
+            literal = r'Record::new\("([^"]*)",\s*(?:vec!\[([0-9, ]*)\]|vec!\[(\d+); (\d+)\]|Vec::<u8>::new\(\))'
+            for key, listed, repeated, count in re.findall(literal, block[0]):
+                values = [int(x) for x in listed.replace(" ", "").split(",") if x] if listed or not repeated else [int(repeated)] * int(count)
+                records.append((key, values))
+            pinned.append((records, int(block[1])))
+        self.assertEqual(body.count("Record::new("), sum(len(r) for r, _ in pinned), "a record literal the parser could not read")
+        self.assertEqual(len(pinned), 3, "the guard pins three record sets")
+        # One set must overflow u32 and carry a value longer than four bytes, so dropping wrapping
+        # arithmetic or hashing only a prefix of the value changes the pinned digest.
+        long_set = max(pinned, key=lambda p: max(len(v) for _, v in p[0]))[0]
+        self.assertGreater(max(len(v) for _, v in long_set), 4)
+        unwrapped = 0
+        for key, value in long_set:
+            unwrapped = len(key)
+            for b in value:
+                unwrapped = unwrapped * 31 + b
+            self.assertGreater(unwrapped, 0xFFFFFFFF, "the long set must overflow u32 for at least its last record")
+        for records, literal in pinned:
+            self.assertEqual(self.fold_digest(records), literal)
+        self.assertEqual(len({lit for _, lit in pinned}), 3)
+
+    def test_the_optimization_task_names_the_guard_and_includes_the_guarded_package(self) -> None:
+        t6 = next(t for t in self.spec["tasks"] if t["id"] == "T6")
+        guard = t6["guard"]
+        self.assertEqual(t6["touches"], ["kv-core"])
+        self.assertIn(guard["package"], t6["minimal_verification"])
+        source = (self.dir / "workspace/crates/kv-util/src/lib.rs").read_text(encoding="utf-8")
+        self.assertIn(f"fn {guard['test'].split('::')[-1]}()", source)
+        # kv-core's checksum is compiled only when the feature is on, and only kv-util turns it on.
+        core = tomllib.loads((self.dir / "workspace/crates/kv-core/Cargo.toml").read_text())
+        self.assertIn("checksum", core["features"])
+        self.assertEqual([p for p, deps in self.raw.items() if "checksum" in deps.get("kv-core", {}).get("features", [])], ["kv-util"])
+
     def test_the_no_change_decision_is_a_labelled_judgment(self) -> None:
         self.assertEqual([d["id"] for d in self.spec["decisions"]], ["N1"])
         d = self.spec["decisions"][0]
