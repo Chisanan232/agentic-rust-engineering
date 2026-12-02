@@ -87,7 +87,7 @@
           ]
         }
       },
-      "description": "Identity of the writer's tree when the handoff was written. `diff_sha256` is present exactly when `dirty` is true."
+      "description": "Identity of the writer's tree when the samples were taken. `diff_sha256` is present exactly when `dirty` is true."
     },
     "subject": {
       "description": "What was measured.",
@@ -162,16 +162,18 @@
       ]
     },
     "environment": {
-      "description": "Everything that must be identical for two records to be comparable.",
+      "description": "What must be identical for two records to be comparable, together with the same `task_id` (the same case) and the `source` commits under comparison.",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "hardware_class",
         "toolchain",
         "profile",
+        "features_sha256",
         "build_flags_sha256",
         "lockfile_sha256",
-        "target_dir_policy"
+        "target_dir_policy",
+        "limits"
       ],
       "properties": {
         "hardware_class": {
@@ -197,7 +199,7 @@
             },
             "target": {
               "$ref": "#/$defs/label",
-              "description": "One receipt describes one target triple."
+              "description": "The target triple the samples were measured for."
             },
             "rustc_commit_hash": {
               "description": "Commit hash from `rustc -vV`; two nightlies can share a version string.",
@@ -220,6 +222,46 @@
         },
         "profile": {
           "$ref": "#/$defs/label"
+        },
+        "features_sha256": {
+          "description": "Hash of the resolved feature selection of the build, so two records with different features are never comparable.",
+          "$ref": "common.v1.json#/$defs/sha256"
+        },
+        "limits": {
+          "description": "Limits the run was under. A comparison needs the same limits, so both fields are required: `jobs` is the build parallelism and `memory_cap_bytes` is a byte count or the explicit marker `{\"none\": true}`, never an absent field.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "jobs",
+            "memory_cap_bytes"
+          ],
+          "properties": {
+            "jobs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            "memory_cap_bytes": {
+              "oneOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "none"
+                  ],
+                  "properties": {
+                    "none": {
+                      "const": true
+                    }
+                  }
+                }
+              ]
+            }
+          }
         },
         "build_flags_sha256": {
           "$ref": "common.v1.json#/$defs/sha256"
@@ -310,8 +352,24 @@
             "const": "seconds"
           }
         }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "metric": {
+            "enum": [
+              "aggregate_peak_memory_bytes",
+              "disk_size_bytes",
+              "disk_write_bytes"
+            ]
+          }
+        },
+        "required": [
+          "metric"
+        ]
       },
-      "else": {
+      "then": {
         "properties": {
           "unit": {
             "const": "bytes"
