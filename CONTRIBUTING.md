@@ -27,7 +27,8 @@ supports it and what would falsify it.
    `python3 -I scripts/check_hygiene.py`). Say in the pull request exactly what you
    ran, on which revision, and what you could not run.
 5. Request review. Address every comment or record why it is not changing.
-6. Merge with a merge commit after required checks and review pass. Never
+6. Merge with a merge commit after required checks and review pass; this is
+   the project rule, so do not squash or rebase-merge. Never
    force-push a shared branch or the default branch.
 
 ## Content rules
