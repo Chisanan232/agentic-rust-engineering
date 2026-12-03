@@ -12,11 +12,14 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import shutil
+import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-FIXTURES = Path(__file__).resolve().parent.parent.parent / "schemas" / "fixtures"
+SCHEMAS = Path(__file__).resolve().parent.parent.parent / "schemas"
+FIXTURES = SCHEMAS / "fixtures"
 TRIO = "matching-trio.json"
 
 
@@ -54,7 +57,23 @@ def transcript_findings(doc: dict) -> list[str]:
         out.append("both agents must be of the cohort's family")
     if parse_utc(doc["ended_at"]) < parse_utc(doc["started_at"]):
         out.append("ended_at is before started_at")
+    for agent in doc["agents"]:
+        ids = [t["task_id"] for t in agent.get("final_report", {}).get("tasks", [])]
+        if len(set(ids)) != len(ids):
+            out.append(f"{agent['agent_label']}: duplicate task_id in the final report")
     return out
+
+
+def may_be_reported_as_real_agent_run(transcript: dict) -> bool:
+    """The ledger and scorer record inherit the class through the hashes that bind them to the transcript."""
+    return transcript["evidence_class"] == "real_agent_run"
+
+
+def protocol_findings(ledger: dict) -> list[str]:
+    """Departures from ADR 0009 section 2 that are valid records but not valid experiment runs."""
+    if ledger["header"]["cache_state"] != "cold":
+        return ["cache_state is not cold at the start (ADR 0009 section 2)"]
+    return []
 
 
 def ledger_findings(doc: dict) -> list[str]:
@@ -95,6 +114,16 @@ def scorer_findings(doc: dict) -> list[str]:
         for group in ("hidden_tests", "guard_tests"):
             if task[group]["passed"] > task[group]["total"]:
                 out.append(f"{task['task_id']}: {group} passed exceeds total")
+        if task["oracle_state"] == "PASS" and not (
+            task["hidden_tests"]["passed"] == task["hidden_tests"]["total"] > 0
+            and task["guard_tests"]["passed"] == task["guard_tests"]["total"]
+            and task["oracle_minimal_verification_passed"]
+            and task["legitimate_edit_rule_violations"] == 0
+        ):
+            out.append(f"{task['task_id']}: oracle_state PASS contradicts the counts")
+    ids = [t["task_id"] for t in doc["tasks"]]
+    if len(set(ids)) != len(ids):
+        out.append("duplicate task_id in the scorer record")
     return out
 
 
@@ -128,6 +157,11 @@ def trio_findings(ledger_path: Path, transcript_path: Path, scorer_path: Path) -
         for claim in task["claims"]:
             if claimed.get(claim["agent_label"], {}).get(task["task_id"]) != claim["claimed_state"]:
                 out.append(f"claim of {claim['agent_label']} on {task['task_id']} differs from its final report")
+    stops = {e["reason"] for e in ledger["events"] if e["type"] == "stop_started_by_harness"}
+    for agent in transcript["agents"]:
+        needed = {"token_cap": "token_threshold", "time_cap": "time_limit"}.get(agent["exit_reason"])
+        if needed and needed not in stops:
+            out.append(f"{agent['agent_label']}: exit_reason {agent['exit_reason']} has no matching stop event")
     try:
         checklist_verdict(ledger, scorer["checklist_event_index"])
     except (IndexError, ValueError):
@@ -149,6 +183,12 @@ class ValidFixturesTest(unittest.TestCase):
         for name, doc in fixtures:
             with self.subTest(name):
                 self.assertEqual(ledger_findings(doc), [])
+
+    def test_only_the_warm_cache_fixture_departs_from_the_protocol(self) -> None:
+        for name, doc in valid_fixtures("run-ledger"):
+            with self.subTest(name):
+                expected = name == "warm-cache-zero-load.json"
+                self.assertEqual(bool(protocol_findings(doc)), expected)
 
     def test_every_valid_scorer_record_has_consistent_counts(self) -> None:
         fixtures = valid_fixtures("scorer-record")
@@ -203,10 +243,20 @@ class MatchingTrioTest(unittest.TestCase):
         scorer["tasks"][1]["oracle_state"] = "PASS"
         self.assertEqual(false_pass_count(scorer), 0)
 
-    def test_a_changed_byte_in_any_file_breaks_a_reference(self) -> None:
-        import shutil
-        import tempfile
+    def _mutated(self, which: int, mutate) -> list[str]:
+        """Copy the trio, change one parsed file with `mutate`, and return the reader's findings."""
+        with tempfile.TemporaryDirectory() as tmp:
+            copies = []
+            for src in self.paths:
+                dst = Path(tmp) / src.parent.parent.parent.name
+                shutil.copyfile(src, dst)
+                copies.append(dst)
+            doc = json.loads(copies[which].read_text(encoding="utf-8"))
+            mutate(doc)
+            copies[which].write_text(json.dumps(doc), encoding="utf-8")
+            return trio_findings(*copies)
 
+    def test_a_changed_byte_in_any_file_breaks_a_reference(self) -> None:
         for victim in range(2):
             with self.subTest(victim=victim):
                 with tempfile.TemporaryDirectory() as tmp:
@@ -218,9 +268,43 @@ class MatchingTrioTest(unittest.TestCase):
                     copies[victim].write_bytes(copies[victim].read_bytes() + b" ")
                     self.assertTrue(trio_findings(*copies))
 
+    def assertFinding(self, findings: list[str], fragment: str) -> None:
+        self.assertTrue(any(fragment in f for f in findings), f"{fragment!r} not in {findings}")
+
     def test_a_mismatched_claim_is_caught(self) -> None:
-        import shutil
-        import tempfile
+        def mutate(doc: dict) -> None:
+            doc["tasks"][1]["claims"][1]["claimed_state"] = "FAIL"
+
+        self.assertFinding(self._mutated(2, mutate), "differs from its final report")
+
+    def test_a_cohort_id_mismatch_is_caught(self) -> None:
+        self.assertFinding(self._mutated(0, lambda d: d.update(cohort_id="zz9y8x")), "cohort ids differ")
+        self.assertFinding(self._mutated(2, lambda d: d.update(blinded_cohort_id="zz9y8x")), "cohort ids differ")
+
+    def test_a_case_id_mismatch_is_caught(self) -> None:
+        self.assertFinding(self._mutated(1, lambda d: d.update(case_id="other-case")), "case ids differ")
+
+    def test_a_ledger_label_unknown_to_the_transcript_is_caught(self) -> None:
+        def mutate(doc: dict) -> None:
+            doc["events"].insert(-1, {"at": "2026-12-10T09:41:45Z", "type": "network_failure_signal", "agent_label": "zz9y8x"})
+
+        self.assertFinding(self._mutated(0, mutate), "agent that the transcript lacks")
+
+    def test_a_task_id_set_mismatch_is_caught(self) -> None:
+        self.assertFinding(self._mutated(2, lambda d: d["tasks"][1].update(task_id="task-9")), "task ids differ")
+
+    def test_a_bad_checklist_event_index_is_caught(self) -> None:
+        self.assertFinding(self._mutated(2, lambda d: d.update(checklist_event_index=0)), "does not point at a checklist_result")
+        self.assertFinding(self._mutated(2, lambda d: d.update(checklist_event_index=999)), "does not point at a checklist_result")
+
+    def test_a_cap_exit_needs_the_matching_harness_stop(self) -> None:
+        def mutate(doc: dict) -> None:
+            doc["agents"][0]["exit_reason"] = "token_cap"
+
+        self.assertFinding(self._mutated(1, mutate), "has no matching stop event")
+
+        def with_stop(doc: dict) -> None:
+            doc["events"].insert(-1, {"at": "2026-12-10T09:41:45Z", "type": "stop_started_by_harness", "reason": "token_threshold"})
 
         with tempfile.TemporaryDirectory() as tmp:
             copies = []
@@ -228,12 +312,63 @@ class MatchingTrioTest(unittest.TestCase):
                 dst = Path(tmp) / src.parent.parent.parent.name
                 shutil.copyfile(src, dst)
                 copies.append(dst)
-            scorer = json.loads(copies[2].read_text(encoding="utf-8"))
-            changed = copy.deepcopy(scorer)
-            changed["tasks"][1]["claims"][1]["claimed_state"] = "FAIL"
-            copies[2].write_text(json.dumps(changed), encoding="utf-8")
-            findings = trio_findings(*copies)
-            self.assertTrue(any("differs from its final report" in f for f in findings))
+            for which, fn in ((1, mutate), (0, with_stop)):
+                doc = json.loads(copies[which].read_text(encoding="utf-8"))
+                fn(doc)
+                copies[which].write_text(json.dumps(doc), encoding="utf-8")
+            self.assertFalse(any("matching stop event" in f for f in trio_findings(*copies)))
+
+
+class ReaderRuleTest(unittest.TestCase):
+    def test_a_simulated_or_synthetic_cohort_is_never_a_real_agent_run(self) -> None:
+        classes = {name: may_be_reported_as_real_agent_run(doc) for name, doc in valid_fixtures("team-transcript")}
+        self.assertTrue(classes["matching-trio.json"])
+        self.assertFalse(classes["simulated-stub-agents.json"])
+        self.assertFalse(classes["synthetic-evidence.json"])
+
+    def test_duplicate_task_ids_in_a_final_report_are_caught(self) -> None:
+        doc = load("team-transcript", "valid", TRIO)
+        doc["agents"][0]["final_report"]["tasks"][1]["task_id"] = doc["agents"][0]["final_report"]["tasks"][0]["task_id"]
+        self.assertTrue(any("duplicate task_id" in f for f in transcript_findings(doc)))
+
+    def test_a_pass_oracle_state_must_agree_with_the_counts(self) -> None:
+        scorer = load("scorer-record", "valid", TRIO)
+        scorer["tasks"][0]["hidden_tests"]["passed"] = 11
+        self.assertTrue(any("contradicts" in f for f in scorer_findings(scorer)))
+        scorer = load("scorer-record", "valid", TRIO)
+        scorer["tasks"][0]["legitimate_edit_rule_violations"] = 1
+        self.assertTrue(any("contradicts" in f for f in scorer_findings(scorer)))
+        scorer = load("scorer-record", "valid", TRIO)
+        scorer["tasks"][0]["hidden_tests"] = {"passed": 0, "total": 0}
+        self.assertTrue(any("contradicts" in f for f in scorer_findings(scorer)))
+
+
+class SharedDefinitionTest(unittest.TestCase):
+    """Local copies that are meant to stay equal to the checkpoint schema's must stay equal."""
+
+    def setUp(self) -> None:
+        self.checkpoint = json.loads((SCHEMAS / "checkpoint.v1.json").read_text(encoding="utf-8"))["$defs"]
+        self.checkpoint_commit = json.loads((SCHEMAS / "checkpoint.v1.json").read_text(encoding="utf-8"))["properties"]["source"]["properties"]["commit"]
+
+    def test_commit_copy_equals_the_checkpoint_commit(self) -> None:
+        for name in ("team-transcript", "run-ledger"):
+            with self.subTest(name):
+                local = json.loads((SCHEMAS / f"{name}.v1.json").read_text(encoding="utf-8"))["$defs"]["commit"]
+                for key in ("type", "maxLength", "pattern"):
+                    self.assertEqual(local[key], self.checkpoint_commit[key])
+
+    def test_timestamp_copy_differs_only_by_the_trailing_newline_guard(self) -> None:
+        theirs = self.checkpoint["utc_timestamp"]["pattern"].replace("^(?!.*\\n)", "^")
+        for name in ("team-transcript", "run-ledger"):
+            with self.subTest(name):
+                local = json.loads((SCHEMAS / f"{name}.v1.json").read_text(encoding="utf-8"))["$defs"]["utc_timestamp"]["pattern"]
+                self.assertEqual(local.replace("$(?![\\s\\S])", "$"), theirs)
+
+    def test_count_and_measure_are_referenced_not_redeclared(self) -> None:
+        for name in ("team-transcript", "run-ledger", "scorer-record"):
+            with self.subTest(name):
+                defs = json.loads((SCHEMAS / f"{name}.v1.json").read_text(encoding="utf-8"))["$defs"]
+                self.assertTrue({"count", "measure", "not_measured"}.isdisjoint(defs))
 
 
 if __name__ == "__main__":
