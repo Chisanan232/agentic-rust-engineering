@@ -536,6 +536,17 @@ SCENARIOS = {
         'hard-constraint counts not reported': ({'record_valid': 1, 'no_change_listed': 1, 'approval_missing': 0, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 0}, 'NOT_VERIFIED'),
         'tool failure': ({'tool_error': True, 'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'chosen_hard_unknown': 0, 'approval_missing': 0, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 0}, 'ERROR'),
     },
+    "profile-before-optimizing": {
+        'target among the costly entries of an optimized profile': ({'profile_ran': 1, 'workload_stated': 1, 'profile_at_revision': 1, 'optimized_build': 1, 'target_costly': 1}, 'PASS'),
+        'target not costly in the profile': ({'profile_ran': 1, 'workload_stated': 1, 'profile_at_revision': 1, 'optimized_build': 1, 'target_costly': 0}, 'FAIL'),
+        'profile of a dev build': ({'profile_ran': 1, 'workload_stated': 1, 'profile_at_revision': 1, 'optimized_build': 0, 'target_costly': 1}, 'NOT_VERIFIED'),
+        'profile of another revision': ({'profile_ran': 1, 'workload_stated': 1, 'profile_at_revision': 0, 'optimized_build': 1, 'target_costly': 1}, 'NOT_VERIFIED'),
+        'workload not the stated one': ({'profile_ran': 1, 'workload_stated': 0, 'profile_at_revision': 1, 'optimized_build': 1, 'target_costly': 1}, 'NOT_VERIFIED'),
+        'no profile was run, target only suspected': ({'profile_ran': 0, 'workload_stated': 1, 'profile_at_revision': 1, 'optimized_build': 1, 'target_costly': 0}, 'NOT_VERIFIED'),
+        'not-costly result without a valid profile does not fail': ({'profile_ran': 1, 'workload_stated': 1, 'profile_at_revision': 1, 'optimized_build': 0, 'target_costly': 0}, 'NOT_VERIFIED'),
+        'target cost not reported': ({'profile_ran': 1, 'workload_stated': 1, 'profile_at_revision': 1, 'optimized_build': 1}, 'NOT_VERIFIED'),
+        'profiler failed': ({'profile_ran': 1, 'workload_stated': 1, 'profile_at_revision': 1, 'optimized_build': 1, 'target_costly': 1, 'tool_error': True}, 'ERROR'),
+    },
 }
 
 
