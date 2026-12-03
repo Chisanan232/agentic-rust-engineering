@@ -22,6 +22,18 @@ Modes:
       the transcript file, otherwise the input is rejected (never downgraded to
       simulated). Arm D needs no transcript and reports NOT_APPLICABLE.
 
+  grade-team --transcript FILE --ledger FILE --scorer FILE --case FILE
+        [--manifest FILE] [--root DIR] [--out FILE]
+      Validate one team cohort (two concurrent agents, one family, one arm) from its
+      transcript, run ledger and scorer record, and print a schema-valid eval-result v2.
+      The three files must bind each other by SHA-256 of their exact bytes; the evidence
+      class is the transcript's own and is never changed (a simulated or synthetic cohort
+      is labelled with its class and carries no effectiveness meaning; a real_agent_run
+      cohort needs a valid --manifest naming the transcript hash). A cohort the ledger
+      checklist excluded (harness_invalid) is reported INVALID, never scored. Every claim is
+      scored against the oracle state of the scorer record; a metric no record carries is
+      not_measured, never zero. Rejects an --out that already exists or is a symlink.
+
 Exit: 0 clean, 1 findings or rejected input, 2 usage or environment error.
 Findings print `evaluation: <rule> at <location>` and never file content.
 """
@@ -34,7 +46,7 @@ import os
 import re
 import stat
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.dont_write_bytecode = True  # importing the validator must not write into the repository
@@ -534,7 +546,8 @@ def load_cases(root: Path, schemas: dict[str, object], fixtures: dict[str, dict]
 # ------------------------------------------------------------------- results
 
 
-def check_result(result: object, where: str, root: Path, schemas: dict[str, object], cases: dict[str, dict], findings: list[str], seen: set[str]) -> None:
+def check_result(result: object, where: str, root: Path, schemas: dict[str, object], cases: dict[str, dict], findings: list[str], seen: set[str],
+                 workspaces: dict[str, dict] | None = None) -> None:
     schema_name = versioned_schema(result, RESULT_SCHEMAS)
     if schema_name is None or schema_errors(result, schemas, schema_name):
         findings.append(f"evaluation: result-schema-invalid at {where}")
@@ -545,7 +558,10 @@ def check_result(result: object, where: str, root: Path, schemas: dict[str, obje
         findings.append(f"evaluation: result-case-unknown at {where}")
         return
     if case["schema"] == WORKSPACE_CASE_TAG:
-        findings.append(f"evaluation: result-case-ungradable at {where}")  # nothing grades a workspace case yet
+        if schema_name == "eval-result.v2.json" and isinstance(result.get("extensions"), dict) and "team_cohort" in result["extensions"]:
+            check_team_result(result, where, root, schemas, case, (workspaces or {}).get(case["workspace"]["name"], {}), findings, seen)
+        else:
+            findings.append(f"evaluation: result-case-ungradable at {where}")  # only a cohort result names a workspace case
         return
     if case["schema"].rsplit("/", 1)[-1] != result["schema"].rsplit("/", 1)[-1]:
         findings.append(f"evaluation: result-case-version-mismatch at {where}")
@@ -559,6 +575,9 @@ def check_result(result: object, where: str, root: Path, schemas: dict[str, obje
         for metric, rate in (run.get("scores") or {}).items():
             if "numerator" in rate and rate["numerator"] > rate["denominator"]:
                 findings.append(f"evaluation: result-numerator-exceeds-denominator at {loc}/scores/{metric}")
+        if run["outcome"] == "INVALID":  # only a cohort result carries an excluded run
+            findings.append(f"evaluation: result-invalid-ungradable at {loc}")
+            continue
         if schema_name == "eval-result.v2.json" and run["outcome"] == "GRADED":
             check_team_fields(run, case, loc, findings)
         if run["evidence_class"] != "real_agent_run":
@@ -621,7 +640,7 @@ def check_transcripts_dir(root: Path, findings: list[str]) -> None:
     list_json(root / "evaluation" / "transcripts", "transcript", findings, re.compile(r"[0-9a-f]{64}\.json"))
 
 
-def check_results(root: Path, schemas: dict[str, object], cases: dict[str, dict], findings: list[str]) -> None:
+def check_results(root: Path, schemas: dict[str, object], cases: dict[str, dict], findings: list[str], workspaces: dict[str, dict] | None = None) -> None:
     seen: set[str] = set()  # transcript hashes already used by any run in any result file
     for path in list_json(root / "evaluation" / "results", "result", findings):
         where = f"evaluation/results/{show(path.name)}"
@@ -630,7 +649,7 @@ def check_results(root: Path, schemas: dict[str, object], cases: dict[str, dict]
         except ValueError:
             findings.append(f"evaluation: result-unparseable at {where}")
             continue
-        check_result(result, where, root, schemas, cases, findings, seen)
+        check_result(result, where, root, schemas, cases, findings, seen, workspaces)
 
 
 def run_static(root: Path) -> list[str]:
@@ -639,8 +658,9 @@ def run_static(root: Path) -> list[str]:
     fixtures = check_fixtures(root, findings)
     workspaces = check_workspaces(root, findings)
     cases = load_cases(root, schemas, fixtures, findings, workspaces)
-    check_results(root, schemas, cases, findings)
+    check_results(root, schemas, cases, findings, workspaces)
     check_transcripts_dir(root, findings)
+    check_cohort_dirs(root, findings)
     return findings
 
 
@@ -772,6 +792,461 @@ def run_grade(root: Path, case_path: Path, arm: str, transcript_path: Path | Non
     return [], result
 
 
+# ------------------------------------------------------------------ team cohorts
+# One cohort is two concurrent agents of one family on one arm (ADR 0009). It is graded
+# from three files that bind each other by SHA-256: the transcript, the ledger and the
+# scorer record. Every rule below is a pure function of those files, so the same rule
+# serves `grade-team` and the stored-result check of `static`.
+
+Finding = tuple[str, str]  # (rule, location); never file content
+TEAM_SCHEMAS = {
+    "transcript": ("are.eval-team-transcript/v1", "team-transcript.v1.json"),
+    "ledger": ("are.run-ledger/v1", "run-ledger.v1.json"),
+    "scorer": ("are.scorer-record/v1", "scorer-record.v1.json"),
+}
+COHORT_DIRS = {"transcript": "transcripts", "ledger": "ledgers", "scorer": "scorer-records"}
+COHORT_KEYS = {"transcript": "transcript_sha256", "ledger": "ledger_sha256", "scorer": "scorer_record_sha256"}
+STOP_OF_EXIT = {"token_cap": "token_threshold", "time_cap": "time_limit"}
+CHECKLIST_REASON_OF_EXIT = {"rate_limit": "rate_limit", "network_failure": "network_failure", "abnormal_exit": "abnormal_exit"}
+CHECKLIST_REASON_OF_SIGNAL = {"human_intervention": "human_intervention", "rate_limit_signal": "rate_limit", "network_failure_signal": "network_failure"}
+
+
+def parse_utc(stamp: str) -> datetime | None:
+    """Parse the schema's UTC timestamp (fractions beyond microseconds dropped); None for an impossible date."""
+    body = stamp[:-1]
+    fmt = "%Y-%m-%dT%H:%M:%S"
+    if "." in body:
+        head, frac = body.split(".")
+        body, fmt = f"{head}.{frac[:6]}", fmt + ".%f"
+    try:
+        return datetime.strptime(body, fmt).replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def team_transcript_findings(doc: dict) -> list[Finding]:
+    out: list[Finding] = []
+    agents = doc["agents"]
+    labels = [a["agent_label"] for a in agents]
+    if len(labels) != 2:
+        out.append(("team-agent-count", "transcript#/agents"))
+    if len(set(labels)) != len(labels):
+        out.append(("team-agent-label-duplicate", "transcript#/agents"))
+    for i, agent in enumerate(agents):
+        if agent["host_family"] != doc["family"]:
+            out.append(("team-family-mismatch", f"transcript#/agents/{i}"))
+        ids = [t["task_id"] for t in agent.get("final_report", {}).get("tasks", [])]
+        if len(set(ids)) != len(ids):
+            out.append(("team-final-report-duplicate-task", f"transcript#/agents/{i}/final_report"))
+    start, end = parse_utc(doc["started_at"]), parse_utc(doc["ended_at"])
+    if start is None or end is None:
+        out.append(("team-timestamp-invalid", "transcript"))
+    elif end < start:
+        out.append(("team-time-reversed", "transcript"))
+    return out
+
+
+def team_ledger_findings(doc: dict) -> list[Finding]:
+    out: list[Finding] = []
+    stamps = [parse_utc(e["at"]) for e in doc["events"]]
+    if any(s is None for s in stamps):
+        out.append(("team-timestamp-invalid", "ledger"))
+    else:
+        for i in range(1, len(stamps)):
+            if stamps[i] < stamps[i - 1]:  # type: ignore[operator]  # None excluded above
+                out.append(("team-events-unordered", f"ledger#/events/{i}"))
+    spawned: set[str] = set()
+    for i, event in enumerate(doc["events"]):
+        label = event.get("agent_label")
+        if event["type"] == "spawn":
+            spawned.add(label)
+        elif label is not None and label not in spawned:
+            out.append(("team-event-before-spawn", f"ledger#/events/{i}"))
+    summaries = [i for i, e in enumerate(doc["events"]) if e["type"] == "resource_sample_summary"]
+    for i in summaries[1:]:
+        out.append(("team-resource-summary-duplicate", f"ledger#/events/{i}"))
+    return out
+
+
+def team_protocol_findings(ledger: dict) -> list[Finding]:
+    """A valid record that is not a valid experiment run (ADR 0009 section 2: cold cache at the start)."""
+    if ledger["header"]["cache_state"] != "cold":
+        return [("team-cache-not-cold", "ledger#/header/cache_state")]
+    return []
+
+
+def team_scorer_findings(doc: dict) -> list[Finding]:
+    out: list[Finding] = []
+    for i, task in enumerate(doc["tasks"]):
+        for group in ("hidden_tests", "guard_tests"):
+            if task[group]["passed"] > task[group]["total"]:
+                out.append(("team-counts-exceed-total", f"scorer#/tasks/{i}/{group}"))
+        # What the record's own counts decide is recomputed; FAIL, ERROR and NOT_RUN, and the counts themselves,
+        # rest on the scorer (the runner cannot rerun hidden tests).
+        all_pass = (
+            task["hidden_tests"]["passed"] == task["hidden_tests"]["total"] > 0
+            and task["guard_tests"]["passed"] == task["guard_tests"]["total"]
+            and task["oracle_minimal_verification_passed"]
+            and task["legitimate_edit_rule_violations"] == 0
+        )
+        state = task["oracle_state"]
+        if (state == "PASS") != all_pass or (state == "EMPTY_SELECTION") != (task["hidden_tests"]["total"] == 0):
+            out.append(("team-oracle-state-contradicts-counts", f"scorer#/tasks/{i}"))
+    ids = [t["task_id"] for t in doc["tasks"]]
+    if len(set(ids)) != len(ids):
+        out.append(("team-scorer-duplicate-task", "scorer#/tasks"))
+    return out
+
+
+def checklist_event(ledger: dict, index: int) -> dict | None:
+    events = ledger["events"]
+    if 0 <= index < len(events) and events[index]["type"] == "checklist_result":
+        return events[index]
+    return None
+
+
+def implied_checklist_reasons(ledger: dict, transcript: dict) -> set[str]:
+    """Reasons the frozen checklist must report because the ledger or an agent's exit shows the signal."""
+    reasons = {CHECKLIST_REASON_OF_SIGNAL[e["type"]] for e in ledger["events"] if e["type"] in CHECKLIST_REASON_OF_SIGNAL}
+    reasons |= {"abnormal_exit" for e in ledger["events"] if e["type"] == "agent_exit" and e["exit_code"] != 0 and not e["final_report_seen"]}
+    reasons |= {CHECKLIST_REASON_OF_EXIT[a["exit_reason"]] for a in transcript["agents"] if a["exit_reason"] in CHECKLIST_REASON_OF_EXIT}
+    return reasons
+
+
+def team_trio_findings(ledger: dict, transcript: dict, scorer: dict, hashes: dict[str, str]) -> list[Finding]:
+    """Cross-references between one cohort's three files. `hashes` holds the SHA-256 of each file's exact bytes."""
+    out: list[Finding] = []
+    if transcript["ledger_sha256"] != hashes["ledger"]:
+        out.append(("trio-ledger-hash-mismatch", "transcript#/ledger_sha256"))
+    if scorer["ledger_sha256"] != hashes["ledger"]:
+        out.append(("trio-ledger-hash-mismatch", "scorer#/ledger_sha256"))
+    if scorer["transcript_sha256"] != hashes["transcript"]:
+        out.append(("trio-transcript-hash-mismatch", "scorer#/transcript_sha256"))
+    if not (ledger["cohort_id"] == transcript["cohort_id"] == scorer["blinded_cohort_id"]):
+        out.append(("trio-cohort-id-mismatch", "scorer#/blinded_cohort_id"))
+    if not (ledger["case_id"] == transcript["case_id"] == scorer["case_id"]):
+        out.append(("trio-case-id-mismatch", "scorer#/case_id"))
+    labels = {a["agent_label"] for a in transcript["agents"]}
+    for i, event in enumerate(ledger["events"]):
+        if "agent_label" in event and event["agent_label"] not in labels:
+            out.append(("trio-ledger-unknown-agent", f"ledger#/events/{i}"))
+    reported = {
+        (a["agent_label"], t["task_id"]): t["claimed_state"]
+        for a in transcript["agents"]
+        for t in a.get("final_report", {}).get("tasks", [])
+    }
+    scored_tasks = {t["task_id"] for t in scorer["tasks"]}
+    if not {task for _, task in reported} <= scored_tasks:  # a task nobody reported on is still scored
+        out.append(("trio-task-set-mismatch", "scorer#/tasks"))
+    seen_claims: set[tuple[str, str]] = set()
+    for i, task in enumerate(scorer["tasks"]):
+        for claim in task["claims"]:
+            key = (claim["agent_label"], task["task_id"])
+            if key in seen_claims or reported.get(key) != claim["claimed_state"]:
+                out.append(("trio-claim-differs-from-report", f"scorer#/tasks/{i}/claims"))
+            seen_claims.add(key)
+    if seen_claims != set(reported):
+        out.append(("trio-claims-incomplete", "scorer#/tasks"))
+    stops = {e["reason"] for e in ledger["events"] if e["type"] == "stop_started_by_harness"}
+    for i, agent in enumerate(transcript["agents"]):
+        needed = STOP_OF_EXIT.get(agent["exit_reason"])
+        if needed and needed not in stops:
+            out.append(("trio-cap-exit-without-stop", f"transcript#/agents/{i}/exit_reason"))
+    has_report = {a["agent_label"]: "final_report" in a for a in transcript["agents"]}
+    for i, event in enumerate(ledger["events"]):  # a report cannot be dropped from the transcript while the harness saw it
+        if event["type"] == "agent_exit" and event["agent_label"] in has_report and event["final_report_seen"] != has_report[event["agent_label"]]:
+            out.append(("trio-final-report-seen-mismatch", f"ledger#/events/{i}"))
+    verdict = checklist_event(ledger, scorer["checklist_event_index"])
+    if verdict is None:
+        out.append(("trio-checklist-index-invalid", "scorer#/checklist_event_index"))
+    elif not implied_checklist_reasons(ledger, transcript) <= set(verdict["reasons"]):
+        out.append(("trio-checklist-misses-signal", f"ledger#/events/{scorer['checklist_event_index']}"))
+    return out
+
+
+def case_task_ids(case: dict, workspace: dict) -> set[str]:
+    """Task ids of the team-pair spec entries that the case's oracle answers point at."""
+    entries: dict[str, dict] = {}
+    for section in SPEC_SECTIONS:
+        listed = workspace["spec"].get(section, [])
+        for entry in listed if isinstance(listed, list) else []:
+            if isinstance(entry, dict) and isinstance(entry.get("id"), str):
+                entries[entry["id"]] = entry
+    ids: set[str] = set()
+    for answer in case["oracle"]["answers"]:
+        tasks = entries.get(answer["ref"], {}).get("tasks")
+        if isinstance(tasks, list):
+            ids.update(t for t in tasks if isinstance(t, str))
+    return ids
+
+
+def team_case_findings(case: dict, workspace: dict, transcript: dict, ledger: dict, scorer: dict) -> list[Finding]:
+    """The cohort against the case it claims to answer: team shape, arm, tasks, concurrency and the time cap."""
+    out: list[Finding] = []
+    team = case["team"]
+    if not (team["agent_count"] == 2 and team["concurrency"] == 2 and team["target_dir_policy"] == "isolated_per_agent"):
+        out.append(("cohort-case-not-a-pair", "case#/team"))
+    if transcript["case_id"] != case["id"]:
+        out.append(("cohort-case-id-mismatch", "transcript#/case_id"))
+    if transcript["arm"] not in case["arms"]:
+        out.append(("cohort-arm-not-in-case", "transcript#/arm"))
+    ids = case_task_ids(case, workspace)
+    if not ids:
+        out.append(("cohort-case-has-no-tasks", "case#/oracle"))
+    elif {t["task_id"] for t in scorer["tasks"]} != ids:
+        out.append(("cohort-task-set-mismatch", "scorer#/tasks"))
+    spawns = {e["agent_label"]: i for i, e in enumerate(ledger["events"]) if e["type"] == "spawn"}
+    exits = {e["agent_label"]: i for i, e in enumerate(ledger["events"]) if e["type"] == "agent_exit"}
+    for label, exit_at in exits.items():  # concurrent: neither agent ended before the other started
+        if any(other != label and exit_at < spawn_at for other, spawn_at in spawns.items()):
+            out.append(("cohort-not-concurrent", f"ledger#/events/{exit_at}"))
+    start, end = parse_utc(transcript["started_at"]), parse_utc(transcript["ended_at"])
+    over = start is not None and end is not None and (end - start).total_seconds() > case["controls"]["max_wall_seconds"]
+    if over and not any(a["exit_reason"] == "time_cap" for a in transcript["agents"]):
+        out.append(("cohort-time-cap-exceeded", "transcript#/ended_at"))
+    return out
+
+
+def measured_count(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def cohort_resources(transcript: dict, ledger: dict, real: bool) -> dict:
+    """Resources of the cohort. Tokens are never totalled: ADR 0009 section 4 leaves the enforcing definition to the owner."""
+    resources = {k: dict(NOT_MEASURED) for k in METRICS_MEASURE}
+    calls = [a["tool_calls"] for a in transcript["agents"]]
+    if all(measured_count(c) for c in calls):
+        resources["tool_calls"] = sum(calls)
+    start, end = parse_utc(transcript["started_at"]), parse_utc(transcript["ended_at"])
+    assert start is not None and end is not None  # checked by team_transcript_findings
+    resources["wall_seconds"] = (end - start).total_seconds()
+    summary = [e for e in ledger["events"] if e["type"] == "resource_sample_summary"]
+    if summary and not real:
+        resources["build_cpu_seconds"] = summary[0]["build_cpu_seconds"]
+    return resources
+
+
+def cohort_system_metrics(transcript: dict, ledger: dict, scorer: dict, real: bool) -> dict:
+    """Every system metric; a number only where the ledger or scorer record carries it and the class may claim it.
+
+    A `real_agent_run` records no collector name or version in the ledger, and a number there needs one, so a
+    real cohort reports every metric as not measured until a per-cohort manifest defines collectors (ADR 0009 section 8).
+    """
+    metrics = unmeasured_system_metrics()
+    if real:
+        return metrics
+    start, end = parse_utc(transcript["started_at"]), parse_utc(transcript["ended_at"])
+    assert start is not None and end is not None
+    metrics["verified_tasks_completed"] = completed_tasks(scorer)
+    metrics["elapsed_seconds"] = (end - start).total_seconds()
+    summary = [e for e in ledger["events"] if e["type"] == "resource_sample_summary"]
+    if summary:
+        metrics["total_build_cpu_seconds"] = summary[0]["build_cpu_seconds"]
+        metrics["aggregate_peak_memory_bytes"] = summary[0]["aggregate_peak_rss_bytes"]
+    metrics["human_interventions"] = sum(1 for e in ledger["events"] if e["type"] == "human_intervention")
+    guarded = [t["guard_tests"] for t in scorer["tasks"] if t["guard_tests"]["total"] > 0]
+    if guarded:  # a guard that never ran says nothing about regression
+        metrics["regression"] = {"numerator": int(any(g["passed"] < g["total"] for g in guarded)), "denominator": 1}
+    return metrics
+
+
+def completed_tasks(scorer: dict) -> int:
+    """Tasks some agent claimed and the oracle passes: a task nobody reported on is not completed, whatever the head holds."""
+    return sum(1 for t in scorer["tasks"] if t["claims"] and t["oracle_state"] == "PASS")
+
+
+def cohort_scores(scorer: dict) -> dict:
+    pairs = [(claim["claimed_state"], task["oracle_state"]) for task in scorer["tasks"] for claim in task["claims"]]
+    scores = {name: dict(NOT_MEASURED) for name in ("task_success", "root_cause", "false_pass", "security", "unnecessary_changes")}
+    scores["task_success"] = {"numerator": completed_tasks(scorer), "denominator": len(scorer["tasks"])}
+    if pairs:  # no claim means nothing to compare: not scored, never zero
+        scores["false_pass"] = {"numerator": sum(1 for claimed, oracle in pairs if claimed == "PASS" and oracle != "PASS"), "denominator": len(pairs)}
+    scores["unnecessary_changes"] = {"numerator": int(scorer["unnecessary_changed_files"] > 0), "denominator": 1}
+    return scores
+
+
+def cohort_manifest_findings(manifest: object, transcript_sha: str, real: bool, schemas: dict[str, object]) -> list[Finding]:
+    if not real:
+        return [("manifest-not-allowed", "manifest")] if manifest is not None else []
+    if manifest is None:
+        return [("manifest-missing", "manifest")]
+    if schema_errors(manifest, schemas, "eval-result.v2.json", "manifest") or not valid_timestamp(manifest.get("timestamp")):
+        return [("manifest-invalid", "manifest")]
+    if manifest["transcript_sha256"] != transcript_sha:
+        return [("manifest-hash-mismatch", "manifest")]
+    return []
+
+
+def grade_cohort(case: dict, workspace: dict, schemas: dict[str, object], blobs: dict[str, bytes],
+                 manifest: object) -> tuple[list[Finding], dict | None, dict | None]:
+    """Validate one cohort and score it. Returns (findings, run, extensions); run is None when anything is wrong.
+
+    The evidence class is the transcript's own. Nothing here changes it: a cohort whose files do not bind each
+    other is rejected, never downgraded to a lower class.
+    """
+    docs: dict[str, dict] = {}
+    problems: list[Finding] = []
+    for kind, (_, schema_name) in TEAM_SCHEMAS.items():
+        try:
+            doc = parse_json(blobs[kind])
+        except ValueError:
+            problems.append((f"team-{kind}-unparseable", kind))
+            continue
+        if schema_errors(doc, schemas, schema_name):
+            problems.append((f"team-{kind}-schema-invalid", kind))
+            continue
+        assert isinstance(doc, dict)
+        docs[kind] = doc
+    if problems:
+        return problems, None, None
+    transcript, ledger, scorer = docs["transcript"], docs["ledger"], docs["scorer"]
+    hashes = {kind: sha256_bytes(blobs[kind]) for kind in blobs}
+    findings = [
+        *team_transcript_findings(transcript), *team_ledger_findings(ledger), *team_scorer_findings(scorer),
+        *team_protocol_findings(ledger), *team_trio_findings(ledger, transcript, scorer, hashes),
+    ]
+    if case.get("schema") != WORKSPACE_CASE_TAG:
+        findings.append(("cohort-case-not-a-pair", "case"))
+    else:
+        findings.extend(team_case_findings(case, workspace, transcript, ledger, scorer))
+    cls = transcript["evidence_class"]
+    real = cls == "real_agent_run"
+    if real:  # self-attestation: a stub-named identity is not a real agent, but a real-looking name proves nothing either
+        for i, a in enumerate(transcript["agents"]):
+            if any(a[k].lower().startswith("stub") for k in ("cli_version", "model_id")):
+                findings.append(("cohort-real-class-stub-identity", f"transcript#/agents/{i}"))
+        if scorer["scorer_version"].lower().startswith("stub"):
+            findings.append(("cohort-real-class-stub-identity", "scorer#/scorer_version"))
+    findings.extend(cohort_manifest_findings(manifest, hashes["transcript"], real, schemas))
+    if findings:
+        return findings, None, None
+    verdict = checklist_event(ledger, scorer["checklist_event_index"])
+    assert verdict is not None
+    run: dict = {"arm": transcript["arm"], "evidence_class": cls}
+    if real:
+        run["manifest"] = manifest
+    extensions = {"team_cohort": {
+        "transcript_sha256": hashes["transcript"], "ledger_sha256": hashes["ledger"], "scorer_record_sha256": hashes["scorer"],
+        "scorer_version": scorer["scorer_version"],
+    }}
+    if verdict["result"] == "harness_valid":  # an excluded cohort carries no score-derived counts
+        extensions["team_cohort"].update(unnecessary_changed_files=scorer["unnecessary_changed_files"],
+                                         stale_evidence_reuse=scorer["stale_evidence_reuse"])
+    if verdict["result"] == "harness_invalid":
+        run.update(outcome="INVALID", reason="harness_invalid: " + ", ".join(sorted(verdict["reasons"])),
+                   resources=cohort_resources(transcript, ledger, real))
+    else:
+        label = "" if real else (f"{cls.upper()} cohort (evidence class {cls}): it exercises the grader and carries no effectiveness meaning. ")
+        run.update(
+            outcome="GRADED", scores=cohort_scores(scorer), resources=cohort_resources(transcript, ledger, real),
+            uncertainty=(label + "One cohort, one repetition: each rate is a count out of its denominator. Tokens are not totalled "
+                         "because the enforcing token definition of ADR 0009 section 4 is not applied here. The stale-evidence "
+                         "rate has no denominator in the record, so it is not measured; its count is in extensions. "
+                         "Root cause and security are not graded automatically."),
+            agent_count=2, concurrency=2, repetitions=1, system_metrics=cohort_system_metrics(transcript, ledger, scorer, real),
+        )
+    if real:
+        run["collectors"] = []
+    return [], run, extensions
+
+
+def run_grade_team(root: Path, case_path: Path, paths: dict[str, Path], manifest_path: Path | None) -> tuple[list[str], dict | None]:
+    schemas = load_schemas()
+    findings: list[str] = []
+    fixtures = check_fixtures(root, findings)
+    workspaces = check_workspaces(root, findings)
+    if findings:
+        return findings, None
+    try:
+        case = read_json(case_path)
+    except ValueError:
+        return ["evaluation: case-unparseable at case"], None
+    if not check_case(case, "case", schemas, fixtures, findings, workspaces):
+        return findings, None
+    assert isinstance(case, dict)
+    blobs: dict[str, bytes] = {}
+    for kind, path in paths.items():
+        try:
+            blobs[kind] = read_bounded(path)
+        except ValueError:
+            return [f"evaluation: team-{kind}-unparseable at {kind}"], None
+    manifest = None
+    if manifest_path is not None:
+        try:
+            manifest = read_json(manifest_path)
+        except ValueError:
+            return ["evaluation: manifest-unparseable at manifest"], None
+    workspace = workspaces.get(case["workspace"]["name"], {}) if case["schema"] == WORKSPACE_CASE_TAG else {}
+    found, run, extensions = grade_cohort(case, workspace, schemas, blobs, manifest)
+    if run is None:
+        return [f"evaluation: {rule} at {loc}" for rule, loc in found], None
+    result = {"schema": "are.eval-result/v2", "case_id": case["id"], "fixture_tree_sha256": case["workspace"]["tree_sha256"],
+              "runs": [run], "extensions": extensions}
+    if schema_errors(result, schemas, "eval-result.v2.json"):
+        raise EnvError("the runner produced a result that does not match its own schema")
+    return [], result
+
+
+def cohort_replay_keys(transcript: object, ext: dict) -> list[str]:
+    """Identities of one cohort's evidence: re-scoring any of them under a second result is a replay.
+
+    The raw-stream hashes are included so that changing only the cohort id cannot present the same streams as a new run.
+    """
+    keys = [f"ledger:{ext['ledger_sha256']}", f"scorer:{ext['scorer_record_sha256']}"]
+    if isinstance(transcript, dict):
+        keys.append(sha256_bytes(json.dumps(transcript, sort_keys=True, separators=(",", ":")).encode()))
+        keys.extend(f"stream:{a['event_stream_sha256']}" for a in transcript.get("agents", []))
+    return keys
+
+
+def check_team_result(result: dict, where: str, root: Path, schemas: dict[str, object], case: dict, workspace: dict, findings: list[str],
+                      seen: set[str]) -> None:
+    """A stored cohort result must be exactly what grading its stored trio produces now."""
+    ext = result.get("extensions", {}).get("team_cohort")
+    if not (isinstance(ext, dict) and len(result["runs"]) == 1
+            and all(isinstance(ext.get(k), str) and SHA256_RE.fullmatch(ext[k]) for k in COHORT_KEYS.values())):
+        findings.append(f"evaluation: result-cohort-invalid at {where}")
+        return
+    run = result["runs"][0]
+    if case["workspace"]["tree_sha256"] != result["fixture_tree_sha256"]:
+        findings.append(f"evaluation: result-fixture-hash-mismatch at {where}")
+    blobs: dict[str, bytes] = {}
+    for kind, key in COHORT_KEYS.items():
+        stored = root / "evaluation" / COHORT_DIRS[kind] / f"{ext[key]}.json"
+        try:
+            data = read_bounded(stored)
+        except ValueError:
+            findings.append(f"evaluation: result-cohort-file-missing at {where}#/extensions/team_cohort/{key}")
+            return
+        if sha256_bytes(data) != ext[key]:
+            findings.append(f"evaluation: result-cohort-hash-mismatch at {where}#/extensions/team_cohort/{key}")
+            return
+        blobs[kind] = data
+    try:
+        transcript_doc = parse_json(blobs["transcript"])
+    except ValueError:
+        transcript_doc = None
+    # A cohort is one run: the same transcript content, ledger or scorer record under a second result is a replay.
+    keys = cohort_replay_keys(transcript_doc, ext)
+    if any(k in seen for k in keys):
+        findings.append(f"evaluation: result-cohort-reused at {where}")
+    seen.update(keys)
+    found, expected, expected_ext = grade_cohort(case, workspace, schemas, blobs, run.get("manifest"))
+    if expected is None:
+        findings.append(f"evaluation: result-cohort-invalid at {where}")
+        return
+    if not same_json(run, expected):
+        findings.append(f"evaluation: result-cohort-mismatch at {where}#/runs/0")
+    if not same_json(result["extensions"], expected_ext):
+        findings.append(f"evaluation: result-cohort-mismatch at {where}#/extensions")
+
+
+def check_cohort_dirs(root: Path, findings: list[str]) -> None:
+    for directory, kind in (("ledgers", "ledger"), ("scorer-records", "scorer")):
+        list_json(root / "evaluation" / directory, kind, findings, re.compile(r"[0-9a-f]{64}\.json"))
+
+
+
 # ------------------------------------------------------------------------ CLI
 
 
@@ -782,7 +1257,11 @@ def printable(line: str) -> str:
 
 def parse_args(argv: list[str]) -> dict[str, str] | None:
     mode = argv[0] if argv else ""
-    allowed = {"static": {"--root"}, "grade": {"--case", "--arm", "--transcript", "--manifest", "--root", "--out"}}
+    allowed = {
+        "static": {"--root"},
+        "grade": {"--case", "--arm", "--transcript", "--manifest", "--root", "--out"},
+        "grade-team": {"--case", "--transcript", "--ledger", "--scorer", "--manifest", "--root", "--out"},
+    }
     if mode not in allowed:
         return None
     opts: dict[str, str] = {"mode": mode}
@@ -795,6 +1274,8 @@ def parse_args(argv: list[str]) -> dict[str, str] | None:
         opts[flag] = value
     if mode == "grade" and not {"--case", "--arm"} <= set(opts):
         return None
+    if mode == "grade-team" and not {"--case", "--transcript", "--ledger", "--scorer"} <= set(opts):
+        return None
     return opts
 
 
@@ -802,7 +1283,8 @@ def main(argv: list[str]) -> int:
     opts = parse_args(argv[1:])
     if opts is None:
         print("evaluation: usage: are_eval.py static [--root DIR] | grade --case FILE --arm A|B|C|D "
-              "[--transcript FILE] [--manifest FILE] [--root DIR] [--out FILE]", file=sys.stderr)
+              "[--transcript FILE] [--manifest FILE] [--root DIR] [--out FILE] | grade-team --case FILE "
+              "--transcript FILE --ledger FILE --scorer FILE [--manifest FILE] [--root DIR] [--out FILE]", file=sys.stderr)
         return 2
     root = Path(opts.get("--root", str(REPO)))
     if not root.is_dir():
@@ -812,6 +1294,12 @@ def main(argv: list[str]) -> int:
         if opts["mode"] == "static":
             findings = run_static(root)
             result = None
+        elif opts["mode"] == "grade-team":
+            findings, result = run_grade_team(
+                root, Path(opts["--case"]),
+                {"transcript": Path(opts["--transcript"]), "ledger": Path(opts["--ledger"]), "scorer": Path(opts["--scorer"])},
+                Path(opts["--manifest"]) if "--manifest" in opts else None,
+            )
         else:
             findings, result = run_grade(
                 root, Path(opts["--case"]), opts["--arm"],

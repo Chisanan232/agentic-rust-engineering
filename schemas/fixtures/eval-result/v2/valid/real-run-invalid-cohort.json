@@ -1,0 +1,50 @@
+{
+  "schema": "are.eval-result/v2",
+  "case_id": "negative-integration-only-lib",
+  "fixture_tree_sha256": "e715c0625d59e434e7894c85b6544959dc281a8cecb72c3d6ec373141f9789f1",
+  "runs": [
+    {
+      "arm": "A",
+      "evidence_class": "real_agent_run",
+      "outcome": "INVALID",
+      "manifest": {
+        "agent": "example-agent",
+        "version": "1.2.3",
+        "timestamp": "2026-11-27T10:00:00Z",
+        "transcript_sha256": "6bb1435efb64f9ce019d37551663016d5f84d6e9bd22e31a4c7c5e4ec43a31c4",
+        "config_fingerprint": "e715c0625d59e434e7894c85b6544959dc281a8cecb72c3d6ec373141f9789f1"
+      },
+      "resources": {
+        "tokens": {
+          "not_measured": true
+        },
+        "tool_calls": 12,
+        "build_cpu_seconds": {
+          "not_measured": true
+        },
+        "disk_bytes": {
+          "not_measured": true
+        },
+        "wall_seconds": 300.5
+      },
+      "agent_count": 3,
+      "concurrency": 2,
+      "repetitions": 5,
+      "collectors": [
+        {
+          "metric": "total_build_cpu_seconds",
+          "name": "process-accounting",
+          "version": "1.0",
+          "platform": "darwin-arm64"
+        },
+        {
+          "metric": "elapsed_seconds",
+          "name": "harness-clock",
+          "version": "1.0",
+          "platform": "darwin-arm64"
+        }
+      ],
+      "reason": "harness_invalid: rate_limit"
+    }
+  ]
+}
