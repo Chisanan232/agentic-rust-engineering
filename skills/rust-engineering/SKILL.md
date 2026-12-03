@@ -82,6 +82,10 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [widen-verification-on-feature-doc-or-abi-change](references/patterns/widen-verification-on-feature-doc-or-abi-change.md) | verification-widening: a change touched features, docs, public API or ABI, build scripts or workspace files and a narrower run is cited; planning in [verification-planning](references/verification-planning.md) |
 | [infer-archetype-only-from-evidence](references/patterns/infer-archetype-only-from-evidence.md) | archetype-inference: an action depends on the project archetype or workload; commands and signals in [context-discovery](references/context-discovery.md) |
 | [compare-candidates-by-constraint-then-dominance](references/patterns/compare-candidates-by-constraint-then-dominance.md) | tradeoff-decision: a change is proposed as better than the current state or than another approach; method in [tradeoffs](references/tradeoffs.md) |
+| [profile-before-optimizing](references/patterns/profile-before-optimizing.md) | perf-profiling: a change is made because code is claimed to be slow or costly; workflow in [performance](references/performance.md) |
+| [accept-no-optimization-when-within-spread](references/patterns/accept-no-optimization-when-within-spread.md) | perf-acceptance: a change is claimed to improve speed, size or cost |
+| [diagnose-generic-bloat-by-instance-count](references/patterns/diagnose-generic-bloat-by-instance-count.md) | generic-bloat: generic code is claimed to cost build time or size, or a refactor to reduce it |
+| [change-build-profile-only-with-measured-delta-and-compat-check](references/patterns/change-build-profile-only-with-measured-delta-and-compat-check.md) | build-profile-change: a Cargo profile key such as opt-level, lto, codegen-units, debug, strip or panic is changed |
 
 ## Optional utilities
 
