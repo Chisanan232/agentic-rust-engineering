@@ -160,6 +160,11 @@ class LedgerTest(unittest.TestCase):
                 led.add(kind, **fields)
         self.assertEqual(led.doc["events"], [])
 
+    def test_an_event_field_named_kind_is_accepted(self) -> None:
+        led = self.make()
+        led.add("human_intervention", agent_label="ag7k2m", kind="message")
+        self.assertEqual(led.doc["events"][0]["kind"], "message")
+
     def test_header_validation_and_event_cap(self) -> None:
         now = lambda: dt.datetime(2026, 12, 10, tzinfo=dt.timezone.utc)  # noqa: E731
         for args in (("bad id", "k7q2m9", "h", 0.5, "cold"), ("c1", "ARM-A-1", "h", 0.5, "cold"), ("c1", "k7q2m9", "h", 0.5, "tepid")):

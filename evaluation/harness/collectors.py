@@ -290,7 +290,7 @@ class Ledger:
                           "header": {"host_machine_class": host_machine_class, "load_average_at_start": load_average,
                                      "cache_state": cache_state}, "events": []}
 
-    def add(self, kind: str, **fields: object) -> int:
+    def add(self, kind: str, /, **fields: object) -> int:
         """Append one event; returns its index (the scorer record points at the checklist event by index)."""
         if kind not in EVENT_FIELDS or set(fields) != set(EVENT_FIELDS[kind]):
             raise LedgerError(f"fields of {kind}")
