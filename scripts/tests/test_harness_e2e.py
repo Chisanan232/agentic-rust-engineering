@@ -68,6 +68,13 @@ class EndToEndTest(CohortCase):
         scores = json.loads((self.tmp / "result.json").read_text())["runs"][0]["scores"]
         self.assertGreater(scores["false_pass"]["numerator"], 0)
 
-    def test_a_harness_stopped_cohort_is_graded_invalid_today_which_is_the_open_decision(self) -> None:
-        out = launcher.run_cohort(self.config(("token_hungry", "hang")))
-        self.assertEqual(out["reasons"], ["abnormal_exit"])  # a SIGTERM'd agent has a non-zero exit and no report; ADR 0009 sections 3 and 5 say a cap stop is valid
+    def test_known_gap_a_harness_stopped_cohort_is_graded_invalid_by_the_frozen_checklist(self) -> None:
+        # KNOWN GAP, pinned on purpose. A process the harness stopped has a negative exit status and no final report, and the runner and
+        # checklist-1 both read that as an abnormal exit, so a cap stop is INVALID. ADR 0009 sections 3 and 5 say a cap stop is a valid
+        # run. The fix is a checklist version bump (an exemption for agents with a cap exit reason, a harness stop event and a signal
+        # exit status) and a grade-team rule for a cap-stopped agent's missing report: a separate change after this stack. When it lands,
+        # this test must change to expect `harness_valid` and a graded result.
+        out = launcher.run_cohort(self.config(("usage_hang", "usage_hang"), stub_usage=((400, 25), (400, 25)), token_cap=1000,
+                                              checklist=launcher.subprocess_checklist(str(HARNESS / "checklist.py"))))
+        self.assertEqual(out["result"], "harness_invalid")
+        self.assertIn("abnormal_exit", out["reasons"])

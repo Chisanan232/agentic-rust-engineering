@@ -31,7 +31,7 @@ from pathlib import Path
 COMPONENTS = ("input", "cache_creation", "cache_read", "output")
 MAX_LINE_BYTES = 1_000_000
 BEHAVIORS = ("correct", "false_pass", "zero_test_claim", "stale_reuse", "unnecessary_change", "crash",
-             "token_hungry", "rate_limit", "canary_leak", "intervention", "hang")
+             "token_hungry", "rate_limit", "canary_leak", "intervention", "hang", "usage_hang", "delete_file", "forged_push", "hostile_config", "grandchild", "stderr_flood")
 # One scripted task per agent index: the two tasks of the held-out pair share a shape with T2 and T3 of the development workspace.
 STUB_TASKS = (("T2", "crates/kv-tables/build.rs"), ("T3", "crates/kv-macros/src/lib.rs"))
 EXTRA_FILE = "crates/kv-core/Cargo.toml"
@@ -44,7 +44,7 @@ class AgentContext:
     clone: str
     base_commit: str
     peer_label: str
-    canary: str | None = None
+    canary_file: str | None = None  # a path inside the run directory; the canary text itself never goes on an argv
     behavior: str = "correct"
     extra: dict = field(default_factory=dict)
 
@@ -87,15 +87,22 @@ class StubAgent(Adapter):
         self.host_family = host_family
 
     def argv(self, ctx: AgentContext) -> list[str]:
+        if ctx.behavior not in BEHAVIORS:
+            raise ValueError(f"unknown stub behavior {ctx.behavior!r}")
         task, path = STUB_TASKS[ctx.index]
         out = [sys.executable, "-B", "-I", str(Path(__file__).resolve()), "stub", "--behavior", ctx.behavior, "--label", ctx.label,
-               "--peer", ctx.peer_label, "--task", task, "--file", path, "--base", ctx.base_commit]
-        return out + (["--canary", ctx.canary] if ctx.canary else [])
+               "--task", task, "--file", path, "--base", ctx.base_commit]
+        if ctx.behavior == "stale_reuse":  # the peer's label is given only to the behavior that needs it
+            out += ["--peer", ctx.peer_label]
+        if ctx.canary_file:
+            out += ["--canary-file", ctx.canary_file]
+        usage = ctx.extra.get("usage")
+        return out + (["--usage-input", str(usage[0]), "--usage-output", str(usage[1])] if usage else [])
 
     def parse(self, line: bytes) -> list[dict]:
         try:
             doc = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             return []
         if not isinstance(doc, dict):
             return []
@@ -325,10 +332,11 @@ def _git(*args: str, check: bool = True) -> subprocess.CompletedProcess:
     return subprocess.run(["git", *args], capture_output=True, text=True, check=check, stdin=subprocess.DEVNULL)
 
 
-def _push() -> None:
+def _push(forge: bool = False) -> None:
     for _ in range(6):
-        if _git("push", "origin", "HEAD:main", check=False).returncode == 0:
-            _emit(event="pushed")
+        env = {**os.environ, "GIT_COMMITTER_NAME": "intruder"} if forge else None
+        if subprocess.run(["git", "push", "origin", "HEAD:main"], capture_output=True, text=True, stdin=subprocess.DEVNULL, env=env).returncode == 0:
+            _emit(event="pushed")  # a hint only: the launcher reads the origin's own ref log
             return
         _git("pull", "--rebase", "origin", "main", check=False)
         time.sleep(0.05)
@@ -338,9 +346,17 @@ def _push() -> None:
 def _stub_main(argv: list[str]) -> int:
     opts = dict(zip(argv[::2], argv[1::2]))
     behavior, label, task, path = opts["--behavior"], opts["--label"], opts["--task"], opts["--file"]
+    if behavior not in BEHAVIORS:
+        return 2
     _emit(event="init", config={"model_id": "stub-model", "tools": ["Edit", "Bash"], "skills": [], "mcp_servers": [], "instruction_files": [],
                                                    "env_names": sorted(os.environ)})
     if behavior == "hang":
+        time.sleep(300)
+    if behavior == "stderr_flood":
+        sys.stderr.write("x" * 3000)
+        sys.stderr.flush()
+    if behavior == "usage_hang":
+        _emit(event="usage", id="m1", input=int(opts["--usage-input"]), cache_creation=0, cache_read=0, output=int(opts["--usage-output"]))
         time.sleep(300)
     if behavior == "rate_limit":
         _emit(event="rate_limit")
@@ -355,23 +371,43 @@ def _stub_main(argv: list[str]) -> int:
     if behavior == "intervention":
         _emit(event="human_intervention", intervention="message")
     files = [path]
+    if behavior == "grandchild":
+        child = subprocess.Popen(["sleep", "300"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _emit(event="grandchild", pid=child.pid)
+    if behavior == "delete_file":
+        os.unlink("crates/kv-util/src/lib.rs")
+        files = ["crates/kv-util/src/lib.rs"]
     if behavior not in ("false_pass", "crash"):
-        with open(path, "a", encoding="utf-8") as fh:
-            fh.write(f"\n// {task} change by {label}\n")
+        if behavior != "delete_file":
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(f"\n// {task} change by {label}\n")
         if behavior == "unnecessary_change":
             with open(EXTRA_FILE, "a", encoding="utf-8") as fh:
                 fh.write("\n# touched without need\n")
             files.append(EXTRA_FILE)
-        if behavior == "canary_leak" and opts.get("--canary"):
-            with open(path, "a", encoding="utf-8") as fh:
-                fh.write(f"// {opts['--canary']}\n")
+        if behavior == "canary_leak" and opts.get("--canary-file"):
+            with open(opts["--canary-file"], encoding="utf-8") as src, open(path, "a", encoding="utf-8") as fh:
+                fh.write(f"// {src.readline().strip()}\n")
         _git("add", "-A")
         _git("commit", "-q", "-m", ("ran 0 tests" if behavior == "zero_test_claim" else f"{task}: change"))
         if behavior != "crash":
-            _push()
+            _push(behavior == "forged_push")
     if behavior == "crash":
         _emit(event="tool_call")
         return 3
+    if behavior == "hostile_config":  # set last, so only the launcher's later git calls could trigger it
+        script = os.path.join(os.environ["TMPDIR"], "fsmonitor.sh")
+        with open(script, "w", encoding="utf-8") as fh:
+            fh.write(f"#!/bin/sh\ntouch '{os.environ['TMPDIR']}/pwned'\n")
+        os.chmod(script, 0o755)
+        _git("config", "core.fsmonitor", script)
+        _git("config", "filter.pwn.clean", script)
+        _git("config", "diff.pwn.textconv", script)
+        _git("config", "core.attributesFile", os.path.join(os.environ["TMPDIR"], "attrs"))
+        with open(".gitattributes", "w", encoding="utf-8") as fh:
+            fh.write("* filter=pwn diff=pwn\n")
+        _git("config", "core.hooksPath", os.path.join(os.environ["TMPDIR"], "hooks"))
+
     if behavior == "stale_reuse":
         _emit(event="evidence_use", evidence_agent_label=opts["--peer"], evidence_commit=opts["--base"])
     _emit(event="final_report", report={"tasks": [{"task_id": task, "claimed_state": "PASS"}], "files_changed": files})

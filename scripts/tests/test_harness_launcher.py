@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -214,7 +215,7 @@ class StopTest(CohortCase):
         self.assertEqual([a["exit_reason"] for a in tr["agents"]], ["token_cap", "token_cap"])
         self.assertEqual([e["exit_code"] for e in led["events"] if e["type"] == "agent_exit"], [-signal.SIGTERM] * 2)  # the real status, never a made-up 0
         d = json.loads((self.tmp / "out" / "inputs" / "definition.json").read_text())
-        self.assertEqual((d["stop_threshold"], d["enforcing_components"], d["informational_totals"]["D3_fresh_input_and_output"]), (42500, ["input", "output"], 43000))
+        self.assertEqual((d["pins"]["stop_threshold"], d["pins"]["enforcing_components"], d["informational_totals"]["D3_fresh_input_and_output"]), (42500, ["input", "output"], 43000))
 
     def test_the_same_usage_does_not_stop_under_a_definition_that_excludes_it(self) -> None:
         cfg = self.config(("token_hungry", "hang"), token_definition=launcher.TokenDefinition(["cache_read"]), token_cap=50000, wall_cap_s=1.0)
@@ -294,6 +295,337 @@ class RealChecklistTest(CohortCase):
         self.assertEqual(self.run_real(("intervention", "correct"))["reasons"], ["human_intervention"])
         out = self.run_real(("canary_leak", "correct"), out_dir=str(self.tmp / "out2"))
         self.assertIn("canary_in_file", out["reasons"])
+
+
+class ReviewFixTest(CohortCase):
+    """One test per finding of the independent review; each pins the behavior a mutant would remove."""
+
+    def run_it(self, behaviors=("correct", "correct"), **kw) -> dict:
+        return launcher.run_cohort(self.config(behaviors, **kw))
+
+    def ledger(self, out: dict) -> dict:
+        return json.loads(Path(out["ledger"]).read_text())
+
+    def test_the_canary_text_is_never_on_an_argv_only_a_private_file_path(self) -> None:
+        seen: list[list[str]] = []
+        orig = ada.StubAgent.argv
+
+        def spy(self_, ctx):
+            argv = orig(self_, ctx)
+            seen.append(argv)
+            if ctx.canary_file:
+                seen.append([oct(os.stat(ctx.canary_file).st_mode & 0o777)])
+            return argv
+        ada.StubAgent.argv = spy
+        self.addCleanup(setattr, ada.StubAgent, "argv", orig)
+        out = self.run_it(("canary_leak", "correct"))
+        flat = [a for argv in seen for a in argv]
+        self.assertFalse([a for a in flat if "CANARY-0123456789" in a])
+        self.assertIn("--canary-file", flat)
+        self.assertIn("0o600", flat)
+        blob = b"".join(p.read_bytes() for p in Path(out["inputs"]["artifacts"]).rglob("*") if p.is_file())
+        self.assertIn(b"CANARY-0123456789", blob)  # the leak itself is still observable by the checklist's inputs
+
+    def stop_reasons(self, usage, cap=1000, wall=1.0) -> list[str]:
+        out = self.run_it(("usage_hang", "usage_hang"), stub_usage=usage, token_cap=cap, wall_cap_s=wall, out_dir=str(self.tmp / f"out-{usage[0][0]}-{usage[0][1]}"))
+        return [e["reason"] for e in self.ledger(out)["events"] if e["type"] == "stop_started_by_harness"]
+
+    def test_stop_is_at_exactly_85_percent_of_the_sum_over_both_agents(self) -> None:
+        self.assertEqual(self.stop_reasons(((400, 25), (400, 25))), ["token_threshold"])   # 850 = 85% of 1000: stop at >=, and as a sum, not a maximum
+        self.assertEqual(self.stop_reasons(((400, 24), (400, 25))), ["time_limit"])        # 849: not yet
+
+    def test_a_deleted_file_is_not_an_empty_artifact(self) -> None:
+        out = self.run_it(("delete_file", "correct"))
+        produced = json.loads(Path(out["inputs"]["produced_files"]).read_text())
+        self.assertNotIn("crates/kv-util/src/lib.rs", produced)
+        self.assertFalse((Path(out["inputs"]["artifacts"]) / "crates/kv-util/src/lib.rs").exists())
+
+    def test_an_unreadable_blob_makes_the_artifacts_unverifiable_not_empty(self) -> None:
+        orig = launcher.Cohort.git_bytes
+
+        def broken(self_, *argv, cwd):
+            if argv[0] == "show":
+                raise launcher.LauncherError("git show failed")
+            return orig(self_, *argv, cwd=cwd)
+        launcher.Cohort.git_bytes = broken
+        self.addCleanup(setattr, launcher.Cohort, "git_bytes", orig)
+        with self.assertRaises(launcher.NotRecordable):
+            self.run_it()
+
+    def test_a_dead_stream_reader_aborts_the_run(self) -> None:
+        class Exploding(ada.StubAgent):
+            def parse(self, line):
+                raise RuntimeError("parser bug")
+        with self.assertRaisesRegex(launcher.LauncherError, "reader failed"):
+            self.run_it(adapters=(Exploding(), Exploding()))
+        self.assertFalse((self.tmp / "out" / "ledger.json").exists())
+
+    def test_each_push_is_attributed_by_the_pushers_own_identity_not_the_tip(self) -> None:
+        out = self.run_it(keep_run_dir=True)
+        origin = next((self.tmp / "runs").glob("cohort-*/origin.git"))
+        log = subprocess.run(["git", "-C", str(origin), "log", "--format=%H %an", "refs/heads/main"], capture_output=True, text=True).stdout.split("\n")
+        author = {h: n for h, n in (l.split(" ", 1) for l in log if l)}
+        pushes = [(e["commit"], e["agent_label"]) for e in self.ledger(out)["events"] if e["type"] == "push_to_origin"]
+        self.assertEqual(len(pushes), 2)
+        for commit, label in pushes:
+            self.assertEqual(author[commit], label)
+        launcher.safe_rmtree(str(origin.parent), str(self.tmp / "runs"), {str(origin.parent)})
+
+    def test_a_push_by_an_unknown_identity_cannot_be_recorded(self) -> None:
+        with self.assertRaises(launcher.LauncherError):
+            self.run_it(("forged_push", "correct"))
+        self.assertFalse((self.tmp / "out" / "ledger.json").exists())
+
+    def test_the_token_definition_and_caps_are_fingerprinted_in_the_sealed_ledger(self) -> None:
+        out = self.run_it()
+        d = json.loads((self.tmp / "out" / "inputs" / "definition.json").read_text())
+        host = self.ledger(out)["header"]["host_machine_class"]
+        self.assertTrue(host.endswith("+pins-" + d["pins_sha256"][:16]))
+        pins = d["pins"]
+        self.assertEqual(launcher.col.sha256_hex(json.dumps(pins, sort_keys=True, separators=(",", ":")).encode()), d["pins_sha256"])
+        other = launcher.definition_pins(self.config(token_cap=60000))
+        self.assertNotEqual(other, pins)
+
+    def test_extra_environment_may_not_override_isolation_variables(self) -> None:
+        for name in ("HOME", "PATH", "CARGO_HOME", "CARGO_TARGET_DIR", "TMPDIR", "GIT_CONFIG_GLOBAL", "CARGO_NET_OFFLINE", "GIT_AUTHOR_NAME"):
+            with self.assertRaisesRegex(launcher.LauncherError, "override|refused"):
+                self.run_it(extra_env={name: "/elsewhere"})
+        self.assertEqual(list((self.tmp / "runs").iterdir()), [])
+
+    def test_git_run_by_the_launcher_ignores_repository_controlled_fsmonitor_and_hooks(self) -> None:
+        self.run_it(("hostile_config", "correct"), keep_run_dir=True)
+        run = next((self.tmp / "runs").glob("cohort-*"))
+        self.assertFalse(list(run.glob("agents/*/tmp/pwned")))
+        launcher.safe_rmtree(str(run), str(self.tmp / "runs"), {str(run)})
+
+    def test_the_launcher_never_runs_git_inside_an_agent_clone(self) -> None:
+        cwds: list[str] = []
+        orig = subprocess.run
+
+        def spy(argv, *a, **kw):
+            if isinstance(argv, list) and argv and str(argv[0]).endswith("git"):
+                cwds.append(str(kw.get("cwd")))
+            return orig(argv, *a, **kw)
+        launcher.subprocess.run = spy
+        self.addCleanup(setattr, launcher.subprocess, "run", orig)
+        self.run_it(("hostile_config", "correct"), keep_run_dir=True)
+        self.assertTrue(cwds)
+        self.assertFalse([c for c in cwds if "/agents/" in c], cwds)
+        run = next((self.tmp / "runs").glob("cohort-*"))
+        self.assertFalse(list(run.glob("agents/*/tmp/pwned")))  # no filter, textconv, monitor or hook of the clone ran
+        launcher.safe_rmtree(str(run), str(self.tmp / "runs"), {str(run)})
+
+    def test_git_commands_on_the_origin_carry_the_hardening_options(self) -> None:
+        for opt in ("--no-optional-locks", "core.fsmonitor=false", "core.hooksPath=/dev/null", "core.attributesFile=/dev/null", "diff.external="):
+            self.assertIn(opt, launcher.GIT_SAFE)
+        cohort = launcher.Cohort(self.config())
+        cohort.check()
+        cohort.setup()
+        self.addCleanup(cohort.close)
+        for name in ("GIT_ATTR_NOSYSTEM", "GIT_CONFIG_NOSYSTEM", "GIT_OPTIONAL_LOCKS"):
+            self.assertEqual(cohort.git_env[name], "1" if name != "GIT_OPTIONAL_LOCKS" else "0")
+
+    def test_a_stderr_log_over_its_cap_makes_the_artifacts_unverifiable(self) -> None:
+        old = launcher.MAX_STDERR_BYTES
+        launcher.MAX_STDERR_BYTES = 1000
+        self.addCleanup(setattr, launcher, "MAX_STDERR_BYTES", old)
+        with self.assertRaises(launcher.NotRecordable):
+            self.run_it(("stderr_flood", "correct"))
+        self.assertFalse(list((self.tmp / "out" / "inputs").glob("artifacts/_harness/*")))
+
+    def test_group_kill_reaches_grandchildren_that_outlive_their_agent(self) -> None:
+        out = self.run_it(("grandchild", "correct"))
+        stream = Path(out["inputs"]["streams"][0]).read_text() + Path(out["inputs"]["streams"][1]).read_text()
+        pid = next(json.loads(l)["pid"] for l in stream.splitlines() if '"grandchild"' in l)
+        time.sleep(0.2)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+
+    def test_no_signal_is_sent_to_a_reaped_process_group(self) -> None:
+        st = launcher.AgentState("ag7k2m", 0, None, "x", {})
+        st.proc = subprocess.Popen([sys.executable, "-c", "pass"])
+        st.proc.wait()
+        orig = os.killpg
+        os.killpg = lambda *a: self.fail("killpg on a reaped pid")
+        try:
+            launcher.Cohort(self.config()).kill_group(st, signal.SIGKILL)
+        finally:
+            os.killpg = orig
+
+    def test_repeated_usage_ids_keep_the_larger_figures(self) -> None:
+        self.assertEqual(launcher.merge_usage({"input": 5, "output": 9, "cache_read": None}, {"input": 7, "output": 3, "cache_read": 2}),
+                         {"input": 7, "output": 9, "cache_read": 2})
+        self.assertEqual(launcher.merge_usage(None, {"input": 1}), {"input": 1})
+
+    def test_memory_bounds_abort_instead_of_truncating(self) -> None:
+        old = launcher.MAX_STREAM_BYTES
+        launcher.MAX_STREAM_BYTES = 50
+        try:
+            with self.assertRaisesRegex(launcher.LauncherError, "reader failed"):
+                self.run_it()
+        finally:
+            launcher.MAX_STREAM_BYTES = old
+        old = launcher.MAX_CALLS
+        launcher.MAX_CALLS = 0
+        try:
+            with self.assertRaises(launcher.LauncherError):
+                self.run_it()
+        finally:
+            launcher.MAX_CALLS = old
+
+    def test_the_unreported_environment_is_not_replaced_by_the_launchers_intent(self) -> None:
+        class Silent(ada.StubAgent):
+            def parse(self, line):
+                out = super().parse(line)
+                for e in out:
+                    if e["kind"] == "init":
+                        e["config"].pop("env_names", None)
+                return out
+        cfg = self.config(adapters=(Silent(), Silent()), checklist=launcher.subprocess_checklist(str(HARNESS / "checklist.py")))
+        with self.assertRaises(launcher.NotRecordable):
+            launcher.run_cohort(cfg)
+
+    def test_refusals_for_unsafe_or_unknown_settings(self) -> None:
+        for kw, text in ((dict(eval_home=os.path.expanduser("~")), "real home"), (dict(wall_cap_s=float("inf")), "finite"), (dict(wall_cap_s=float("nan")), "finite"),
+                         (dict(token_cap=10), "token cap"), (dict(token_cap=True), "caps")):
+            with self.assertRaisesRegex(launcher.LauncherError, text, msg=str(kw)):
+                launcher.Cohort(self.config(**kw)).check()
+        (self.tmp / "empty.txt").write_text("\n")
+        with self.assertRaisesRegex(launcher.LauncherError, "empty"):
+            launcher.Cohort(self.config(canary_file=str(self.tmp / "empty.txt"))).check()
+        with self.assertRaisesRegex(launcher.LauncherError, "unknown stub behavior"):
+            launcher.Cohort(self.config(("not-a-behavior", "correct"))).check()
+        with self.assertRaises(ValueError):
+            ada.StubAgent().argv(ada.AgentContext("ag7k2m", 0, "x", "b", "ag9x4p", None, "nope"))
+
+    def test_a_real_adapter_needs_the_owners_authorization_record(self) -> None:
+        class Real(ada.StubAgent):
+            evidence_class = "real_agent_run"
+        with self.assertRaisesRegex(launcher.LauncherError, "NOT_RUN"):
+            launcher.Cohort(self.config(adapters=(Real(), Real()))).check()
+        launcher.Cohort(self.config(adapters=(Real(), Real()), real_run_authorization="record-1")).check()
+
+    def test_a_cleanup_failure_does_not_mask_the_result(self) -> None:
+        orig = launcher.safe_rmtree
+        launcher.safe_rmtree = lambda *a: (_ for _ in ()).throw(OSError("busy"))
+        self.addCleanup(setattr, launcher, "safe_rmtree", orig)
+        out = self.run_it()
+        self.assertEqual(out["result"], "harness_valid")
+        launcher.safe_rmtree = orig
+        for d in (self.tmp / "runs").iterdir():
+            launcher.safe_rmtree(str(d), str(self.tmp / "runs"), {str(d)})
+
+    def test_stderr_is_part_of_the_scanned_artifacts(self) -> None:
+        out = self.run_it()
+        self.assertTrue(list(Path(out["inputs"]["artifacts"]).glob("_harness/stderr-*.txt")))
+
+
+class PushAttributionTest(CohortCase):
+    """The push record is attributed only when the origin's ref log, the launcher's hook log and the commit's committer all agree."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.cohort = launcher.Cohort(self.config())
+        self.cohort.check()
+        self.cohort.setup()
+        self.addCleanup(self.cohort.close)
+        c = self.cohort
+        c.ledger = launcher.col.Ledger("wc-f05-isolated", c.cohort_id, "h", 0.0, "cold", lambda: launcher.dt.datetime.now(launcher.dt.timezone.utc))
+        self.label = c.states[0].label
+        self.work = self.tmp / "work"
+        subprocess.run(["git", "clone", "-q", c.origin, str(self.work)], check=True, capture_output=True, env=c.git_env)
+
+    def push(self, pusher: str, committer: str) -> None:
+        env = {**self.cohort.git_env, "GIT_COMMITTER_NAME": committer, "GIT_AUTHOR_NAME": committer, "GIT_COMMITTER_EMAIL": "a@invalid", "GIT_AUTHOR_EMAIL": "a@invalid"}
+        (self.work / "f").write_text(os.urandom(4).hex())
+        subprocess.run(["git", "add", "-A"], cwd=self.work, check=True, capture_output=True, env=env)
+        subprocess.run(["git", "commit", "-q", "-m", "x"], cwd=self.work, check=True, capture_output=True, env=env)
+        subprocess.run(["git", "push", "-q", "origin", "HEAD:main"], cwd=self.work, check=True, capture_output=True, env={**env, "GIT_COMMITTER_NAME": pusher})
+
+    def pushes(self) -> list[dict]:
+        return [e for e in self.cohort.ledger.doc["events"] if e["type"] == "push_to_origin"]
+
+    def test_a_consistent_push_is_attributed(self) -> None:
+        self.push(self.label, self.label)
+        self.cohort.drain_pushes()
+        self.assertEqual((len(self.pushes()), self.pushes()[0]["agent_label"], self.cohort.push_unverified), (1, self.label, False))
+
+    def test_a_push_whose_committer_is_not_the_named_agent_is_unverified(self) -> None:
+        self.push(self.label, "intruder")
+        self.cohort.drain_pushes()
+        self.assertTrue(self.cohort.push_unverified)
+        self.assertEqual(self.pushes(), [])
+
+    def test_a_pusher_name_that_is_no_label_is_unverified(self) -> None:
+        self.push("someone", "someone")
+        self.cohort.drain_pushes()
+        self.assertTrue(self.cohort.push_unverified)
+
+    def test_a_shortened_or_rewritten_ref_log_is_tampering(self) -> None:
+        self.push(self.label, self.label)
+        self.cohort.drain_pushes()
+        self.assertFalse(self.cohort.push_unverified)
+        log = Path(self.cohort.origin) / "logs" / "refs" / "heads" / "main"
+        log.write_text("")
+        self.cohort.drain_pushes()
+        self.assertTrue(self.cohort.push_unverified)
+
+    def test_a_rewritten_name_in_the_ref_log_disagrees_with_the_hook_log(self) -> None:
+        self.push(self.label, self.label)
+        log = Path(self.cohort.origin) / "logs" / "refs" / "heads" / "main"
+        log.write_text(log.read_text().replace(self.label, self.cohort.states[1].label))
+        self.cohort.drain_pushes()
+        self.assertTrue(self.cohort.push_unverified)
+
+    def test_a_hook_log_that_lost_a_line_is_unverified_after_the_wait(self) -> None:
+        self.push(self.label, self.label)
+        Path(self.cohort.receive_log).write_text("")
+        old = launcher.HOOK_WAIT_TRIES
+        launcher.HOOK_WAIT_TRIES = 2
+        self.addCleanup(setattr, launcher, "HOOK_WAIT_TRIES", old)
+        self.cohort.drain_pushes()
+        self.assertTrue(self.cohort.push_unverified)
+
+    def test_the_peer_label_is_given_only_to_the_behavior_that_needs_it(self) -> None:
+        a = ada.StubAgent()
+        ctx = ada.AgentContext("ag7k2m", 0, "x", "b", "ag9x4p", None, "correct")
+        self.assertNotIn("ag9x4p", a.argv(ctx))
+        self.assertIn("ag9x4p", a.argv(ada.AgentContext("ag7k2m", 0, "x", "b", "ag9x4p", None, "stale_reuse")))
+
+
+class ChecklistGateTest(CohortCase):
+    def script(self, body: str) -> str:
+        p = self.tmp / "fake_checklist.py"
+        p.write_text(body)
+        return str(p)
+
+    def inputs(self) -> dict:
+        (self.tmp / "l.json").write_text("{}")
+        return {"ledger": str(self.tmp / "l.json"), "transcript": str(self.tmp / "l.json"), "streams": []}
+
+    def test_the_checklist_must_be_the_frozen_one(self) -> None:
+        path = self.script("print('{}')")
+        with self.assertRaisesRegex(launcher.LauncherError, "frozen"):
+            launcher.subprocess_checklist(path)
+        launcher.subprocess_checklist(path, None)  # the explicit test override
+        launcher.subprocess_checklist(str(HARNESS / "checklist.py"))  # the real file matches the pin
+        self.assertEqual(launcher.FROZEN_CHECKLIST_SHA256, launcher.file_sha256(str(HARNESS / "checklist.py")))
+
+    def test_the_run_command_refuses_an_unpinned_checklist(self) -> None:
+        r = subprocess.run([sys.executable, "-B", "-I", str(HARNESS / "launcher.py"), "run", "--config", "x", "--token-components", "input", "--token-cap", "1000", "--wall-cap-s", "1",
+                            "--checklist", self.script("print('{}')"), "--accept-partial-access-log", "no", "--out-dir", str(self.tmp / "o")], capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+
+    def test_a_verdict_that_disagrees_with_the_exit_status_is_unverifiable(self) -> None:
+        for code, verdict in ((1, "harness_valid"), (0, "harness_invalid"), (4, "harness_valid"), (3, "harness_invalid")):
+            run = launcher.subprocess_checklist(self.script(f"import sys\nprint('{{\"result\": \"{verdict}\"}}')\nsys.exit({code})"), None)
+            self.assertEqual(run(self.inputs())["result"], "unverifiable", (code, verdict))
+        run = launcher.subprocess_checklist(self.script("print('not json')"), None)
+        self.assertEqual(run(self.inputs())["result"], "unverifiable")
+        run = launcher.subprocess_checklist(self.script("import sys\nprint('{\"result\": \"harness_valid\"}')\nsys.exit(0)"), None)
+        self.assertEqual(run(self.inputs())["result"], "harness_valid")
+        with self.assertRaisesRegex(launcher.LauncherError, "could not run"):
+            launcher.subprocess_checklist(self.script("import sys\nsys.exit(2)"), None)(self.inputs())
 
 
 class SamplerTest(unittest.TestCase):

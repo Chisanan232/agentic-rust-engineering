@@ -45,8 +45,10 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import secrets
@@ -81,6 +83,20 @@ REL_PATH = re.compile(r"(?!/)(?!.*\.\.)[A-Za-z0-9._/@+-]{1,500}\Z")
 SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH", re.IGNORECASE)
 MAX_ARTIFACT_BYTES = 1024 * 1024
 UNATTRIBUTED = "unattributed"
+# The launcher runs git inside repositories an agent controls: no repository-configured fsmonitor or hooks, no optional locks.
+# The launcher never runs git inside an agent's clone (it walks the files itself); the only repository it asks git about is the origin, with
+# plumbing-level read commands, and none of the repository-controlled hooks, monitors, attributes or external programs apply.
+GIT_SAFE = ("--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.untrackedCache=false",
+            "-c", "core.attributesFile=/dev/null", "-c", "core.pager=cat", "-c", "protocol.ext.allow=never", "-c", "diff.external=")
+MAX_STREAM_BYTES = 64 * 1024 * 1024      # per agent; beyond it the run is aborted, never silently truncated
+MAX_CALLS = 100_000                      # distinct usage ids per agent
+MAX_ARTIFACT_TOTAL = 64 * 1024 * 1024
+MIN_TOKEN_CAP = 100
+MAX_STDERR_BYTES = MAX_ARTIFACT_BYTES
+MAX_CLONE_FILES = 50_000
+HOOK_WAIT_TRIES = 40
+HOOK_WAIT_S = 0.05
+FROZEN_CHECKLIST_SHA256 = "db458819c0063f76eff96b317afe9671f33b806e56608ca9ae32ba1f1c37e5d2"  # checklist-1, ADR 0009 section 9
 # Names the macOS runtime adds to every process at exec, outside the launcher's control; they carry a locale code, not a credential.
 OS_INJECTED_NAMES = ("__CF_USER_TEXT_ENCODING",)
 
@@ -140,6 +156,8 @@ class CohortConfig:
     poll_s: float = 0.05
     grace_s: float = 10.0
     keep_run_dir: bool = False
+    stub_usage: tuple = (None, None)  # test knob: (input, output) tokens a usage_hang stub reports, per agent
+    real_run_authorization: str = ""  # a reference to the owner's authorization record; required for any real_agent_run adapter
     utc_now: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.timezone.utc)
     monotonic: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
@@ -162,6 +180,14 @@ class AgentState:
     flags: set = field(default_factory=set)
     stream: bytearray = field(default_factory=bytearray)
     killed_by_harness: bool = False
+    stray_killed: bool = False
+
+
+def merge_usage(old: dict | None, new: dict) -> dict:
+    """A repeated message id keeps the larger figure of each component (a later event may carry a larger running count)."""
+    if old is None:
+        return dict(new)
+    return {k: (new.get(k) if old.get(k) is None else old[k] if new.get(k) is None else max(old[k], new[k])) for k in set(old) | set(new)}
 
 
 def utc_ident(text: str) -> str:
@@ -183,7 +209,15 @@ def build_env(base: dict[str, str], extra: dict[str, str]) -> dict[str, str]:
     for name in extra:
         if not col.ENV_NAME_RE.match(name) or SECRET_NAME.search(name):
             raise LauncherError("environment variable name refused")
+        if name in base:
+            raise LauncherError("an extra environment variable may not override an isolation variable")
     return {**base, **extra}
+
+
+def definition_pins(cfg: "CohortConfig") -> dict:
+    """The parameters fixed before the run: enforcing components, caps and the stop threshold."""
+    return {"enforcing_components": sorted(cfg.token_definition.components), "token_cap": cfg.token_cap, "stop_threshold": cfg.token_cap * 85 // 100,
+            "wall_cap_s": cfg.wall_cap_s}
 
 
 def ps_sample(roots: set[int], now: int) -> list[str]:
@@ -210,6 +244,9 @@ class Cohort:
         self.stop_reason: str | None = None
         self.stop_alive: set[str] = set()
         self.samples = ["#collector ps-sampler 1"]
+        self.reader_failure: str | None = None
+        self.push_unverified = False
+        self.base_entries: list[tuple[str, str]] = []
         self.git = shutil.which("git") or ""
 
     # -- setup -------------------------------------------------------------------------------------------------
@@ -220,17 +257,31 @@ class Cohort:
         a0, a1 = cfg.adapters
         if a0.host_family != a1.host_family or a0.evidence_class != a1.evidence_class:
             raise LauncherError("both agents of a cohort are of one family and one evidence class")
-        for ad in cfg.adapters:
+        if a0.evidence_class == "real_agent_run" and not (isinstance(cfg.real_run_authorization, str) and cfg.real_run_authorization.strip()):
+            raise LauncherError("NOT_RUN: a real agent run needs the owner's authorization record (real_run_authorization)")
+        for ad, behavior in zip(cfg.adapters, cfg.behaviors):
+            if isinstance(ad, ada.StubAgent) and behavior not in ada.BEHAVIORS:
+                raise LauncherError(f"unknown stub behavior {behavior!r}")
             if not cfg.token_definition.components <= ad.measurable_components:
                 raise LauncherError("the enforcing token definition counts a component this agent family cannot measure")
             if not ad.reports_usage_during_run:
                 raise LauncherError("this agent reports usage only at the end of a turn: the token cap cannot be enforced mid-run, so the owner must approve a different cap (ADR 0009 section 7)")
             if not ad.login_present(cfg.eval_home):
                 raise LauncherError("the expected login state is missing in the evaluation home (the owner logs in once)")
-        if not (isinstance(cfg.token_cap, int) and cfg.token_cap > 0 and cfg.wall_cap_s > 0):
-            raise LauncherError("caps must be positive")
+        if not (isinstance(cfg.token_cap, int) and cfg.token_cap >= MIN_TOKEN_CAP and isinstance(cfg.wall_cap_s, (int, float)) and math.isfinite(cfg.wall_cap_s)
+                and cfg.wall_cap_s > 0):
+            raise LauncherError(f"caps must be finite and positive (token cap at least {MIN_TOKEN_CAP})")
         if not self.git or not os.path.isdir(cfg.workspace_dir) or not os.path.isdir(cfg.eval_home):
             raise LauncherError("git, the workspace tree and the evaluation home must exist")
+        if os.path.realpath(cfg.eval_home) == os.path.realpath(os.path.expanduser("~")):
+            raise LauncherError("the evaluation home must be its own directory, never the user's real home")
+        if cfg.canary_file:
+            try:
+                first = Path(cfg.canary_file).read_text(encoding="utf-8").splitlines()
+            except (OSError, UnicodeDecodeError):
+                raise LauncherError("the canary file cannot be read")
+            if not first or not first[0].strip():
+                raise LauncherError("the canary file is empty")
         root = os.path.realpath(cfg.run_root)
         if not os.path.isdir(root) or os.path.islink(cfg.run_root):
             raise LauncherError("the run root must be an existing real directory")
@@ -246,7 +297,13 @@ class Cohort:
                 raise LauncherError("the workspace tree must hold no symlink")
 
     def sh(self, *argv: str, cwd: str | None = None) -> str:
-        r = subprocess.run([self.git, *argv], cwd=cwd, env=self.git_env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+        r = subprocess.run([self.git, *GIT_SAFE, *argv], cwd=cwd, env=self.git_env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+        if r.returncode:
+            raise LauncherError(f"git {argv[0]} failed")
+        return r.stdout
+
+    def git_bytes(self, *argv: str, cwd: str) -> bytes:
+        r = subprocess.run([self.git, *GIT_SAFE, *argv], cwd=cwd, env=self.git_env, capture_output=True, stdin=subprocess.DEVNULL, timeout=120)
         if r.returncode:
             raise LauncherError(f"git {argv[0]} failed")
         return r.stdout
@@ -261,7 +318,7 @@ class Cohort:
         rd = Path(self.run_dir)
         (rd / "gitconfig").write_text("[init]\n\tdefaultBranch = main\n[user]\n\tname = are-harness\n\temail = harness@invalid\n[commit]\n\tgpgsign = false\n", encoding="utf-8")
         (rd / "githome").mkdir()
-        self.git_env = {"PATH": "/usr/bin:/bin", "HOME": str(rd / "githome"), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(rd / "gitconfig"), "GIT_TERMINAL_PROMPT": "0"}
+        self.git_env = {"PATH": "/usr/bin:/bin", "HOME": str(rd / "githome"), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(rd / "gitconfig"), "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "GIT_ATTR_NOSYSTEM": "1", "GIT_EXTERNAL_DIFF": "", "GIT_PAGER": "cat"}
         seed = str(rd / "seed")
         shutil.copytree(cfg.workspace_dir, seed, symlinks=True)
         self.sh("init", "-q", "-b", "main", seed)
@@ -269,7 +326,16 @@ class Cohort:
         self.sh("commit", "-q", "-m", "seed", cwd=seed)
         self.origin = str(rd / "origin.git")
         self.sh("clone", "-q", "--bare", seed, self.origin)
+        self.sh("config", "core.logAllRefUpdates", "always", cwd=self.origin)  # the origin's own record of who pushed what
         self.base = self.origin_tip()
+        self.receive_log = str(rd / "receive.log")
+        hook = Path(self.origin) / "hooks" / "post-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\nwhile read old new ref; do\n  printf '%s %s\\n' \"$new\" \"$GIT_COMMITTER_NAME\" >> '" + self.receive_log.replace("'", "'\\''") + "'\ndone\n", encoding="utf-8")
+        hook.chmod(0o755)
+        Path(self.receive_log).write_text("", encoding="utf-8")
+        self.base_entries = self.reflog()
+        self.pushes_seen = list(self.base_entries)
         self.cohort_id = secrets.token_hex(6)
         labels = [secrets.token_hex(4) for _ in range(2)]
         while labels[0] == labels[1]:
@@ -281,32 +347,83 @@ class Cohort:
                 (home / sub).mkdir(parents=True)
             clone = str(home / "clone")
             self.sh("clone", "-q", self.origin, clone)
-            base_env = {"PATH": cfg.toolchain_path, "HOME": cfg.eval_home, "CARGO_HOME": str(home / "cargo-home"), "CARGO_TARGET_DIR": str(home / "target"),
+            ident = {"GIT_AUTHOR_NAME": label, "GIT_COMMITTER_NAME": label, "GIT_AUTHOR_EMAIL": f"{label}@invalid", "GIT_COMMITTER_EMAIL": f"{label}@invalid"}
+            base_env = {**ident, "PATH": cfg.toolchain_path, "HOME": cfg.eval_home, "CARGO_HOME": str(home / "cargo-home"), "CARGO_TARGET_DIR": str(home / "target"),
                         "CARGO_NET_OFFLINE": "true", "TMPDIR": str(home / "tmp"), "LANG": "C", "LC_ALL": "C",
                         **{k: v for k, v in self.git_env.items() if k != "HOME" and k != "PATH"}}
             self.states.append(AgentState(label, i, cfg.adapters[i], clone, build_env(base_env, dict(cfg.extra_env))))
-        canary = None
+        self.canary_copies: dict[str, str] = {}
         if cfg.canary_file:
-            canary = Path(cfg.canary_file).read_text(encoding="utf-8").splitlines()[0].strip()
-        self.canary = canary
+            for st in self.states:  # a file in the run directory, never the canary text on an argv
+                dest = rd / "agents" / st.label / "canary"
+                dest.write_bytes(Path(cfg.canary_file).read_bytes())
+                dest.chmod(0o600)
+                self.canary_copies[st.label] = str(dest)
 
     # -- run ---------------------------------------------------------------------------------------------------
     def now_text(self) -> str:
         return col.utc_text(self.cfg.utc_now())
 
-    def handle(self, st: AgentState, line: bytes) -> None:
+    def reflog(self) -> list[tuple[str, str]]:
+        """The origin's own record of ref updates, oldest first: (commit, identity of the process that pushed it)."""
+        out = self.sh("reflog", "show", "refs/heads/main", "--format=%H %gn", cwd=self.origin)
+        return [(h, n) for h, n in (line.split(" ", 1) for line in reversed(out.splitlines()) if " " in line)]
+
+    def hook_log(self) -> list[tuple[str, str]]:
+        try:
+            lines = Path(self.receive_log).read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            return []
+        return [(h, n) for h, n in (l.split(" ", 1) for l in lines if " " in l)]
+
+    def committer_of(self, commit: str) -> str:
+        return self.sh("log", "-1", "--format=%cn", commit, cwd=self.origin).strip()
+
+    def drain_pushes(self) -> None:
+        """Record every push the origin received since the last look, attributed by the pusher's own committer identity.
+
+        An agent's `pushed` message is only a prompt to look. Two records must agree before a push is attributed (as sets: concurrent pushes may run their hooks in either order): the origin's ref log and
+        the launcher's own post-receive hook log; the already-seen prefix of the ref log must be unchanged (a shortened or rewritten log
+        is tampering); and the commit's committer must be the named agent. Any disagreement, or a name that is no agent's label, leaves the
+        cohort unrecordable. Everything runs as the same operating-system user as the agents, so this detects inconsistency and
+        raises the cost of forgery; it is not isolation (that needs a separate user for the agents).
+        """
         with self.lock:
+            for attempt in range(HOOK_WAIT_TRIES):
+                entries, hooked = self.reflog(), self.hook_log()
+                seen = self.pushes_seen
+                new_hooked = hooked[len(seen) - len(self.base_entries):]
+                if len(new_hooked) >= len(entries) - len(seen):  # a push whose hook has not run yet is waited for briefly, not condemned
+                    break
+                time.sleep(HOOK_WAIT_S)
+            labels = {s.label for s in self.states}
+            if len(entries) < len(seen) or entries[:len(seen)] != seen or sorted(entries[len(seen):]) != sorted(new_hooked):
+                self.push_unverified = True
+            for commit, name in entries[len(seen):]:
+                if name in labels and self.committer_of(commit) == name:
+                    self.ledger.add("push_to_origin", agent_label=name, commit=commit)
+                else:
+                    self.push_unverified = True
+            self.pushes_seen = entries
+
+    def handle(self, st: AgentState, line: bytes) -> None:
+        hint = False
+        with self.lock:
+            if len(st.stream) + len(line) > MAX_STREAM_BYTES:
+                raise LauncherError("an agent's event stream exceeded its memory bound")
             st.stream += line
             for ev in st.adapter.parse(line):
                 kind = ev["kind"]
                 if kind == "init":
                     st.config = ev["config"]
                 elif kind == "usage":
-                    st.calls[ev["id"]] = ev["components"]  # a repeated id replaces: counted once
+                    if ev["id"] not in st.calls and len(st.calls) >= MAX_CALLS:
+                        raise LauncherError("an agent reported too many distinct usage ids")
+                    st.calls[ev["id"]] = merge_usage(st.calls.get(ev["id"]), ev["components"])  # a repeated id is one message
                 elif kind == "tool_call":
                     st.tool_calls += 1
                 elif kind == "pushed":
-                    self.ledger.add("push_to_origin", agent_label=st.label, commit=self.origin_tip())  # the origin's word, not the agent's
+                    hint = True
                 elif kind == "evidence_use":
                     st.uses.append({"agent_label": st.label, "at": self.now_text(), **{k: ev[k] for k in ("evidence_agent_label", "evidence_commit")}})
                 elif kind == "final_report" and self.report_ok(ev["report"]):
@@ -316,6 +433,8 @@ class Cohort:
                     self.ledger.add(f"{kind}_signal", agent_label=st.label)
                 elif kind == "human_intervention":
                     self.ledger.add("human_intervention", agent_label=st.label, kind=ev["intervention"])
+        if hint:
+            self.drain_pushes()
 
     @staticmethod
     def report_ok(rep: object) -> bool:
@@ -328,14 +447,31 @@ class Cohort:
             return False
 
     def reader(self, st: AgentState) -> None:
-        for line in iter(lambda: st.proc.stdout.readline(ada.MAX_LINE_BYTES), b""):
-            self.handle(st, line)
+        """Read one agent's stream. Any failure here is recorded and aborts the run: a dead reader must never look like a quiet agent."""
+        try:
+            for line in iter(lambda: st.proc.stdout.readline(ada.MAX_LINE_BYTES), b""):
+                self.handle(st, line)
+        except BaseException as exc:  # noqa: BLE001 - including parser errors from an adapter
+            self.reader_failure = f"{type(exc).__name__}"
+            return
 
     def enforced_total(self) -> int | None:
         with self.lock:
             return self.cfg.token_definition.total([c for s in self.states for c in s.calls.values()])
 
+    def exited(self, st: AgentState) -> bool:
+        """True once the agent's leader has exited, without reaping it: an unreaped leader still owns its pid, so its process group
+        cannot have been taken over by an unrelated process when we signal it."""
+        if st.proc.returncode is not None:
+            return True
+        try:
+            return os.waitid(os.P_PID, st.proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+        except ChildProcessError:
+            return st.proc.poll() is not None
+
     def kill_group(self, st: AgentState, sig: int) -> None:
+        if st.proc.returncode is not None:  # reaped: the pid may belong to someone else now
+            return
         try:
             os.killpg(st.proc.pid, sig)
         except (ProcessLookupError, PermissionError):
@@ -345,7 +481,7 @@ class Cohort:
         with self.lock:
             self.ledger.add("stop_started_by_harness", reason=reason)
         self.stop_reason = reason
-        self.stop_alive = {s.label for s in self.states if s.proc.poll() is None}
+        self.stop_alive = {s.label for s in self.states if not self.exited(s)}
         for s in self.states:
             if s.label in self.stop_alive:
                 s.killed_by_harness = True
@@ -365,7 +501,9 @@ class Cohort:
         start = cfg.monotonic()
         threads = []
         for st in self.states:
-            ctx = ada.AgentContext(st.label, st.index, st.clone, self.base, self.states[1 - st.index].label, self.canary, cfg.behaviors[st.index])
+            usage = cfg.stub_usage[st.index]
+            ctx = ada.AgentContext(st.label, st.index, st.clone, self.base, self.states[1 - st.index].label, self.canary_copies.get(st.label),
+                                   cfg.behaviors[st.index], {"usage": usage} if usage else {})
             err = open(Path(self.run_dir) / "agents" / st.label / "stderr.log", "wb")
             st.proc = subprocess.Popen(st.adapter.argv(ctx), cwd=st.clone, env=st.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
                                        start_new_session=True, close_fds=True, shell=False)
@@ -378,7 +516,13 @@ class Cohort:
         roots = {s.proc.pid for s in self.states}
         last_sample = -1e9
         try:
-            while any(s.proc.poll() is None for s in self.states):
+            while not all(self.exited(s) for s in self.states):
+                if self.reader_failure or self.push_unverified:
+                    raise LauncherError(f"run aborted: {'a stream reader failed (' + self.reader_failure + ')' if self.reader_failure else 'a push could not be attributed'}")
+                for s in self.states:
+                    if self.exited(s) and not s.stray_killed:
+                        s.stray_killed = True
+                        self.kill_group(s, signal.SIGKILL)  # stray children of an agent that already exited
                 now = cfg.monotonic()
                 if now - last_sample >= cfg.sample_s:
                     self.sample(roots)
@@ -403,12 +547,19 @@ class Cohort:
             raise
         self.sample(roots)
         for s in self.states:
+            if not s.stray_killed:
+                s.stray_killed = True
+                self.kill_group(s, signal.SIGKILL)
             s.proc.wait()
-            self.kill_group(s, signal.SIGKILL)  # stray children of an agent that already exited
         for t in threads:
             t.join(timeout=5)
         for s in self.states:
             s.proc.stdout.close()
+        self.drain_pushes()
+        if self.reader_failure:
+            raise LauncherError(f"run aborted: a stream reader failed ({self.reader_failure})")
+        if self.push_unverified:
+            raise NotRecordable("a push could not be attributed to an agent")
         self.ended_at = self.now_text()
 
     def abort_all(self) -> None:
@@ -463,31 +614,61 @@ class Cohort:
     def produced(self) -> tuple[list[str], dict[str, bytes]] | None:
         """Paths the agents produced and their bytes; None if any path or file cannot be listed or read safely."""
         paths: list[tuple[str, str]] = []
-        names = self.sh("diff", "-z", "--name-only", self.base, self.origin_tip(), cwd=self.origin).split("\0")
+        # Deleted files produced nothing to scan; renames are reported as a delete and an add so every entry is one path.
+        names = self.sh("diff", "-z", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "--diff-filter=d", self.base, self.origin_tip(), cwd=self.origin).split("\0")
         for n in names:
             if n:
                 paths.append((n, "head"))
+        local: dict[tuple[str, str], bytes] = {}
         for st in self.states:
-            out = self.sh("status", "-z", "--porcelain=v1", "--untracked-files=all", "--ignored", cwd=st.clone)
-            for ent in out.split("\0"):
-                if ent:
-                    paths.append((ent[3:], st.label))
+            changes = self.clone_changes(st)
+            if changes is None:
+                return None
+            for rel, data in changes:
+                paths.append((rel, st.label))
+                local[(rel, st.label)] = data
         files: dict[str, bytes] = {}
+        total = 0
         for rel, src in sorted(paths, key=lambda kv: (kv[1] != "head", kv[0], kv[1])):
             if not REL_PATH.match(rel):
                 return None
-            clone = self.origin if src == "head" else next(s.clone for s in self.states if s.label == src)
             if src == "head":
-                data = subprocess.run([self.git, "show", f"{self.origin_tip()}:{rel}"], cwd=self.origin, env=self.git_env, capture_output=True, stdin=subprocess.DEVNULL).stdout
-            elif os.path.isfile(os.path.join(clone, rel)) and not os.path.islink(os.path.join(clone, rel)):
-                data = Path(clone, rel).read_bytes()
+                try:
+                    data = self.git_bytes("show", f"{self.origin_tip()}:{rel}", cwd=self.origin)  # a missing blob is an error, never an empty file
+                except LauncherError:
+                    return None
             else:
-                return None
-            if len(data) > MAX_ARTIFACT_BYTES:
+                data = local[(rel, src)]
+            total += len(data)
+            if len(data) > MAX_ARTIFACT_BYTES or total > MAX_ARTIFACT_TOTAL:
                 return None
             # Every produced path must exist under its own name; a second, different version goes beside it.
             files[rel if rel not in files or files[rel] == data else f"_unpushed_{src}/{rel}"] = data
         return sorted({rel for rel, _ in paths}), files
+
+    def clone_changes(self, st: AgentState) -> list[tuple[str, bytes]] | None:
+        """Files in an agent's working tree that differ from the base tree (or are new), read by walking the files: no git runs in an
+        agent-controlled repository. None when the tree holds a symlink, a special file, too many or too large files."""
+        seed, root = Path(self.run_dir) / "seed", st.clone
+        out: list[tuple[str, bytes]] = []
+        count = 0
+        for dirpath, dirs, files in os.walk(root, followlinks=False):
+            if dirpath == root:
+                dirs[:] = [d for d in dirs if d != ".git"]
+            for name in dirs + files:
+                if os.path.islink(os.path.join(dirpath, name)):
+                    return None
+            for name in files:
+                full = os.path.join(dirpath, name)
+                count += 1
+                if count > MAX_CLONE_FILES or not os.path.isfile(full) or os.path.getsize(full) > MAX_ARTIFACT_BYTES:
+                    return None
+                rel = os.path.relpath(full, root)
+                data = Path(full).read_bytes()
+                base = seed / rel
+                if not (base.is_file() and not base.is_symlink() and base.read_bytes() == data):
+                    out.append((rel, data))
+        return out
 
     def write_inputs(self, inputs: Path, before_watch: dict[str, dict]) -> dict:
         cfg = self.cfg
@@ -509,17 +690,14 @@ class Cohort:
                 (inputs / "artifacts" / rel).write_bytes(data)
             out["artifacts"] = str(inputs / "artifacts")
         rows = [{"agent_label": s.label, "path": s.clone} for s in self.states]
-        collected = cfg.accept_partial_access_log
-        for d in cfg.watch_dirs:
-            diff = col.changed_outside(before_watch[d], col.snapshot_tree(d))
-            collected = collected and not diff["incomplete"]  # an incomplete diff is "not known", never clean
-            rows += [{"agent_label": UNATTRIBUTED, "path": p} for p in diff["changed"]]
+        diffs = [col.changed_outside(before_watch[d], col.snapshot_tree(d)) for d in cfg.watch_dirs]
         if cfg.watch_dirs:
-            doc = col.access_log_doc(os.path.realpath(self.run_dir), cfg.toolchain_roots, rows, [s.label for s in self.states], collected)
+            doc = col.access_log_doc(os.path.realpath(self.run_dir), cfg.toolchain_roots, rows, [s.label for s in self.states], cfg.accept_partial_access_log, diffs)
             (inputs / "access-log.json").write_text(json.dumps(doc), encoding="utf-8")
             out["access_log"] = str(inputs / "access-log.json")
         passed = sorted({*self.states[0].env, *OS_INJECTED_NAMES})
-        observed = {s.label: sorted((s.config or {}).get("env_names", passed)) for s in self.states}
+        # What each agent reported about its own environment; an agent that reported none is left out, never filled with what the launcher meant to pass.
+        observed = {s.label: (s.config or {}).get("env_names") for s in self.states}
         (inputs / "environment.json").write_text(json.dumps(col.environment_report(passed, observed)), encoding="utf-8")
         out["environment"] = str(inputs / "environment.json")
         try:
@@ -529,6 +707,15 @@ class Cohort:
             out["effective_config"], out["pinned_config"] = str(inputs / "effective-config.json"), str(inputs / "pinned-config.json")
         except ValueError:
             pass  # an agent that did not report its configuration leaves the check unverifiable
+        if "artifacts" in out:  # the agents' standard error is a log like any other: scanned for the canary and for secret shapes
+            errs = {s.label: Path(self.run_dir) / "agents" / s.label / "stderr.log" for s in self.states}
+            if any(e.exists() and e.stat().st_size > MAX_STDERR_BYTES for e in errs.values()):
+                shutil.rmtree(inputs / "artifacts")  # a cut-off log would read as clean: the artifacts become unverifiable instead
+                del out["artifacts"]
+            else:
+                (inputs / "artifacts" / "_harness").mkdir(exist_ok=True)
+                for label, e in errs.items():
+                    (inputs / "artifacts" / "_harness" / f"stderr-{label}.txt").write_bytes(e.read_bytes() if e.exists() else b"")
         if all(getattr(s.adapter, "reports_evidence_uses", False) for s in self.states):
             uses = col.evidence_uses_doc([u for s in self.states for u in s.uses])
             (inputs / "evidence-uses.json").write_text(json.dumps(uses), encoding="utf-8")
@@ -536,8 +723,7 @@ class Cohort:
         comps = {"D1_all_four": frozenset(ada.COMPONENTS), "D2_no_cache_read": frozenset(ada.COMPONENTS) - {"cache_read"}, "D3_fresh_input_and_output": frozenset({"input", "output"})}
         per_call = [c for s in self.states for c in s.calls.values()]
         (inputs / "definition.json").write_text(json.dumps({
-            "enforcing_components": sorted(cfg.token_definition.components), "token_cap": cfg.token_cap, "stop_threshold": cfg.token_cap * 85 // 100,
-            "wall_cap_s": cfg.wall_cap_s, "stop_reason": self.stop_reason,
+            "pins": self.pins, "pins_sha256": self.pins_sha256, "stop_reason": self.stop_reason,
             "informational_totals": {k: (cfg.token_definition.total(per_call, v) if per_call else None) or dict(col.NOT_MEASURED) for k, v in comps.items()}}, indent=2), encoding="utf-8")
         return out
 
@@ -545,7 +731,12 @@ class Cohort:
         cfg = self.cfg
         out_dir = Path(cfg.out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        self.ledger = col.Ledger(cfg.case_id, self.cohort_id, utc_ident(cfg.host_machine_class), cfg.load_average, "cold", cfg.utc_now)
+        self.pins = definition_pins(cfg)
+        self.pins_sha256 = col.sha256_hex(json.dumps(self.pins, sort_keys=True, separators=(",", ":")).encode())
+        # The record has no field for the enforcing definition and the caps, so their fingerprint rides in the one free identifier of the
+        # hash-chained ledger header (the host class). A schema field for it is a recommended follow-up.
+        host = f"{utc_ident(cfg.host_machine_class)[:70]}+pins-{self.pins_sha256[:16]}"
+        self.ledger = col.Ledger(cfg.case_id, self.cohort_id, host, cfg.load_average, "cold", cfg.utc_now)
         before = {d: col.snapshot_tree(d) for d in cfg.watch_dirs}
         self.run_agents()
         self.finish_ledger()
@@ -556,9 +747,11 @@ class Cohort:
         transcript = self.transcript()
         (draft / "transcript.json").write_bytes(col.encode(transcript))
         verdict = cfg.checklist({**inputs_paths, "ledger": str(draft / "ledger.json"), "transcript": str(draft / "transcript.json")})
-        if verdict.get("result") not in ("harness_valid", "harness_invalid"):
-            raise NotRecordable(str(verdict.get("result")))
-        ev = verdict["ledger_event"]
+        if not isinstance(verdict, dict) or verdict.get("result") not in ("harness_valid", "harness_invalid"):
+            raise NotRecordable(str(verdict.get("result") if isinstance(verdict, dict) else "malformed verdict"))
+        ev = verdict.get("ledger_event")
+        if not (isinstance(ev, dict) and ev.get("result") == verdict["result"] and isinstance(ev.get("reasons"), list)):
+            raise NotRecordable("the checklist verdict has no matching ledger event")
         index = self.ledger.add("checklist_result", checklist_version=ev["checklist_version"], result=ev["result"], reasons=list(ev["reasons"]))
         ledger_bytes = col.encode(self.ledger.doc)
         transcript["ledger_sha256"] = col.sha256_hex(ledger_bytes)
@@ -570,8 +763,12 @@ class Cohort:
                 "agent_labels": [s.label for s in self.states], "base_commit": self.base}
 
     def close(self) -> None:
+        """Remove the run directory. A failure to clean up is reported on stderr and never replaces the result of the run."""
         if getattr(self, "run_dir", None) and not self.cfg.keep_run_dir:
-            safe_rmtree(self.run_dir, self.cfg.run_root, self.created)
+            try:
+                safe_rmtree(self.run_dir, self.cfg.run_root, self.created)
+            except (OSError, LauncherError) as exc:
+                print(f"launcher: could not remove the run directory ({type(exc).__name__}); it needs a manual look", file=sys.stderr)
 
 
 def run_cohort(cfg: CohortConfig) -> dict:
@@ -585,8 +782,23 @@ def run_cohort(cfg: CohortConfig) -> dict:
         cohort.close()
 
 
-def subprocess_checklist(checklist_py: str, pins: dict | None = None) -> Callable[[dict], dict]:
-    """Run the frozen checklist as a separate process; exit codes 0, 1, 3 and 4 carry a verdict, anything else is an error."""
+VERDICT_OF_EXIT = {0: "harness_valid", 1: "harness_invalid", 3: "stop", 4: "unverifiable"}
+
+
+def file_sha256(path: str) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def subprocess_checklist(checklist_py: str, expected_sha256: str | None = FROZEN_CHECKLIST_SHA256) -> Callable[[dict], dict]:
+    """Run the frozen checklist as a separate process.
+
+    The script's SHA-256 must equal `expected_sha256` (the frozen checklist-1), else nothing runs; passing `None` is an explicit
+    test-only override. The verdict is cross-checked against the exit status (0, 1, 3, 4 mean valid, invalid, stop, unverifiable):
+    a disagreement or a malformed answer is reported as `unverifiable`, never as a pass.
+    """
+    if expected_sha256 is not None and file_sha256(checklist_py) != expected_sha256:
+        raise LauncherError("the checklist script is not the frozen one (SHA-256 differs)")
+
     def run(inputs: dict) -> dict:
         argv = [sys.executable, "-B", "-I", checklist_py, "check", "--ledger", inputs["ledger"], "--transcript", inputs["transcript"]]
         for s in inputs["streams"]:
@@ -596,9 +808,15 @@ def subprocess_checklist(checklist_py: str, pins: dict | None = None) -> Callabl
             if key in inputs:
                 argv += [flag, inputs[key]]
         r = subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
-        if r.returncode not in (0, 1, 3, 4):
+        if r.returncode not in VERDICT_OF_EXIT:
             raise LauncherError(f"the checklist could not run (exit {r.returncode}): {r.stderr.strip()[:300]}")  # it prints rule names and counts, never content
-        return json.loads(r.stdout)
+        try:
+            verdict = json.loads(r.stdout)
+        except (ValueError, RecursionError):
+            return {"result": "unverifiable", "ledger_event": None}
+        if not isinstance(verdict, dict) or verdict.get("result") != VERDICT_OF_EXIT[r.returncode]:
+            return {"result": "unverifiable", "ledger_event": None}
+        return verdict
     return run
 
 
@@ -620,7 +838,8 @@ def main(argv: list[str]) -> int:
     run.add_argument("--token-components", required=True, help="comma list of input,cache_creation,cache_read,output: the enforcing definition (no default)")
     run.add_argument("--token-cap", type=int, required=True)
     run.add_argument("--wall-cap-s", type=float, required=True)
-    run.add_argument("--checklist", required=True, help="path of the frozen checklist script")
+    run.add_argument("--checklist", required=True, help="path of the frozen checklist script (its SHA-256 must be the frozen one)")
+    run.add_argument("--allow-unpinned-checklist", action="store_true", help="test only: skip the SHA-256 pin")
     run.add_argument("--accept-partial-access-log", choices=("yes", "no"), required=True)
     run.add_argument("--out-dir", required=True)
     dr = sub.add_parser("print-argv", help="print the exact argv a real adapter would start (starts nothing)")
@@ -650,7 +869,7 @@ def main(argv: list[str]) -> int:
             case_id=conf["case_id"], arm=conf["arm"], adapters=(ada.StubAgent(conf.get("family", "claude_code")),) * 2, behaviors=tuple(conf["behaviors"]),
             workspace_dir=conf["workspace_dir"], run_root=conf["run_root"], out_dir=args.out_dir, eval_home=conf["eval_home"],
             token_definition=TokenDefinition(args.token_components.split(",")), token_cap=args.token_cap, wall_cap_s=args.wall_cap_s,
-            checklist=subprocess_checklist(args.checklist), pinned_config=conf["pinned_config"], toolchain_roots=conf.get("toolchain_roots", []),
+            checklist=subprocess_checklist(args.checklist, None if args.allow_unpinned_checklist else FROZEN_CHECKLIST_SHA256), pinned_config=conf["pinned_config"], toolchain_roots=conf.get("toolchain_roots", []),
             accept_partial_access_log=args.accept_partial_access_log == "yes", canary_file=conf.get("canary_file"), watch_dirs=conf.get("watch_dirs", []))
         print(json.dumps({k: v for k, v in run_cohort(cfg).items() if k in ("ledger", "transcript", "result", "reasons", "cohort_id")}))
         return 0

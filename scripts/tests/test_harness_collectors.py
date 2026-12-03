@@ -38,22 +38,46 @@ class ParseTest(unittest.TestCase):
 
 
 class SamplesTest(unittest.TestCase):
-    TEXT = "\n".join([
+    CLEAN = "\n".join([
         "#collector ps-sampler 1",
         "100 10 1 1000 0:01.00", "100 11 10 500 0:00.50", "100 99 1 9000 0:00.00",  # 99 is not an agent process
         "101 10 1 2000 0:02.00", "101 11 10 100 0:00.50", "101 12 11 100 0:00.10",
-        "garbage line", "101 x y z 0:00", "101 13 10 -5 0:00.00",
     ])
+    TEXT = CLEAN + "\ngarbage line\n101 x y z 0:00\n101 13 10 -5 0:00.00"
 
     def test_peak_sums_descendants_per_tick_in_bytes(self) -> None:
-        parsed = c.parse_process_samples(self.TEXT)
-        self.assertEqual(parsed["skipped"], 3)
-        ticks, peak = c.aggregate_peak_rss(parsed, {10})
+        ticks, peak = c.aggregate_peak_rss(c.parse_process_samples(self.CLEAN), {10})
         self.assertEqual((ticks, peak), (2, 2200 * 1024))
 
-    def test_the_other_process_is_excluded_and_two_roots_add(self) -> None:
+    def test_skipped_rows_make_the_peak_not_measured(self) -> None:
         parsed = c.parse_process_samples(self.TEXT)
-        self.assertEqual(c.aggregate_peak_rss(parsed, {10, 99})[1], (9000 + 1500) * 1024)
+        self.assertEqual(parsed["skipped"], 3)
+        self.assertEqual(c.aggregate_peak_rss(parsed, {10}), (2, None))
+
+    def test_the_other_process_is_excluded_and_two_roots_add(self) -> None:
+        self.assertEqual(c.aggregate_peak_rss(c.parse_process_samples(self.CLEAN), {10, 99})[1], (9000 + 1500) * 1024)
+
+    def test_a_tick_without_a_root_pid_is_not_a_measured_zero(self) -> None:
+        text = "#collector ps-sampler 1\n5 77 1 100 0:00\n6 78 1 100 0:00\n"
+        self.assertEqual(c.aggregate_peak_rss(c.parse_process_samples(text), {10}), (0, None))
+        self.assertIsNone(c.resource_sample_summary(text, {10}, SHIM_HEAD))
+        mixed = text + "7 10 1 300 0:00\n"
+        self.assertEqual(c.aggregate_peak_rss(c.parse_process_samples(mixed), {10}), (1, 300 * 1024))
+
+    def test_row_and_line_truncation_is_flagged_and_unmeasured(self) -> None:
+        long_line = "#collector ps-sampler 1\n1 10 1 100 0:00\n2 10 1 100 0:00 " + "x" * 10_000 + "\n"
+        parsed = c.parse_process_samples(long_line)
+        self.assertTrue(parsed["truncated"])
+        self.assertIsNone(c.aggregate_peak_rss(parsed, {10})[1])
+
+    def test_a_tick_count_over_the_cap_is_unmeasured(self) -> None:
+        old = c.MAX_SAMPLES
+        c.MAX_SAMPLES = 2
+        try:
+            text = "#collector ps-sampler 1\n" + "".join(f"{t} 10 1 100 0:00\n" for t in range(4))
+            self.assertEqual(c.aggregate_peak_rss(c.parse_process_samples(text), {10}), (2, None))
+        finally:
+            c.MAX_SAMPLES = old
 
     def test_no_header_or_no_tick_is_not_measured(self) -> None:
         self.assertIsNone(c.resource_sample_summary(None, {10}, None))
@@ -66,9 +90,9 @@ class SamplesTest(unittest.TestCase):
 
     def test_summary_fields_and_missing_shim(self) -> None:
         shim = "\n".join([SHIM_HEAD, json.dumps({"depth": 0, "user_seconds": 1.5, "system_seconds": 0.5})])
-        got = c.resource_sample_summary(self.TEXT, {10}, shim)
+        got = c.resource_sample_summary(self.CLEAN, {10}, shim)
         self.assertEqual(got, {"samples": 2, "aggregate_peak_rss_bytes": 2200 * 1024, "build_cpu_seconds": 2.0})
-        self.assertEqual(c.resource_sample_summary(self.TEXT, {10}, None)["build_cpu_seconds"], NM)
+        self.assertEqual(c.resource_sample_summary(self.CLEAN, {10}, None)["build_cpu_seconds"], NM)
 
     def test_oversized_line_is_truncated_not_trusted(self) -> None:
         text = "#collector ps-sampler 1\n1 5 1 10 0:00 " + "x" * 10_000 + "\n"
@@ -91,11 +115,32 @@ class ShimAndRustcTest(unittest.TestCase):
         self.assertEqual(c.rustc_summary(RUSTC_HEAD)["duplicate_compilations"], 0)
         self.assertEqual(c.rustc_summary(None)["duplicate_compilations"], NM)
 
-    def test_hostile_records_are_skipped_and_counted(self) -> None:
-        text = "\n".join([SHIM_HEAD, "not json", "[1]", self.rec(user_seconds="9"), self.rec(user_seconds=-1),
-                           self.rec(depth=True), self.rec()])
+    def test_hostile_records_make_the_measures_not_measured_and_are_counted(self) -> None:
+        text = "\n".join([SHIM_HEAD, "not json", "[1]", self.rec(user_seconds="9"), self.rec(user_seconds=-1), self.rec(depth=True), self.rec()])
         got = c.shim_summary(text)
-        self.assertEqual((got["invocations"], got["skipped"], got["build_cpu_seconds"]), (1, 5, 2.0))
+        self.assertEqual((got["skipped"], got["build_cpu_seconds"], got["invocations"]), (5, NM, NM))
+
+    def test_a_header_with_only_malformed_lines_is_never_a_measured_zero(self) -> None:
+        got = c.shim_summary("\n".join([SHIM_HEAD, "garbage", "{bad"]))
+        self.assertEqual((got["build_cpu_seconds"], got["lock_events"]), (NM, NM))
+        got = c.rustc_summary("\n".join([RUSTC_HEAD, "garbage"]))
+        self.assertEqual((got["compilations"], got["duplicate_compilations"]), (NM, NM))
+
+    def test_a_deeply_nested_line_is_skipped_not_fatal(self) -> None:
+        deep = "[" * 100_000 + "]" * 100_000
+        self.assertEqual(c.shim_summary("\n".join([SHIM_HEAD, deep]))["skipped"], 1)
+
+    def test_truncation_by_line_count_or_length_is_flagged_and_unmeasured(self) -> None:
+        old = c.MAX_LINES
+        c.MAX_LINES = 3
+        try:
+            got = c.shim_summary("\n".join([SHIM_HEAD] + [self.rec()] * 5))
+            self.assertEqual((got["truncated"], got["build_cpu_seconds"]), (True, NM))
+        finally:
+            c.MAX_LINES = old
+        long = self.rec(note="x" * 5000)
+        got = c.rustc_summary("\n".join([RUSTC_HEAD, rustc_line("a"), long]))
+        self.assertEqual((got["truncated"], got["compilations"]), (True, NM))
 
     def test_lock_contention_needs_both_fields_everywhere(self) -> None:
         both = c.shim_summary("\n".join([SHIM_HEAD, self.rec(lock_events=2, lock_wait_seconds=1.5), self.rec(lock_events=0, lock_wait_seconds=0)]))
@@ -106,7 +151,9 @@ class ShimAndRustcTest(unittest.TestCase):
     def test_duplicate_compilations_across_agents(self) -> None:
         text = "\n".join([RUSTC_HEAD, rustc_line("serde"), rustc_line("serde"), rustc_line("serde", meta="m2"), rustc_line("kv-core"), "{bad", json.dumps({"crate": 5})])
         got = c.rustc_summary(text)
-        self.assertEqual((got["compilations"], got["duplicate_compilations"], got["skipped"]), (4, 1, 2))
+        self.assertEqual((got["compilations"], got["duplicate_compilations"], got["skipped"]), (NM, NM, 2))
+        clean = c.rustc_summary("\n".join([RUSTC_HEAD, rustc_line("serde"), rustc_line("serde"), rustc_line("serde", meta="m2"), rustc_line("kv-core")]))
+        self.assertEqual((clean["compilations"], clean["duplicate_compilations"], clean["skipped"]), (4, 1, 0))
 
     def test_unsupported_metrics_are_never_zero(self) -> None:
         self.assertEqual(c.unsupported_metrics(), {"cache_hit_rate": NM, "disk_write_bytes": NM})
@@ -125,6 +172,18 @@ class DiskTest(unittest.TestCase):
             got = c.walk_disk([str(root)])
             self.assertFalse(got["truncated"])
             self.assertEqual(got["disk_bytes"], os.lstat(root / "a").st_blocks * 512 + os.lstat(root / "to-outside").st_blocks * 512)
+
+    def test_an_entry_that_cannot_be_statted_makes_the_measure_not_measured(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "a").write_text("x")
+            Path(tmp, "b").write_text("y")
+
+            def stat_fn(entry):
+                if entry.name == "b":
+                    raise PermissionError("denied")
+                return entry.stat(follow_symlinks=False)
+            got = c.walk_disk([tmp], _stat=stat_fn)
+            self.assertEqual((got["disk_bytes"], got["unreadable"]), (NM, 1))
 
     def test_missing_root_or_truncation_is_not_measured(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -165,6 +224,30 @@ class LedgerTest(unittest.TestCase):
         led.add("human_intervention", agent_label="ag7k2m", kind="message")
         self.assertEqual(led.doc["events"][0]["kind"], "message")
 
+    def test_payloads_are_validated_not_just_field_names(self) -> None:
+        led = self.make()
+        good = {"samples": 1, "aggregate_peak_rss_bytes": 5, "build_cpu_seconds": NM}
+        led.add("resource_sample_summary", **good)
+        bad = [("resource_sample_summary", {**good, "build_cpu_seconds": float("nan")}), ("resource_sample_summary", {**good, "aggregate_peak_rss_bytes": float("inf")}),
+               ("resource_sample_summary", {**good, "build_cpu_seconds": "5"}), ("resource_sample_summary", {**good, "aggregate_peak_rss_bytes": True}),
+               ("checklist_result", {"checklist_version": "v1", "result": "maybe", "reasons": []}),
+               ("checklist_result", {"checklist_version": "v1", "result": "harness_valid", "reasons": ["rate_limit"]}),
+               ("checklist_result", {"checklist_version": "v1", "result": "harness_invalid", "reasons": []}),
+               ("checklist_result", {"checklist_version": "v1", "result": "harness_invalid", "reasons": "rate_limit"}),
+               ("checklist_result", {"checklist_version": "v1", "result": "harness_invalid", "reasons": ["rate_limit", "rate_limit"]}),
+               ("checklist_result", {"checklist_version": "v1", "result": "harness_invalid", "reasons": ["a judgment"]}),
+               ("checklist_result", {"checklist_version": "a/b", "result": "harness_valid", "reasons": []}),
+               ("human_intervention", {"agent_label": "ag7k2m", "kind": "shout"})]
+        for kind, fields in bad:
+            with self.assertRaises(c.LedgerError, msg=(kind, fields)):
+                led.add(kind, **fields)
+        led.add("checklist_result", checklist_version="v1", result="harness_invalid", reasons=["rate_limit"])
+
+    def test_encode_refuses_nan_and_infinity(self) -> None:
+        for bad in (float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                c.encode({"x": bad})
+
     def test_header_validation_and_event_cap(self) -> None:
         now = lambda: dt.datetime(2026, 12, 10, tzinfo=dt.timezone.utc)  # noqa: E731
         for args in (("bad id", "k7q2m9", "h", 0.5, "cold"), ("c1", "ARM-A-1", "h", 0.5, "cold"), ("c1", "k7q2m9", "h", 0.5, "tepid")):
@@ -184,15 +267,39 @@ class LedgerTest(unittest.TestCase):
 
 class CheckerInputsTest(unittest.TestCase):
     def test_access_rows_from_wrapper_logs_and_absent_collector(self) -> None:
-        text = "\n".join([SHIM_HEAD, json.dumps({"cwd": "/run/a/clone", "depth": 0}), json.dumps({"cwd": "relative"}),
-                           json.dumps({"paths": ["/etc/hosts", 5, "../x"]})])
-        rows = c.access_paths(text, "cargo-shim", "ag7k2m")
-        self.assertEqual([r["path"] for r in rows], ["/run/a/clone", "/etc/hosts"])
+        text = "\n".join([SHIM_HEAD, json.dumps({"cwd": "/run/a/clone", "depth": 0}), json.dumps({"paths": ["/etc/hosts", "/run/with space/\u00e9", "../x", 5, "/nul\u0000"]})])
+        got = c.access_paths(text, "cargo-shim", "ag7k2m")
+        self.assertEqual([r["path"] for r in got["rows"]], ["/run/a/clone", "/etc/hosts", "/run/with space/\u00e9"] + [c.UNREPRESENTABLE_PATH] * 3)
+        self.assertFalse(got["incomplete"])
+        self.assertFalse(c.valid_path("/" + "a" * 5000))
         self.assertIsNone(c.access_paths(None, "cargo-shim", "ag7k2m"))
         self.assertIsNone(c.access_paths(text, "rustc-wrapper", "ag7k2m"))
 
-    def test_access_log_doc_drops_malformed_rows_and_refuses_relative_roots(self) -> None:
-        doc = c.access_log_doc("/run", ["/tool"], [{"agent_label": "ag7k2m", "path": "/run/x"}, {"agent_label": "BAD", "path": "/y"}, 3], ["ag7k2m"], True)
+    def test_a_path_with_spaces_is_kept_and_an_unrepresentable_one_is_a_violation_row_never_dropped(self) -> None:
+        rows = [{"agent_label": "ag7k2m", "path": "/run dir/\u00fc"}, {"agent_label": "ag7k2m", "path": "relative"}, {"agent_label": "BAD", "path": "/y"}, 3]
+        doc = c.access_log_doc("/run dir", ["/tool"], rows, ["ag7k2m"], True)
+        self.assertEqual([a["path"] for a in doc["accesses"]], ["/run dir/\u00fc", c.UNREPRESENTABLE_PATH, "/y", c.UNREPRESENTABLE_PATH])
+        self.assertEqual(doc["accesses"][2]["agent_label"], "unattributed")
+
+    def test_wrapper_log_skips_and_the_row_cap_mark_the_rows_incomplete(self) -> None:
+        self.assertTrue(c.access_paths("\n".join([SHIM_HEAD, "garbage"]), "cargo-shim", "ag7k2m")["incomplete"])
+        old = c.MAX_ACCESS_ROWS
+        c.MAX_ACCESS_ROWS = 2
+        try:
+            text = "\n".join([SHIM_HEAD] + [json.dumps({"cwd": "/run/a"})] * 3)
+            self.assertTrue(c.access_paths(text, "cargo-shim", "ag7k2m")["incomplete"])
+            self.assertEqual(c.access_log_doc("/run/x", [], [{"agent_label": "ag7k2m", "path": "/a"}] * 3, ["ag7k2m"], True), {"collected": False})
+        finally:
+            c.MAX_ACCESS_ROWS = old
+
+    def test_the_diff_feeds_the_access_log_and_an_incomplete_diff_uncollects_it(self) -> None:
+        clean = {"changed": ["/outside/f"], "incomplete": False, "reasons": []}
+        doc = c.access_log_doc("/run/x", [], [], ["ag7k2m"], True, [clean])
+        self.assertEqual(doc["accesses"], [{"agent_label": "unattributed", "path": "/outside/f"}])
+        self.assertEqual(c.access_log_doc("/run/x", [], [], ["ag7k2m"], True, [{"changed": [], "incomplete": True, "reasons": ["entry_cap"]}]), {"collected": False})
+
+    def test_access_log_doc_refuses_relative_roots(self) -> None:
+        doc = c.access_log_doc("/run", ["/tool"], [{"agent_label": "ag7k2m", "path": "/run/x"}], ["ag7k2m"], True)
         self.assertEqual(doc, {"collected": True, "run_dir": "/run", "toolchain_roots": ["/tool"], "agents": {"ag7k2m": {"collected": True}},
                                "accesses": [{"agent_label": "ag7k2m", "path": "/run/x"}]})
         with self.assertRaises(ValueError):
@@ -268,6 +375,132 @@ class CheckerInputsTest(unittest.TestCase):
             snap = c.snapshot_tree(tmp)
             self.assertIn(str(Path(tmp, "pipe")), snap["entries"])
 
+    def test_a_directory_swapped_for_a_symlink_is_not_followed_and_is_flagged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, outside = Path(tmp, "root"), Path(tmp, "outside")
+            (root / "d").mkdir(parents=True)
+            outside.mkdir()
+            (outside / "secret").write_text("s")
+            swapped: list[str] = []
+
+            def swap(p: str) -> None:
+                if p == str(root / "d") and not swapped:
+                    swapped.append(p)
+                    os.rmdir(p)
+                    os.symlink(outside, p)
+            snap = c.snapshot_tree(str(root), before_open=swap)
+            self.assertEqual(snap["entries"][str(root / "d")], ("unstable",))
+            self.assertIn("entry_changed_during_walk", snap["reasons"])
+            self.assertNotIn(str(root / "d" / "secret"), snap["entries"])
+
+    def test_a_directory_replaced_by_another_directory_is_flagged_by_inode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp, "root")
+            (root / "d").mkdir(parents=True)
+            (root / "keep").mkdir()  # holds the old inode so the new directory cannot reuse it
+            (root / "d").rename(root / "keep" / "old-d")
+            (root / "d").mkdir()
+            hits: list[str] = []
+
+            def swap(p: str) -> None:
+                if p == str(root / "d") and not hits:
+                    hits.append(p)
+                    os.rename(p, str(root / "keep" / "moved"))
+                    os.mkdir(p)
+            snap = c.snapshot_tree(str(root), before_open=swap)
+            self.assertEqual(snap["entries"][str(root / "d")], ("unstable",))
+
+    def test_a_directory_replaced_by_a_file_is_flagged(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp, "root")
+            (root / "d").mkdir(parents=True)
+
+            def swap(p: str) -> None:
+                if p == str(root / "d") and (root / "d").is_dir():
+                    os.rmdir(p)
+                    Path(p).write_text("now a file")
+            self.assertTrue(c.snapshot_tree(str(root), before_open=swap)["incomplete"])
+
+    def test_a_symlinked_or_missing_root_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp, "real")
+            real.mkdir()
+            os.symlink(real, Path(tmp, "link"))
+            self.assertEqual(c.snapshot_tree(str(Path(tmp, "link")))["reasons"], ["root_not_a_directory"])
+            self.assertEqual(c.snapshot_tree(str(Path(tmp, "absent")))["reasons"], ["root_unreadable"])
+
+    def test_the_total_hash_budget_makes_the_snapshot_incomplete(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for i in range(3):
+                Path(tmp, f"f{i}").write_bytes(b"x" * 100)
+            snap = c.snapshot_tree(tmp, hash_budget=150)
+            self.assertIn("hash_budget", snap["reasons"])
+            self.assertTrue(snap["incomplete"])
+            self.assertEqual(len(snap["hash_skipped"]), 2)
+
+    def test_file_swapped_for_a_symlink_between_lstat_and_open_is_never_followed(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target, other = Path(tmp, "f"), Path(tmp, "other")
+            target.write_text("old")
+            other.write_text("old")  # same size: only the inode check or O_NOFOLLOW can tell them apart
+            hits: list[str] = []
+
+            def swap(p: str) -> None:
+                if p == str(target) and not hits:
+                    hits.append(p)
+                    os.unlink(p)
+                    os.symlink(other, p)
+            snap = c.snapshot_tree(tmp, before_open=swap)
+            self.assertEqual(snap["entries"][str(target)], ("unstable",))
+
+    def test_file_removed_between_lstat_and_open_is_unstable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp, "f")
+            target.write_text("x")
+            snap = c.snapshot_tree(tmp, before_open=lambda p: os.unlink(p) if p == str(target) and target.exists() else None)
+            self.assertEqual((snap["entries"][str(target)], "entry_changed_during_walk" in snap["reasons"]), (("unstable",), True))
+
+    def test_hash_regular_refuses_a_file_larger_than_the_limit_even_by_one_byte(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp, "f")
+            f.write_bytes(b"x" * 11)
+            st = os.lstat(f)
+            self.assertIsNone(c._hash_regular(str(f), st, 10))
+            f.write_bytes(b"x" * 10)
+            self.assertIsNotNone(c._hash_regular(str(f), os.lstat(f), 10))
+
+    def test_hash_regular_refuses_a_fifo_a_symlink_and_a_changed_inode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            fifo, link, f = Path(tmp, "p"), Path(tmp, "l"), Path(tmp, "f")
+            os.mkfifo(fifo)
+            f.write_text("x")
+            os.symlink(f, link)
+            self.assertIsNone(c._hash_regular(str(fifo), os.lstat(fifo), 10))
+            self.assertIsNone(c._hash_regular(str(link), os.lstat(f), 10))  # O_NOFOLLOW: ELOOP
+            self.assertIsNone(c._hash_regular(str(f), os.lstat(fifo), 10))  # inode differs
+            self.assertIsNone(c._hash_regular(str(Path(tmp, "gone")), os.lstat(f), 10))  # ENOENT
+
+    def test_a_file_that_grows_during_the_read_is_unstable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp, "f")
+            f.write_bytes(b"x" * 10)
+            st = os.lstat(f)
+            real_read = os.read
+            calls = []
+
+            def grow(fd, n):
+                data = real_read(fd, n)
+                if not calls:
+                    calls.append(1)
+                    with open(f, "ab") as fh:
+                        fh.write(b"yy")
+                return data
+            os.read = grow
+            try:
+                self.assertIsNone(c._hash_regular(str(f), st, 100))
+            finally:
+                os.read = real_read
+
     def test_a_cap_hit_is_incomplete_never_clean(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             for i in range(5):
@@ -298,6 +531,9 @@ class CheckerInputsTest(unittest.TestCase):
 
     def test_a_missing_root_is_incomplete(self) -> None:
         self.assertTrue(c.snapshot_tree("/nonexistent-root-for-test")["incomplete"])
+
+    def test_an_agent_without_an_observation_is_left_out_not_filled_in(self) -> None:
+        self.assertEqual(c.environment_report(["PATH"], {"ag7k2m": ["PATH"], "ag9x4p": None})["observed"], {"ag7k2m": ["PATH"]})
 
     def test_environment_report_holds_names_only(self) -> None:
         self.assertEqual(c.environment_report(["PATH", "HOME"], {"ag7k2m": ["PATH"]}), {"allowlist": ["HOME", "PATH"], "observed": {"ag7k2m": ["PATH"]}})
