@@ -17,15 +17,15 @@ The repository root is the plugin: `.claude-plugin/plugin.json`,
 `agentic-rust-engineering`, and the skill is `skills/rust-engineering/SKILL.md`.
 The manifests carry no `version` because `CHANGELOG.md` has no release.
 
-Claude Code (documented flow; `claude plugin validate .` passes with only the
-missing-version warning on Claude Code 2.1.328):
+Claude Code (documented flow; `claude plugin validate .` passes on Claude Code
+2.1.328, with warnings for the missing `version` and `icon`; `--strict` fails):
 
     claude plugin marketplace add /path/to/clone
     claude plugin install agentic-rust-engineering@agentic-rust-engineering
 
 Codex: `codex plugin marketplace add /path/to/clone` is documented for local
-roots, and Codex lists `.claude-plugin/marketplace.json` as a legacy-compatible
-marketplace path. Whether Codex accepts this repository's marketplace entry
+roots, and the Codex docs list `.claude-plugin/marketplace.json` as a
+legacy-compatible marketplace path. Whether Codex accepts this repository's marketplace entry
 (its documented entry also has `policy`, which the repository's manifest
 allowlist does not permit yet) is UNVERIFIED and NOT_RUN. ADR 0002 lists the open
 probes.
