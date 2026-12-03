@@ -9,6 +9,13 @@ WITH cargo output. A run that shows no cargo output at all (the wrapper failed, 
 timeout hit while still queued) is an environment error, never a score. The queue wait counts
 against `--timeout`, so choose it with the expected wait in mind.
 
+Residual limits, stated plainly. Test code runs as the scorer's user: the scrubbed HOME is a mitigation,
+not a sandbox. Agent code can print forged libtest lines to fd 1 and exit 0, and the parser cannot tell
+them from cargo's (libtest's JSON format is unstable on stable cargo); only complete `running N` and
+`test result:` blocks that add up are counted, which a forger can still satisfy. A process that
+escapes with setsid leaves our process group and is not killed. Process-group kills run after the
+leader is reaped, so a recycled pid is a theoretical risk.
+
 Git reads are read-only against the bare clone and hardened: no system or global config, no hooks,
 no fsmonitor, no optional locks. The checkout is built from the tree object itself (`ls-tree` and
 `cat-file`), never `git archive` or `checkout`, so the agent's `.gitattributes` (export-ignore,
@@ -37,7 +44,10 @@ MAX_TREE_FILES = 50_000
 MAX_TREE_BYTES = 512 * 1024 * 1024
 MAX_OUTPUT_BYTES = 8 * 1024 * 1024
 KILL_GRACE_SECONDS = 5
-CARGO_OUTPUT = re.compile(r"^\s*(?:Compiling |Finished |Running |Doc-tests |Blocking |error(?:\[E\d+\])?:|test result:)", re.M)
+# Real cargo or libtest output only. A bare `error:` or `Running` is what an admission wrapper may print.
+CARGO_OUTPUT = re.compile(
+    r"^\s*(?:running \d+ tests?$|Compiling \S|Finished \S|Doc-tests \S|test result: (?:ok|FAILED)\."
+    r"|error\[E\d+\]:|error: could not compile|error: failed to (?:parse|load) manifest)", re.M)
 GIT_HARDENING = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "--no-optional-locks"]
 TREE_LINE = re.compile(rb"^(\d{6}) (\w+) ([0-9a-f]{40})\t(.+)$", re.S)
 
@@ -49,6 +59,18 @@ def build_argv(argv: list[str], prefix: list[str]) -> list[str]:
 def clean_env(extra: dict[str, str]) -> dict[str, str]:
     env = {k: os.environ[k] for k in PASS_THROUGH if k in os.environ}
     env.update(extra)
+    return env
+
+
+def test_env(extra: dict[str, str]) -> dict[str, str]:
+    """Environment of a test run: the scorer's HOME is not passed, so agent code under test finds no
+    dotfiles or credentials there. HOME is the run's fresh Cargo home; the toolchain is named explicitly."""
+    env = clean_env(extra)
+    toolchain = os.environ.get("RUSTUP_HOME") or str(Path(os.environ.get("HOME", "/nonexistent")) / ".rustup")
+    env.pop("HOME", None)
+    env["RUSTUP_HOME"] = toolchain
+    if "CARGO_HOME" in env:
+        env["HOME"] = env["CARGO_HOME"]
     return env
 
 
@@ -119,16 +141,24 @@ def read_blobs(repo: Path, shas: list[str]) -> dict[str, bytes]:
 
 
 def link_stays_inside(root: Path, link: Path, target: str) -> bool:
+    """Real-path test: `a/up -> ../..` followed by `esc -> a/up/../../..` escapes only once links resolve."""
     if target.startswith("/") or "\0" in target:
         return False
-    resolved = os.path.normpath(os.path.join(link.parent, target))
-    return resolved == str(root) or resolved.startswith(str(root) + os.sep)
+    real_root = os.path.realpath(root)
+    resolved = os.path.realpath(link)
+    return resolved == real_root or resolved.startswith(real_root + os.sep)
 
 
 def materialize(repo: Path, commit: str, root: Path) -> None:
     entries = read_tree(repo, commit)
     blobs = read_blobs(repo, [sha for _, sha, _ in entries])
     links = []
+    seen: set[str] = set()
+    for _, _, rel in entries:
+        folded = rel.casefold()
+        if folded in seen:
+            raise InputError("two tree paths differ only by case")
+        seen.add(folded)
     for mode, sha, rel in entries:  # regular files first, so no path goes through a symlink
         if mode == "120000":
             links.append((sha, rel))
@@ -145,6 +175,9 @@ def materialize(repo: Path, commit: str, root: Path) -> None:
         if link.exists() or link.is_symlink():
             raise InputError("a symlink collides with another path")
         os.symlink(target, link)
+    for sha, rel in links:  # every link again, now that chains of links exist
+        if not link_stays_inside(root, root / rel, blobs[sha].decode("utf-8", "replace")):
+            raise InputError("a symlink in the tree resolves outside the checkout")
 
 
 class Capture:
@@ -156,10 +189,13 @@ class Capture:
         self.thread.start()
 
     def pump(self, stream) -> None:
-        for chunk in iter(lambda: stream.read(65536), b""):
-            self.data += chunk
-            if len(self.data) > 2 * MAX_OUTPUT_BYTES:
-                del self.data[:-MAX_OUTPUT_BYTES]
+        try:
+            for chunk in iter(lambda: stream.read(65536), b""):
+                self.data += chunk
+                if len(self.data) > 2 * MAX_OUTPUT_BYTES:
+                    del self.data[:-MAX_OUTPUT_BYTES]
+        except (ValueError, OSError):
+            pass  # the stream was closed under us
 
     def text(self) -> str:
         self.thread.join(KILL_GRACE_SECONDS)
@@ -191,8 +227,9 @@ def run_process(argv: list[str], cwd: Path, env: dict[str, str], timeout: int) -
             pass
     kill_group(proc, signal.SIGKILL)  # grandchildren that outlived the leader
     proc.wait()
+    text = capture.text()  # joins the pump thread before the pipe is closed
     proc.stdout.close()
-    return RunResult(-1 if timed_out else proc.returncode, capture.text(), timed_out)
+    return RunResult(-1 if timed_out else proc.returncode, text, timed_out)
 
 
 def real_backend(args: argparse.Namespace) -> Backend:
@@ -218,7 +255,7 @@ def real_backend(args: argparse.Namespace) -> Backend:
         return [safe_relative(p) for p in out.split(b"\0") if p]
 
     def run(argv: list[str], cwd: Path, env: dict[str, str], timeout: int) -> RunResult:
-        result = run_process(build_argv(argv, prefix), cwd, clean_env(env), timeout)
+        result = run_process(build_argv(argv, prefix), cwd, test_env(env), timeout)
         if argv and argv[0] == "cargo" and not CARGO_OUTPUT.search(result.output):
             raise InputError("the run showed no cargo output: the admission wrapper failed, denied the "
                              "command, or the timeout hit while queued")

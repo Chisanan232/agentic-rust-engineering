@@ -224,3 +224,10 @@ repository with the held-out bundle:
 The bundle's recorded SHA-256 is a tree hash over every file (`path`, newline, file SHA-256, newline,
 sorted by path). Scoring is offline: the workspace must build from path or vendored dependencies. The
 scorer never launches an agent; the module docstring holds the full rules and the freeze procedure.
+
+Limits of the scorer, stated plainly: test code runs as the scoring user (the scorer's home is not
+passed to it, which is a mitigation, not a sandbox). Agent code under test can print forged libtest
+text and exit 0, and the parser cannot tell it from cargo's output because libtest's JSON format is
+unstable on stable cargo, so counts are mechanical but not tamper-proof. A process that escapes its
+process group with `setsid` is not killed. A wrapper that fails before cargo runs is an input error
+(exit 2), recognized by the absence of real cargo or libtest output.

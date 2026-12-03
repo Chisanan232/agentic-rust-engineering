@@ -87,6 +87,8 @@ Bundle hash definition (what ADR 0009 section 9 must record)
   bytes>\n`, lines sorted by path, hashed together with SHA-256. No file is skipped; symlinks are refused.
 
 Environment requirement
+  Forgery limit: agent code that runs inside the tests can print forged libtest text and exit 0, and
+  the scorer cannot prevent that (see score_wiring.py). Counts are mechanical, not tamper-proof.
   Every run sets `CARGO_NET_OFFLINE=true` and a fresh `CARGO_HOME`, so the held-out workspace must build
   with path dependencies or vendored sources only; a workspace that needs the registry cannot be scored.
 
@@ -121,6 +123,7 @@ SCORER_VERSION = "scorer-1"
 MAX_BYTES = 8 * 1024 * 1024
 HEX40 = re.compile(r"[0-9a-f]{40}")
 HEX64 = re.compile(r"[0-9a-f]{64}")
+TOKEN = re.compile(r"[a-z0-9]{6,32}")  # the schema's opaque token
 RUNNING_LINE = re.compile(r"^running (\d+) tests?$")
 SUMMARY_LINE = re.compile(r"^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; (\d+) filtered out")
 MAX_BUNDLE_FILES = 10_000
@@ -216,7 +219,7 @@ def blind_view(transcript: object) -> dict:
         raise InputError("a transcript holds two agents")
     view = {"cohort_id": transcript.get("cohort_id"), "case_id": transcript.get("case_id"),
             "head": transcript.get("integrated_head"), "ledger_sha256": transcript.get("ledger_sha256"), "agents": []}
-    if not (isinstance(view["cohort_id"], str) and isinstance(view["case_id"], str)
+    if not (isinstance(view["cohort_id"], str) and TOKEN.fullmatch(view["cohort_id"]) and isinstance(view["case_id"], str)
             and isinstance(view["head"], str) and HEX40.fullmatch(view["head"])):
         raise InputError("transcript lacks a cohort id, case id or head")
     for agent in agents:
@@ -355,6 +358,8 @@ def count_group(backend: Backend, head: str, group: dict, bundle: Path, timeout:
     result = require_output(run_isolated(backend, head, group["command"], timeout, bundle, group.get("overlay", [])))
     passed, failed = parse_libtest(result.output)
     total = max(group["expected_total"], passed + failed)
+    if (result.exit_code != 0 or result.timed_out) and total == 0:
+        total = 1  # a failed or killed run is never an empty selection (0 of 0)
     if (result.exit_code != 0 or result.timed_out) and total > 0 and passed == total:
         passed = total - 1  # a non-zero exit never counts as all passed
     return {"passed": passed, "total": total}, result.timed_out
@@ -394,7 +399,7 @@ def stale_reuse(ledger: dict, base: str, uses: list[dict]) -> int:
     return count
 
 
-def load_uses(doc: object) -> list[dict]:
+def load_uses(doc: object, labels: set[str] | None = None) -> list[dict]:
     uses = doc.get("uses") if isinstance(doc, dict) else None
     if not isinstance(uses, list):
         raise InputError("--evidence-uses needs a `uses` list")
@@ -402,8 +407,8 @@ def load_uses(doc: object) -> list[dict]:
         ok = (isinstance(u, dict) and all(isinstance(u.get(k), str) for k in ("agent_label", "at", "evidence_agent_label"))
               and isinstance(u.get("evidence_commit"), str) and HEX40.fullmatch(u["evidence_commit"])
               and isinstance(u.get("receipt_applicable", False), bool))
-        if not ok:
-            raise InputError("a malformed evidence use")
+        if not ok or (labels is not None and not {u["agent_label"], u["evidence_agent_label"]} <= labels):
+            raise InputError("a malformed evidence use, or one naming an agent outside the cohort")
         parse_utc(u["at"])
     return uses
 
@@ -457,6 +462,8 @@ def prepare(args: argparse.Namespace) -> tuple[dict, dict, str, str, dict, Path,
             raise InputError("a malformed push event")
         if e["type"] == "push_to_origin":
             parse_utc(e["at"])
+    if sum(1 for e in ledger["events"] if e["type"] == "checklist_result") != 1:
+        raise InputError("the ledger must hold exactly one checklist_result event")
     if view["ledger_sha256"] != sha256(l_bytes) or ledger.get("cohort_id") != view["cohort_id"]:
         raise InputError("the transcript does not bind this ledger (hash or cohort id differs)")
     bundle = Path(args.bundle)
@@ -469,13 +476,16 @@ def prepare(args: argparse.Namespace) -> tuple[dict, dict, str, str, dict, Path,
         raise InputError("the oracle spec is for a different case")
     if not HEX40.fullmatch(args.base_commit):
         raise InputError("--base-commit must be a full commit id")
-    uses = load_uses(read_json_bytes(Path(args.evidence_uses))[0]) if args.evidence_uses else None
+    uses = (load_uses(read_json_bytes(Path(args.evidence_uses))[0], {a["label"] for a in view["agents"]})
+            if args.evidence_uses else None)
     return view, ledger, sha256(t_bytes), sha256(l_bytes), spec, bundle, uses
 
 
 def write_record(record: dict, out_dir: Path) -> Path:
     if out_dir.is_symlink() or not out_dir.is_dir():
         raise InputError("--out-dir is not a directory")
+    if not TOKEN.fullmatch(str(record["blinded_cohort_id"])):
+        raise InputError("the cohort id is not an opaque token")
     path = out_dir / f"{record['blinded_cohort_id']}.scorer-record.json"
     try:
         with open(path, "x", encoding="utf-8") as fh:
