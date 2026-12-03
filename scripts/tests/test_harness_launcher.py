@@ -360,6 +360,15 @@ class ReviewFixTest(CohortCase):
             self.run_it(adapters=(Exploding(), Exploding()))
         self.assertFalse((self.tmp / "out" / "ledger.json").exists())
 
+    def test_a_dead_reader_aborts_a_hanging_run_at_once_not_at_the_wall_cap(self) -> None:
+        class Exploding(ada.StubAgent):
+            def parse(self, line):
+                raise RuntimeError("parser bug")
+        started = time.monotonic()
+        with self.assertRaisesRegex(launcher.LauncherError, "reader failed"):
+            self.run_it(("hang", "hang"), adapters=(Exploding(), Exploding()), wall_cap_s=60)
+        self.assertLess(time.monotonic() - started, 20)
+
     def test_each_push_is_attributed_by_the_pushers_own_identity_not_the_tip(self) -> None:
         out = self.run_it(keep_run_dir=True)
         origin = next((self.tmp / "runs").glob("cohort-*/origin.git"))
@@ -567,6 +576,15 @@ class PushAttributionTest(CohortCase):
         self.assertFalse(self.cohort.push_unverified)
         log = Path(self.cohort.origin) / "logs" / "refs" / "heads" / "main"
         log.write_text("")
+        self.cohort.drain_pushes()
+        self.assertTrue(self.cohort.push_unverified)
+
+    def test_a_rewritten_earlier_ref_log_entry_is_tampering_even_if_new_entries_are_fine(self) -> None:
+        self.push(self.label, self.label)
+        self.cohort.drain_pushes()
+        log = Path(self.cohort.origin) / "logs" / "refs" / "heads" / "main"
+        log.write_text(log.read_text().replace(self.label, self.cohort.states[1].label))  # the prefix we already recorded changes
+        self.push(self.label, self.label)
         self.cohort.drain_pushes()
         self.assertTrue(self.cohort.push_unverified)
 
