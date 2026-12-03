@@ -199,6 +199,8 @@ class CohortConfig:
     monotonic: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
     sampler: Callable[[set[int], int], list[str]] | None = None
+    before_start: Callable[["Cohort"], None] | None = None  # called once, after setup and before the first agent starts (the real-run gate consumes its one-shot marker here)
+    on_finish: Callable[["Cohort", dict | None, BaseException | None], None] | None = None  # called with the outcome, before the run directory is removed
 
 
 @dataclass
@@ -294,6 +296,10 @@ class Cohort:
         self.push_unverified = False
         self.base_entries: list[tuple[str, str]] = []
         self.git = shutil.which("git") or ""
+        self.stop_guard = threading.Lock()  # one stop decision, whichever reader or the poll loop reaches it first
+        self.stop_at = 0.0
+        self.stop_total: int | None = None  # the enforced aggregate at the moment the stop was decided
+        self.all_started = False
 
     # -- setup -------------------------------------------------------------------------------------------------
     def check(self) -> None:
@@ -471,6 +477,7 @@ class Cohort:
 
     def handle(self, st: AgentState, line: bytes) -> None:
         hint = False
+        usage_seen = False
         with self.lock:
             if len(st.stream) + len(line) > MAX_STREAM_BYTES:
                 raise LauncherError("an agent's event stream exceeded its memory bound")
@@ -485,6 +492,7 @@ class Cohort:
                     if ev["id"] not in st.calls and len(st.calls) >= MAX_CALLS:
                         raise LauncherError("an agent reported too many distinct usage ids")
                     st.calls[ev["id"]] = merge_usage(st.calls.get(ev["id"]), ev["components"])  # a repeated id is one message
+                    usage_seen = True
                 elif kind == "usage_check":
                     status = str(ev.get("status"))
                     st.flags.add("usage_" + status)
@@ -507,6 +515,8 @@ class Cohort:
                     self.ledger.add("human_intervention", agent_label=st.label, kind=ev["intervention"])
         if hint:
             self.drain_pushes()
+        if usage_seen:
+            self.check_threshold()
 
     @staticmethod
     def report_ok(rep: object) -> bool:
@@ -551,14 +561,28 @@ class Cohort:
             pass
 
     def stop(self, reason: str) -> None:
-        with self.lock:
-            self.ledger.add("stop_started_by_harness", reason=reason)
-        self.stop_reason = reason
-        self.stop_alive = {s.label for s in self.states if not self.exited(s)}
-        for s in self.states:
-            if s.label in self.stop_alive:
-                s.killed_by_harness = True
-                self.kill_group(s, signal.SIGTERM)
+        with self.stop_guard:
+            if self.stop_reason is not None:
+                return  # decided already, by a reader or by the poll loop: one stop event, one reason
+            with self.lock:
+                self.ledger.add("stop_started_by_harness", reason=reason)
+                self.stop_total = self.cfg.token_definition.total([c for s in self.states for c in s.calls.values()])
+            self.stop_at = self.cfg.monotonic()
+            self.stop_reason = reason
+            self.stop_alive = {s.label for s in self.states if not self.exited(s)}
+            for s in self.states:
+                if s.label in self.stop_alive:
+                    s.killed_by_harness = True
+                    self.kill_group(s, signal.SIGTERM)
+
+    def check_threshold(self) -> None:
+        """The token stop evaluated on a usage event as it is read, not only on the poll cadence: once the aggregate reaches the
+        threshold no further call is allowed to start (the agents are terminated). Exact integer arithmetic, no rounding."""
+        if self.stop_reason is not None or not self.all_started:
+            return
+        total = self.enforced_total()
+        if total is not None and total * 100 >= self.cfg.token_cap * 85:
+            self.stop("token_threshold")
 
     def sample(self, roots: set[int]) -> None:
         fn = self.cfg.sampler or ps_sample
@@ -585,6 +609,7 @@ class Cohort:
             st.reader_thread = t
             t.start()
             threads.append(t)
+        self.all_started = True
         roots = {s.proc.pid for s in self.states}
         last_sample = -1e9
         try:
@@ -606,11 +631,9 @@ class Cohort:
                         raise LauncherError("a counted token component was not measured during the run")
                     if total is not None and total * 100 >= cfg.token_cap * 85:  # exact: no rounding of the threshold
                         self.stop("token_threshold")
-                        stop_at = now
                     elif now - start >= cfg.wall_cap_s:
                         self.stop("time_limit")
-                        stop_at = now
-                elif now - stop_at >= cfg.grace_s:
+                elif now - self.stop_at >= cfg.grace_s:
                     for s in self.states:
                         self.kill_group(s, signal.SIGKILL)
                 cfg.sleep(cfg.poll_s)
@@ -856,6 +879,8 @@ class Cohort:
         host = f"{utc_ident(cfg.host_machine_class)[:70]}+pins-{self.pins_sha256[:16]}"
         self.ledger = col.Ledger(cfg.case_id, self.cohort_id, host, cfg.load_average, "cold", cfg.utc_now)
         before = {d: col.snapshot_tree(d) for d in cfg.watch_dirs}
+        if cfg.before_start is not None:
+            cfg.before_start(self)  # any refusal here happens before an agent exists
         self.run_agents()
         for s_ in self.states:
             if "usage_mismatch" in s_.flags:  # kept even if a later result matched: a smaller terminal figure at any point is not recordable
@@ -910,6 +935,15 @@ class Cohort:
             except OSError:
                 print(f"launcher: could not remove {name} beside the abort record; the abort record takes precedence", file=sys.stderr)
 
+    def notify_finish(self, result: dict | None, exc: BaseException | None) -> None:
+        """Tell the optional `on_finish` observer how the cohort ended; its failure is reported and never replaces the outcome."""
+        if self.cfg.on_finish is None:
+            return
+        try:
+            self.cfg.on_finish(self, result, exc)
+        except Exception as err:  # noqa: BLE001 - an observer must not change what the run is
+            print(f"launcher: the finish observer failed ({type(err).__name__})", file=sys.stderr)
+
     def close(self) -> None:
         """Remove the run directory. A failure to clean up is reported on stderr and never replaces the result of the run."""
         if getattr(self, "run_dir", None) and not self.cfg.keep_run_dir:
@@ -924,9 +958,12 @@ def run_cohort(cfg: CohortConfig) -> dict:
     cohort.check()
     try:
         cohort.setup()
-        return cohort.execute()
+        result = cohort.execute()
+        cohort.notify_finish(result, None)
+        return result
     except BaseException as exc:
         cohort.write_abort_record(exc)  # an abort is never silent: the reason survives the removal of the run directory
+        cohort.notify_finish(None, exc)
         raise
     finally:
         cohort.abort_all() if getattr(cohort, "states", None) else None
