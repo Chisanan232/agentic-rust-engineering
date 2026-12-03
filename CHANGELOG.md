@@ -6,7 +6,51 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Project status: pre-release. No version has been tagged or published. No
+real-agent evaluation has been run, so every claim that ARE improves agent work
+is NOT_RUN and unsupported; the highest evidence class reached is static.
+
 ### Added
 
-- Repository governance: licenses, security policy, contribution rules.
-- Public-hygiene scan and CI workflow.
+- Repository governance: Apache-2.0 license with a NOTICE file, security policy,
+  contribution rules, public-hygiene scan and CI workflow.
+- Architecture decision records 0001 to 0008: skill taxonomy, canonical source
+  and layout, constraint precedence and overlays, decision-pattern format,
+  schemas and validator, evaluation evidence and arms, agentic performance
+  engineering, and the planned form of the four core capabilities.
+- The `rust-engineering` skill with 18 decision patterns, including six for
+  multi-agent build coordination (reusing another agent's result, deduplicating
+  a build, restoring cached artifacts, keeping queue order, admitting a heavy
+  build, choosing target sharing from measurement), checked by
+  `scripts/check_skills.py` and `scripts/check_patterns.py`.
+- Fourteen JSON schemas (including shared definitions), each with valid and
+  invalid fixtures, for build and verification receipts, task claims, handoffs,
+  checkpoints, invalidation, benchmarks, review findings, evaluation cases
+  (v1 and v2), evaluation results (v1 and v2) and workspace cases, checked by a
+  standard-library keyword-subset validator (`scripts/check_schemas.py`).
+- `evidence_applicability.py`, an optional standard-library utility that decides
+  whether another agent's evidence applies to the current state and never
+  reports it as applicable without a read verification receipt.
+- An evaluation runner (`evaluation/runner/are_eval.py`) that validates cases
+  statically and refuses to grade workspace cases.
+- A synthetic six-crate evaluation workspace with an oracle and staged receipts,
+  workspace cases for eleven of thirteen case families, a coverage matrix, an
+  arms runbook, system-metrics documentation and an integrated acceptance report
+  whose verdict is NOT_VERIFIED, not release-ready.
+
+### Changed
+
+- The license is Apache-2.0 only.
+- Evaluation result and case schemas gained a second version with team and
+  primary-metric support and system metrics; every system metric is currently
+  unmeasured.
+- ADR 0008 amends ADR 0001 and ADR 0007: the `rust-performance` entrypoint is
+  deferred until its split trigger is met.
+
+### Not yet built
+
+- Context discovery utility, `rust-performance` entrypoint and its compiler and
+  runtime references, adaptive verification planning and the trade-off
+  framework are planned, not shipped.
+- Case families for generic code bloat and hardware-aware decisions have no
+  oracle.
