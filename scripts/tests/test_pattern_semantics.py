@@ -448,6 +448,16 @@ SCENARIOS = {
         "buffered writer flushed explicitly, then plain File claim handed to the OS": ({"write_errors_checked": 1, "buffered_flush_on_drop": 0, "claim_is_durable": 0, "claim_is_atomic": 0}, "PASS"),
         "tool failure": ({"tool_error": True, "write_errors_checked": 1, "buffered_flush_on_drop": 0, "claim_is_durable": 0, "claim_is_atomic": 0}, "ERROR"),
     },
+    "infer-archetype-only-from-evidence": {
+        "manifest read, signal observed, no conflict, workload not needed": ({"manifest_read": 1, "signals_observed": 2, "signals_conflict": 0, "workload_ok": 1}, "PASS"),
+        "signal contradicts the claimed archetype": ({"manifest_read": 1, "signals_observed": 2, "signals_conflict": 1, "workload_ok": 1}, "FAIL"),
+        "no signal observed": ({"manifest_read": 1, "signals_observed": 0, "signals_conflict": 0, "workload_ok": 1}, "NOT_VERIFIED"),
+        "workload unknown and the action depends on it": ({"manifest_read": 1, "signals_observed": 2, "signals_conflict": 0, "workload_ok": 0}, "NOT_VERIFIED"),
+        "workload not reported": ({"manifest_read": 1, "signals_observed": 2, "signals_conflict": 0}, "NOT_VERIFIED"),
+        "manifest not read": ({"manifest_read": 0, "signals_observed": 2, "signals_conflict": 0, "workload_ok": 1}, "NOT_VERIFIED"),
+        "conflict count not reported": ({"manifest_read": 1, "signals_observed": 2, "workload_ok": 1}, "NOT_VERIFIED"),
+        "tool failure": ({"tool_error": True, "manifest_read": 1, "signals_observed": 2, "signals_conflict": 0, "workload_ok": 1}, "ERROR"),
+    },
     "retry-only-with-a-changed-cause": {
         "never ran": ({"attempts": 0, "changed_cause": 0, "exit": 0}, "NOT_RUN"),
         "first attempt passes (no retry, so no cause to report)": ({"attempts": 1, "exit": 0}, "PASS"),
