@@ -1,0 +1,7 @@
+     Running unittests src/lib.rs (target/debug/deps/core-0123456789abcdef)
+
+running 2 tests
+test slow_a ... ignored
+test slow_b ... ignored
+
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
