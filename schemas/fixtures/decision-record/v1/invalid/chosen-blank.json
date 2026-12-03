@@ -1,0 +1,87 @@
+{
+  "schema": "are.decision-record/v1",
+  "decision": "Choose the buffer type for the hot path.",
+  "candidates": [
+    {
+      "label": "keep-vec",
+      "dominated_by": [
+        "smallvec"
+      ]
+    },
+    {
+      "label": "smallvec",
+      "dominated_by": []
+    }
+  ],
+  "no_change_candidate": "keep-vec",
+  "constraints": [
+    {
+      "label": "no-new-unsafe",
+      "results": [
+        {
+          "candidate": "keep-vec",
+          "result": "pass"
+        },
+        {
+          "candidate": "smallvec",
+          "result": "pass"
+        }
+      ]
+    }
+  ],
+  "objectives": [
+    {
+      "label": "latency-ns",
+      "direction": "min",
+      "measurements": [
+        {
+          "candidate": "keep-vec",
+          "interval": [
+            900,
+            950
+          ],
+          "benchmark_id": "bench-1"
+        },
+        {
+          "candidate": "smallvec",
+          "interval": [
+            400,
+            450
+          ],
+          "benchmark_id": "bench-1"
+        }
+      ]
+    },
+    {
+      "label": "binary-kib",
+      "direction": "min",
+      "measurements": [
+        {
+          "candidate": "keep-vec",
+          "interval": [
+            120,
+            121
+          ],
+          "benchmark_id": "bench-1"
+        },
+        {
+          "candidate": "smallvec",
+          "interval": [
+            118,
+            119
+          ],
+          "benchmark_id": "bench-1"
+        }
+      ]
+    }
+  ],
+  "outcome": "ADOPT",
+  "chosen": "",
+  "evidence": [
+    {
+      "kind": "observed",
+      "text": "Interval taken from the recorded benchmark."
+    }
+  ],
+  "created_at": "2026-01-01T00:00:00Z"
+}

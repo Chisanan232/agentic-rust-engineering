@@ -1,0 +1,56 @@
+{
+  "schema": "are.decision-record/v1",
+  "decision": "Choose the buffer type for the hot path.",
+  "candidates": [
+    {
+      "label": "keep-vec",
+      "dominated_by": []
+    },
+    {
+      "label": "smallvec",
+      "dominated_by": []
+    }
+  ],
+  "no_change_candidate": "keep-vec",
+  "constraints": [],
+  "objectives": [
+    {
+      "label": "latency-ns",
+      "direction": "min",
+      "measurements": [
+        {
+          "candidate": "keep-vec",
+          "interval": [
+            400,
+            600
+          ],
+          "benchmark_id": "bench-1"
+        },
+        {
+          "candidate": "smallvec",
+          "interval": [
+            500,
+            700
+          ],
+          "benchmark_id": "bench-1"
+        }
+      ]
+    }
+  ],
+  "outcome": "ADOPT",
+  "chosen": "smallvec",
+  "evidence": [
+    {
+      "kind": "observed",
+      "text": "Interval taken from the recorded benchmark."
+    }
+  ],
+  "created_at": "2026-01-01T00:00:00Z",
+  "approvals": [
+    {
+      "approver": "maintainer",
+      "subject": "Latency outranks binary size here.",
+      "quote": "Go with smallvec; latency matters most."
+    }
+  ]
+}
