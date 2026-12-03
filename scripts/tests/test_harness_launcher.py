@@ -862,6 +862,62 @@ class ThirdReviewTest(CohortCase):
             self.run_it()
 
 
+class FourthReviewTest(CohortCase):
+    def started(self):
+        cohort = launcher.Cohort(self.config())
+        cohort.check()
+        cohort.setup()
+        self.addCleanup(cohort.close)
+        return cohort
+
+    def test_an_unreadable_directory_file_or_root_makes_the_clone_unverifiable(self) -> None:
+        cohort = self.started()
+        st = cohort.states[0]
+        root = Path(st.clone)
+        (root / "sec").mkdir()
+        (root / "sec" / "k.txt").write_text("hidden-secret-text")
+        (root / "loose.txt").write_text("also hidden")
+        self.assertEqual(sorted(rel for rel, _ in cohort.clone_changes(st)), ["loose.txt", "sec/k.txt"])
+        for target in (root / "sec", root / "sec" / "k.txt", root / "loose.txt", root):
+            mode = os.stat(target).st_mode & 0o777
+            self.addCleanup(os.chmod, target, mode)
+            os.chmod(target, 0)
+            try:
+                if os.access(target, os.R_OK):
+                    self.skipTest("running with privileges that ignore file modes")
+                self.assertIsNone(cohort.clone_changes(st), str(target))
+            finally:
+                os.chmod(target, mode)
+        self.assertIsNotNone(cohort.clone_changes(st))  # permissions restored: readable again
+
+    def test_sealed_files_are_written_last_and_an_abort_removes_them(self) -> None:
+        real = launcher.shutil.rmtree
+
+        def failing(path, *a, **kw):
+            if Path(path).name == "draft":
+                raise OSError("disk trouble")
+            return real(path, *a, **kw)
+        launcher.shutil.rmtree = failing
+        try:
+            with self.assertRaises(OSError):
+                launcher.run_cohort(self.config())
+        finally:
+            launcher.shutil.rmtree = real
+        out = self.tmp / "out"
+        self.assertTrue((out / "abort-record.json").exists())
+        self.assertFalse((out / "ledger.json").exists())
+        self.assertFalse((out / "transcript.json").exists())
+
+    def test_an_abort_record_removes_sealed_looking_files_beside_it(self) -> None:
+        cohort = self.started()
+        out = self.tmp / "out"
+        out.mkdir()
+        (out / "ledger.json").write_text("{}")
+        (out / "transcript.json").write_text("{}")
+        cohort.write_abort_record(RuntimeError("late failure"))
+        self.assertEqual(sorted(p.name for p in out.iterdir()), ["abort-record.json"])
+
+
 class ChecklistGateTest(CohortCase):
     def script(self, body: str) -> str:
         p = self.tmp / "fake_checklist.py"
