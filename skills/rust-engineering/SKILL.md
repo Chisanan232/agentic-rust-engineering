@@ -102,6 +102,7 @@ receipt. Without it, apply the cross-agent evidence pattern by hand.
 `scripts/discover_context.py` prints project facts (no archetype verdict); see context-discovery.
 `scripts/compare_benchmarks.py` compares two benchmark records by sample range
 (IMPROVED, REGRESSED, INCONCLUSIVE or INCOMPARABLE); see the trade-offs reference.
+`scripts/impact_scope.py` maps changed paths to workspace members and widening facts; see the verification-planning reference.
 
 `scripts/test_receipt.py` turns a test exit status and saved output into a
 verification receipt and fails closed to ERROR on output it cannot read.
