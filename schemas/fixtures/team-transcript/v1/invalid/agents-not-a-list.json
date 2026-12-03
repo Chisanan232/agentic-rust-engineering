@@ -1,0 +1,12 @@
+{
+  "schema": "are.eval-team-transcript/v1",
+  "case_id": "holdout-pair",
+  "arm": "C",
+  "family": "claude_code",
+  "cohort_id": "k7q2m9",
+  "agents": {},
+  "integrated_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "started_at": "2026-12-10T09:00:00Z",
+  "ended_at": "2026-12-10T09:42:00Z",
+  "ledger_sha256": "6f5c2cac5db67c41bdf8a421be132b8e51252e2466fc1759605973da6855441f"
+}

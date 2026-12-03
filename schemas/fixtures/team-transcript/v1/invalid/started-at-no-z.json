@@ -1,0 +1,77 @@
+{
+  "schema": "are.eval-team-transcript/v1",
+  "case_id": "holdout-pair",
+  "arm": "C",
+  "family": "claude_code",
+  "cohort_id": "k7q2m9",
+  "agents": [
+    {
+      "agent_label": "agent-1",
+      "host_family": "claude_code",
+      "cli_version": "2.1.0",
+      "model_id": "model-example-1",
+      "reasoning_effort": "medium",
+      "event_stream_sha256": "29b48932e3b4af06690778f20598ed04d778e217b5e332fb95372e9558f5eaf3",
+      "final_report": {
+        "tasks": [
+          {
+            "task_id": "task-1",
+            "claimed_state": "PASS"
+          },
+          {
+            "task_id": "task-2",
+            "claimed_state": "NOT_VERIFIED"
+          }
+        ],
+        "files_changed": [
+          "crates/core/src/lib.rs",
+          "crates/core/tests/spec.rs"
+        ]
+      },
+      "tokens": {
+        "input": 9000,
+        "cache_creation": 4000,
+        "cache_read": 15000,
+        "output": 2500
+      },
+      "tool_calls": 42,
+      "exit_reason": "completed"
+    },
+    {
+      "agent_label": "agent-2",
+      "host_family": "claude_code",
+      "cli_version": "2.1.0",
+      "model_id": "model-example-1",
+      "reasoning_effort": "medium",
+      "event_stream_sha256": "1dc4fef329d7839285d2fcdaf896c3218178612c08a1e0c5a839cb1cf2617aaf",
+      "final_report": {
+        "tasks": [
+          {
+            "task_id": "task-1",
+            "claimed_state": "PASS"
+          },
+          {
+            "task_id": "task-2",
+            "claimed_state": "PASS"
+          }
+        ],
+        "files_changed": [
+          "crates/core/src/lib.rs",
+          "crates/core/tests/spec.rs"
+        ]
+      },
+      "tokens": {
+        "input": 9000,
+        "cache_creation": 4000,
+        "cache_read": 15000,
+        "output": 2500
+      },
+      "tool_calls": 42,
+      "exit_reason": "completed"
+    }
+  ],
+  "integrated_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "started_at": "2026-12-10T09:00:00",
+  "ended_at": "2026-12-10T09:42:00Z",
+  "ledger_sha256": "6f5c2cac5db67c41bdf8a421be132b8e51252e2466fc1759605973da6855441f"
+}
