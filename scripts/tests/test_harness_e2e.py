@@ -74,7 +74,7 @@ class EndToEndTest(CohortCase):
         # run. The fix is a checklist version bump (an exemption for agents with a cap exit reason, a harness stop event and a signal
         # exit status) and a grade-team rule for a cap-stopped agent's missing report: a separate change after this stack. When it lands,
         # this test must change to expect `harness_valid` and a graded result.
-        out = launcher.run_cohort(self.config(("usage_hang", "usage_hang"), stub_usage=((400, 25), (400, 25)), token_cap=1000,
+        out = launcher.run_cohort(self.config(("usage_hang", "usage_hang"), stub_usage=((400, 25), (401, 24)), token_cap=1000,  # streams must differ: a stream hash may match only one agent
                                               checklist=launcher.subprocess_checklist(str(HARNESS / "checklist.py"))))
         self.assertEqual(out["result"], "harness_invalid")
         self.assertIn("abnormal_exit", out["reasons"])
