@@ -9,9 +9,9 @@ Pre-release limitation: this repository is private and has no published
 security contact. GitHub private vulnerability reporting is not available on a
 private repository. Until the repository is public, report to the repository
 owner through the GitHub account that owns the repository, privately, and
-share details only through that private channel. The owner will enable private
-vulnerability reporting and name a contact here before the first public
-release; this file will then be updated.
+share details only through that private channel. Private vulnerability
+reporting and a named contact are expected to be set up, and this file updated,
+before the first public release; until then no channel is guaranteed.
 
 Include the affected commit, impact, and a minimal reproduction using
 synthetic data only.

@@ -23,8 +23,8 @@ is NOT_RUN and unsupported; the highest evidence class reached is static.
   a build, restoring cached artifacts, keeping queue order, admitting a heavy
   build, choosing target sharing from measurement), checked by
   `scripts/check_skills.py` and `scripts/check_patterns.py`.
-- Fourteen JSON schemas (including shared definitions), each with valid and
-  invalid fixtures, for build and verification receipts, task claims, handoffs,
+- Fourteen JSON schemas (one is shared definitions without fixtures; the
+  others each have valid and invalid fixtures) for build and verification receipts, task claims, handoffs,
   checkpoints, invalidation, benchmarks, review findings, evaluation cases
   (v1 and v2), evaluation results (v1 and v2) and workspace cases, checked by a
   standard-library keyword-subset validator (`scripts/check_schemas.py`).
