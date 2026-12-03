@@ -210,7 +210,7 @@ def load_workspace(meta) -> dict:
     if len(set(names)) != len(names):
         fail("member names are not unique")
     dependents, unresolved_edges, name_matched = build_edges(meta.get("resolve"), members)
-    return {"root": real(root), "raw_root": os.path.normpath(root), "members": members, "dependents": dependents, "nonmember_dirs": nonmember_dirs,
+    return {"root": real(root), "raw_root": os.path.normpath(root), "root_on_disk": os.path.isdir(root), "members": members, "dependents": dependents, "nonmember_dirs": nonmember_dirs,
             "unresolved_edges": unresolved_edges, "name_matched_edges": name_matched,
             "edge_source": "cargo_metadata resolve graph united with package dependency entries"}
 
@@ -343,7 +343,14 @@ def lexical_parts(raw: str, model: dict):
     """Components of the path relative to the workspace root, without resolving symlinks, or None."""
     if os.path.isabs(raw):
         norm = os.path.normpath(raw)
-        for base in (model["root"], model["raw_root"]):
+        bases = [model["root"], model["raw_root"]]
+        d = os.path.dirname(norm)
+        while d not in bases and d != os.path.dirname(d):  # another alias of the root, e.g. /tmp for /private/tmp
+            if real(d) == model["root"]:
+                bases.append(d)
+                break
+            d = os.path.dirname(d)
+        for base in bases:
             if contains(base, norm):
                 rel = os.path.relpath(norm, base)
                 break
@@ -371,7 +378,8 @@ def analyse_path(index: int, raw: str, model: dict) -> dict:
     root, members = model["root"], model["members"]
     dependents = model["dependents"]
     text, truncated = echo(raw)
-    entry = {"index": index, "path": text, "path_truncated": truncated, "symlink": False, "owners": []}
+    entry = {"index": index, "path": text, "path_truncated": truncated, "symlink": False,
+             "symlink_check_possible": True, "owners": []}
     joined = raw if os.path.isabs(raw) else os.path.join(root, raw)
     resolved = real(joined)
     lex = lexical_parts(raw, model)
@@ -391,6 +399,8 @@ def analyse_path(index: int, raw: str, model: dict) -> dict:
     rel_parts = [p for p in os.path.relpath(resolved, root).split(os.sep) if p not in ("", ".")] if inside else []
     target_owner, nested = find_owner(resolved, model) if inside else (None, False)
     link_owner = find_owner(link, model)[0] if link else None
+    if inside and (lex is None or not model["root_on_disk"]):
+        entry["symlink_check_possible"] = False
     owners = [i for i in dict.fromkeys([link_owner, target_owner]) if i is not None]
     owner = owners[0] if owners else None
     reasons = [(r, "path rule", "observed") for r in path_rule_reasons(rel_parts)]
@@ -418,6 +428,10 @@ def analyse_path(index: int, raw: str, model: dict) -> dict:
             "link_held_by": members[link_owner]["name"] if link_owner else None,
             "target_held_by": members[target_owner]["name"] if target_owner else held,
         }, "lstat of the path components below the workspace root", "observed"))
+    if not entry["symlink_check_possible"]:
+        facts.append(fact("symlink_check_not_possible", "the path or the workspace root could not be checked for symlinks on disk"
+                          if model["root_on_disk"] else "the workspace root recorded in the metadata is not a directory here",
+                          "lstat of the path components", "unknown"))
     for own in owners:
         m = members[own]
         closure_names |= {members[i]["name"] for i in closure(own, dependents)}
@@ -453,7 +467,7 @@ def build_output(model: dict, entries: list[dict], metadata_source: str, edge_so
     members = model["members"]
     all_names = sorted(m["name"] for m in members.values())
     reasons = sorted({r for e in entries for r in e["widening"]})
-    unresolved = [e["index"] for e in entries if (e["kind"] != "package" or e["symlink"]) and not e["widening"]]
+    unresolved = [e["index"] for e in entries if (e["kind"] != "package" or e["symlink"] or not e["symlink_check_possible"]) and not e["widening"]]
     widened = [e["index"] for e in entries if e["widening"]]
     if reasons:
         packages = all_names
@@ -497,7 +511,9 @@ def build_output(model: dict, entries: list[dict], metadata_source: str, edge_so
             "a path outside the workspace root, inside it but in no member (including a non-member crate nested in a member), or in the root package outside its src, tests, benches and examples, is unresolved, never guessed",
             "a path dependency matching no member is an unresolved edge (complete is false); a registry dependency named like a member is kept as an edge in case [patch] or [replace] redirects it",
             "a path with a symlink component below the workspace root is attributed to both the member holding the link and the member holding its target, and is unresolved (complete is false) because a retargeted link also changes what it used to point at",
-            "symlink detection is lexical below the workspace root (components that exist are lstat-ed; a `..` after a symlinked directory is collapsed textually)",
+            "symlinks are detected by lstat of the path components below the workspace root on this machine; when the workspace root is not a directory here, or an absolute path cannot be related textually to the root, the check is not possible and the path is unresolved (symlink_check_not_possible)",
+            "a `..` after a symlinked directory is collapsed textually here while the kernel resolves it through the link, so attribution can differ from a textual reading; git never emits such paths",
+            "hard links are not detectable and git does not track them: a changed file hard-linked into another member is attributed only to the path given",
             "nested non-member crates are found from the metadata package list and from Cargo.toml files present in the checkout; without the checkout only the former applies",
         ],
     }

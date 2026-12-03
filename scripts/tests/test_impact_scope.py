@@ -491,6 +491,43 @@ class SymlinkTest(unittest.TestCase):
         code, out, _ = env.run("crates/kv-core/src/lib.rs", "crates/kv-core/src/missing.rs")
         self.assertEqual((code, [e["symlink"] for e in out["paths"]]), (0, [False, False]))
 
+    def cross_member_link(self, env: Env) -> None:
+        self.mkfile(env, "crates/b/src/lib.rs")
+        (env.dir / "crates" / "inh" / "src").mkdir(parents=True)
+        os.symlink("../../b/src/lib.rs", env.dir / "crates" / "inh" / "src" / "link.rs")
+
+    def test_absolute_path_through_another_alias_of_the_root_still_finds_the_link(self) -> None:
+        env = Env(self, {"inh": [], "b": ["c"], "c": [], "d": ["b"]}, proc_macro=(), build_script=())
+        self.cross_member_link(env)
+        alias_parent = tempfile.TemporaryDirectory()
+        self.addCleanup(alias_parent.cleanup)
+        alias = os.path.join(os.path.realpath(alias_parent.name), "alias-of-root")
+        os.symlink(env.root, alias)
+        code, out, _ = env.run(f"{alias}/crates/inh/src/link.rs")
+        entry = out["paths"][0]
+        self.assertEqual((code, entry["symlink"], entry["owners"]), (1, True, ["inh", "b"]))
+
+    def test_leading_dotdot_path_that_lands_inside_the_root_is_unchecked(self) -> None:
+        env = Env(self, {"inh": [], "b": []}, proc_macro=(), build_script=())
+        self.cross_member_link(env)
+        name = os.path.basename(env.root)
+        code, out, _ = env.run(f"../{name}/crates/inh/src/link.rs")
+        entry = out["paths"][0]
+        self.assertEqual((code, entry["symlink_check_possible"], out["candidate_scope"]["complete"]), (1, False, False))
+        self.assertIn("symlink_check_not_possible", {f["fact"] for f in entry["facts"]})
+
+    def test_workspace_root_absent_from_disk_makes_every_path_unchecked(self) -> None:
+        env = Env(self)
+        ghost = env.root + "-ghost"
+        text = json.dumps(env.meta).replace(env.root, ghost)
+        (env.dir / "ghost.json").write_text(text, encoding="utf-8")
+        code, out, _ = env.run("crates/kv-core/src/lib.rs", "crates/kv-gen/src/lib.rs", meta=env.dir / "ghost.json")
+        self.assertEqual((code, out["candidate_scope"]["complete"]), (1, False))
+        for entry in out["paths"]:
+            self.assertFalse(entry["symlink_check_possible"])
+            self.assertIn("symlink_check_not_possible", {f["fact"] for f in entry["facts"]})
+        self.assertEqual(out["candidate_scope"]["packages"], ["kv-app", "kv-core", "kv-gen", "kv-util"])
+
     def test_workflow_class_and_nextest_paths_widen(self) -> None:
         env = Env(self)
         for path, reason in ((".github/actions/setup/action.yml", "ci_workflow"),
