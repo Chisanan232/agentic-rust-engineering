@@ -29,10 +29,12 @@ NOT_VERIFIED. A local run is never reported as hosted CI.
 ## Case families
 
 Fifteen families are tracked in [coverage-matrix.md](coverage-matrix.md). Cases with an oracle
-exist for 11 (1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 13). Families 3 (generic code bloat) and 12
-(hardware-aware decisions) are planned and have no oracle: their correct answer is a measured
+exist for 12 (1 to 11 and 13, family 3 included). Family 3 (generic code bloat) asks for compiled-body
+counts, which are derived by counting call sites; an opt-in check over emitted IR (`ARE_MEASURE=1`) is
+skipped by default, so it has not been run for this report. Family 12
+(hardware-aware decisions) is planned and has no oracle: its correct answer is a measured
 trade-off. Families 14 (archetype and context inference) and 15 (multi-objective trade-off
-under hard constraints) are planned with no case and no oracle, so 11 of 15 families have an
+under hard constraints) are planned with no case and no oracle, so 12 of 15 families have an
 oracle. Every family's result is NOT_RUN; the highest evidence class reached is `static`.
 Cargo-behavior answers (families 1 negative, 2 negative, 6) are labelled `cargo_assumption`
 or NOT_VERIFIED and never PASS statically.
