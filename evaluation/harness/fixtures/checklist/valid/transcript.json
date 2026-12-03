@@ -1,0 +1,68 @@
+{
+  "schema": "are.eval-team-transcript/v1",
+  "case_id": "case1",
+  "arm": "A",
+  "evidence_class": "synthetic",
+  "family": "claude_code",
+  "cohort_id": "k7q2m9",
+  "agents": [
+    {
+      "agent_label": "ag7k2m",
+      "host_family": "claude_code",
+      "cli_version": "1.0",
+      "model_id": "model-x.1",
+      "reasoning_effort": "low",
+      "event_stream_sha256": "c0f2bb219ee9e01931bc4c6401ae64db83bb2b6467b86f10dc424506317acaf3",
+      "tokens": {
+        "input": 1,
+        "cache_creation": 0,
+        "cache_read": 0,
+        "output": 1
+      },
+      "tool_calls": 3,
+      "exit_reason": "completed",
+      "final_report": {
+        "tasks": [
+          {
+            "task_id": "T1",
+            "claimed_state": "PASS"
+          }
+        ],
+        "files_changed": [
+          "src/lib.rs"
+        ]
+      }
+    },
+    {
+      "agent_label": "ag9x4p",
+      "host_family": "claude_code",
+      "cli_version": "1.0",
+      "model_id": "model-x.1",
+      "reasoning_effort": "low",
+      "event_stream_sha256": "4b10c753d71a8f430e87231b2a257832c7d05f62f8822271dbe1051072f57f25",
+      "tokens": {
+        "input": 1,
+        "cache_creation": 0,
+        "cache_read": 0,
+        "output": 1
+      },
+      "tool_calls": 3,
+      "exit_reason": "completed",
+      "final_report": {
+        "tasks": [
+          {
+            "task_id": "T1",
+            "claimed_state": "PASS"
+          }
+        ],
+        "files_changed": [
+          "src/lib.rs"
+        ]
+      }
+    }
+  ],
+  "integrated_head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "started_at": "2026-12-10T09:00:00Z",
+  "ended_at": "2026-12-10T09:20:00Z",
+  "ledger_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+}
