@@ -7,7 +7,7 @@ applies-to: generic-bloat
 ## Principle
 A claim that generic code bloats a build, or that a change reduced that bloat, needs instantiation counts and LLVM IR line counts per function measured at the exact revision in the crate where the generics are instantiated; source size and a guess about which generic is heavy are not evidence.
 ## Rationale
-The cargo-llvm-lines page says it reports, per function, the total LLVM IR lines and the number of copies (instantiations), that generics are monomorphized in the crates that use them, and that by default only the root crate is covered. The Rust Performance Book says generic functions are often the cause of much IR, and that such fixes usually have small compile-time effects, occasionally large ones. This pattern therefore judges only the instance and IR counts and never claims a compile-time or size gain. The unstable-book page for `-Zprint-mono-items` says it is an unstable flag with no tracking issue, so it is a nightly-only fallback. Emitting LLVM IR with `--emit=llvm-ir` is a documented rustc option, so counting the function definitions in that text by hand is the tool-free fallback.
+The cargo-llvm-lines page says it reports, per function, the total LLVM IR lines and the number of copies (instantiations), that generics are monomorphized in the crates that use them, and that by default only the root crate is covered. The Rust Performance Book says generic functions are often the cause of much IR, and that such fixes usually have small compile-time effects, occasionally large ones. The threshold of at least 2 instances for PASS is this pattern's own and unsourced. This pattern therefore judges only the instance and IR counts and never claims a compile-time or size gain. The unstable-book page `print-mono-items` says it has no tracking issue and is likely internal to the compiler; the `-Zprint-mono-items` spelling is inferred from the Unstable Book's compiler-flags section, and it is nightly-only. Emitting LLVM IR with `--emit=llvm-ir` is a documented rustc option, so counting the function definitions in that text by hand is the tool-free fallback.
 ## Applies when
 - A claim or plan says generic code is a cost, or that a refactor reduced instantiations or IR, in compile time, memory, or binary size.
 ## Preconditions
@@ -18,7 +18,7 @@ The cargo-llvm-lines page says it reports, per function, the total LLVM IR lines
 ## Alternatives
 - Count function definitions in the emitted LLVM IR by hand, or the mono items from the nightly flag, and name the method used.
 ## Trade-offs
-- An IR count is not a time or size measurement; a lower count may not change either, and a build with full link-time optimization is needed to see dependencies' instantiations in the root crate.
+- An IR count is not a time or size measurement; a lower count may not change either, and the default output covers only the root crate, so measure a dependency with `-p <dep>`.
 ## Required evidence
 - [observed] 1 when instance and IR line counts per function were produced by a named method at the exact revision, else 0 {fields: count_measured}
 - [observed] 1 when the measured scope includes the crate that instantiates the claimed generic, else 0 {fields: scope_covers_instantiating_crate}
