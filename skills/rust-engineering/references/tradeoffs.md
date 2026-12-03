@@ -72,6 +72,20 @@ references, interval order, that the chosen candidate passes every hard
 constraint and is not dominated); check them by hand. Free text in the record
 is never read as an outcome.
 
+## Optional script
+
+`scripts/compare_benchmarks.py BASELINE.json CANDIDATE.json` compares two
+`are.benchmark/v1` records and prints one JSON object with each side's sample
+count, min, median and max plus a comparison verdict. IMPROVED or REGRESSED
+means the two sample ranges are strictly separated (not even touching) in the
+metric's direction, with at least 2 samples on each side and identical
+environment identity. INCONCLUSIVE means one side has fewer than 2 samples or
+the ranges overlap or touch. INCOMPARABLE means the
+task, subject, metric, unit, cache state or environment differ. The verdict is
+a comparison of two sample sets (a record with no samples is refused), not a decision outcome and not a significance
+claim. Without the script, compare the `[min, max]` of the two sample lists
+yourself under the same rules.
+
 ## Sources
 
 - Pareto dominance (no worse on every goal and strictly better on at least one)

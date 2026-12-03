@@ -90,6 +90,8 @@ compares another agent's build receipt with your task identity and prints
 APPLICABLE, STALE, INCOMPLETE or INVALID with reasons; run it with `--help`
 semantics in its header. It never prints APPLICABLE without the verification
 receipt. Without it, apply the cross-agent evidence pattern by hand.
+`scripts/compare_benchmarks.py` compares two benchmark records by sample range
+(IMPROVED, REGRESSED, INCONCLUSIVE or INCOMPARABLE); see the trade-offs reference.
 
 `scripts/test_receipt.py` turns a test exit status and saved output into a
 verification receipt and fails closed to ERROR on output it cannot read.
