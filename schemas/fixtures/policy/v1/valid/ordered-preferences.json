@@ -1,0 +1,30 @@
+{
+  "schema": "are.policy/v1",
+  "scope": {
+    "level": "repository",
+    "label": "demo-repo"
+  },
+  "invariants_ack": {
+    "does_not_loosen_invariants": true,
+    "does_not_grant_permissions": true,
+    "does_not_replace_final_verification": true
+  },
+  "preferences": [
+    {
+      "id": "p1",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p2",
+      "objective": "binary size",
+      "direction": "maintain",
+      "note": "Only if latency is unaffected."
+    },
+    {
+      "id": "p3",
+      "objective": "throughput",
+      "direction": "maximize"
+    }
+  ]
+}

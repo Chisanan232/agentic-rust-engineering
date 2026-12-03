@@ -1,0 +1,269 @@
+{
+  "schema": "are.policy/v1",
+  "scope": {
+    "level": "repository",
+    "label": "demo-repo"
+  },
+  "invariants_ack": {
+    "does_not_loosen_invariants": true,
+    "does_not_grant_permissions": true,
+    "does_not_replace_final_verification": true
+  },
+  "required_verification": [
+    {
+      "id": "v0",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v1",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v2",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v3",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v4",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v5",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v6",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v7",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v8",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v9",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v10",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v11",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v12",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v13",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v14",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v15",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v16",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v17",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v18",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v19",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v20",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v21",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v22",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v23",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v24",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v25",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v26",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v27",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v28",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v29",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v30",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v31",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v32",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v33",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v34",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v35",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v36",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v37",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v38",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v39",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v40",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v41",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v42",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v43",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v44",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v45",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v46",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v47",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v48",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v49",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v50",
+      "name": "ci-test",
+      "authoritative": true
+    }
+  ]
+}

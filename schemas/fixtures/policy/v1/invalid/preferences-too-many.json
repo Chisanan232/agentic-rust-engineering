@@ -1,0 +1,269 @@
+{
+  "schema": "are.policy/v1",
+  "scope": {
+    "level": "repository",
+    "label": "demo-repo"
+  },
+  "invariants_ack": {
+    "does_not_loosen_invariants": true,
+    "does_not_grant_permissions": true,
+    "does_not_replace_final_verification": true
+  },
+  "preferences": [
+    {
+      "id": "p0",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p1",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p2",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p3",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p4",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p5",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p6",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p7",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p8",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p9",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p10",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p11",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p12",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p13",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p14",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p15",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p16",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p17",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p18",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p19",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p20",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p21",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p22",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p23",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p24",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p25",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p26",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p27",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p28",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p29",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p30",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p31",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p32",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p33",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p34",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p35",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p36",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p37",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p38",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p39",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p40",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p41",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p42",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p43",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p44",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p45",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p46",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p47",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p48",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p49",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p50",
+      "objective": "latency",
+      "direction": "minimize"
+    }
+  ]
+}

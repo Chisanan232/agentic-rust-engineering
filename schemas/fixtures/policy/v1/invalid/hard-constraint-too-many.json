@@ -1,0 +1,519 @@
+{
+  "schema": "are.policy/v1",
+  "scope": {
+    "level": "repository",
+    "label": "demo-repo"
+  },
+  "invariants_ack": {
+    "does_not_loosen_invariants": true,
+    "does_not_grant_permissions": true,
+    "does_not_replace_final_verification": true
+  },
+  "hard_constraints": [
+    {
+      "id": "c0",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c1",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c2",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c3",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c4",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c5",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c6",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c7",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c8",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c9",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c10",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c11",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c12",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c13",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c14",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c15",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c16",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c17",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c18",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c19",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c20",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c21",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c22",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c23",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c24",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c25",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c26",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c27",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c28",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c29",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c30",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c31",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c32",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c33",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c34",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c35",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c36",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c37",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c38",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c39",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c40",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c41",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c42",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c43",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c44",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c45",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c46",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c47",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c48",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c49",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c50",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c51",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c52",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c53",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c54",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c55",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c56",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c57",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c58",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c59",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c60",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c61",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c62",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c63",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c64",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c65",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c66",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c67",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c68",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c69",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c70",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c71",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c72",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c73",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c74",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c75",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c76",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c77",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c78",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c79",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c80",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c81",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c82",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c83",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c84",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c85",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c86",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c87",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c88",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c89",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c90",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c91",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c92",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c93",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c94",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c95",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c96",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c97",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c98",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c99",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    },
+    {
+      "id": "c100",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    }
+  ]
+}

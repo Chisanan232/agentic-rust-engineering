@@ -1,0 +1,54 @@
+{
+  "schema": "are.policy/v1",
+  "scope": {
+    "level": "repository",
+    "label": "demo-repo"
+  },
+  "invariants_ack": {
+    "does_not_loosen_invariants": true,
+    "does_not_grant_permissions": true,
+    "does_not_replace_final_verification": true
+  },
+  "hard_constraints": [
+    {
+      "id": "c0",
+      "kind": "msrv",
+      "statement": "msrv rule."
+    },
+    {
+      "id": "c1",
+      "kind": "toolchain",
+      "statement": "toolchain rule."
+    },
+    {
+      "id": "c2",
+      "kind": "license",
+      "statement": "license rule."
+    },
+    {
+      "id": "c3",
+      "kind": "security",
+      "statement": "security rule."
+    },
+    {
+      "id": "c4",
+      "kind": "compatibility",
+      "statement": "compatibility rule."
+    },
+    {
+      "id": "c5",
+      "kind": "resource",
+      "statement": "resource rule."
+    },
+    {
+      "id": "c6",
+      "kind": "process",
+      "statement": "process rule."
+    },
+    {
+      "id": "c7",
+      "kind": "other",
+      "statement": "other rule."
+    }
+  ]
+}

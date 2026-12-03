@@ -1,0 +1,31 @@
+{
+  "schema": "are.policy/v1",
+  "scope": {
+    "level": "repository",
+    "label": "demo-repo"
+  },
+  "hard_constraints": [
+    {
+      "id": "c1",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75."
+    }
+  ],
+  "preferences": [
+    {
+      "id": "p1",
+      "objective": "latency",
+      "direction": "minimize"
+    }
+  ],
+  "required_verification": [
+    {
+      "id": "v1",
+      "name": "ci-test",
+      "authoritative": true
+    }
+  ],
+  "patterns": {
+    "p": {}
+  }
+}

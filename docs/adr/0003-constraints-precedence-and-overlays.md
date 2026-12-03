@@ -59,8 +59,8 @@ No organization is hardcoded and nothing is discovered by scanning the home
 directory or the network. An overlay arrives by one of two channels:
 
 - **Policy file** (enforceable): JSON passed to a utility with `--policy <file>`
-  or the `ARE_POLICY` variable, validated by `schemas/are.policy.v1.json` (it
-  arrives with the utilities). Shape:
+  or the `ARE_POLICY` variable, validated by `schemas/policy.v1.json` (schema tag
+  `are.policy/v1`). Shape of the `patterns` section:
   `{"schema": "are.policy/v1", "patterns": {"<pattern-id>": {"constraint": <class>, "requires": [<evidence line>...], "defaults": {<key>: <string|number|boolean>}}}}`.
   All entry fields are optional and unknown fields are rejected. `constraint`
   may only promote the class. `requires` adds required evidence lines in the
@@ -95,6 +95,24 @@ is its sufficiency criterion, and the verification phase of the core skill
 decides. Initial reason codes: `insufficient_evidence`, `conflicting_policy`,
 `missing_tool`, `unsafe_scope`. The reason-code table lives in ADR 0004 with the
 other vocabularies; adding a code requires updating it there.
+
+## Amendments
+
+- Policy schema file name: this ADR first named the schema `are.policy.v1.json`;
+  ADR 0005 names schema files `<name>.v<N>.json`, so it is `schemas/policy.v1.json`
+  with the instance tag `are.policy/v1`.
+- The policy schema (shape only) also carries identity (`scope`), `hard_constraints`,
+  ordered `preferences` without numeric weights (ADR 0007), `required_verification`
+  naming checks the repository defines as authoritative, and a mandatory
+  `invariants_ack`. It has no field for tool paths or permissions, because this ADR
+  grants none, and it rejects keys such as `accept_empty_test_selection`,
+  `skip_final_verification`, `disable_redaction`, `permissions` and `allowed_tools`
+  by closing every object. The reader-side rules (precedence, tighten-only, rejection of
+  unknown pattern ids and undeclared `defaults` keys, abstention only on fields of a
+  later schema version) are in the schema description. The loosening checker
+  `scripts/check_policy.py`, which must reject unknown pattern ids, and the evaluation
+  cases are planned and not yet built; until the checker exists the open pattern-id key
+  set is a known gap.
 
 ## Alternatives considered
 
