@@ -1,0 +1,191 @@
+{
+  "candidate_scope": {
+    "basis": "whole workspace: widening facts present",
+    "complete": false,
+    "packages": [
+      "kv-app",
+      "kv-core",
+      "kv-gen",
+      "kv-macros",
+      "kv-tables",
+      "kv-util"
+    ],
+    "packages_count": 6,
+    "source": "reverse dependency walk and path rules",
+    "status": "inferred",
+    "unresolved_path_indexes": [
+      2,
+      3
+    ],
+    "whole_workspace": true,
+    "widening_path_indexes": [
+      1,
+      4
+    ],
+    "widening_reasons": [
+      "build_script",
+      "ci_workflow"
+    ]
+  },
+  "changed_path_count": 5,
+  "edges_considered": {
+    "source": "cargo_metadata resolve graph",
+    "status": "observed",
+    "value": [
+      "normal",
+      "build",
+      "dev"
+    ]
+  },
+  "format_version": 1,
+  "limits": [
+    "facts only: this output does not say what to run; the repository's own commands and CI are the final gate",
+    "doc, public API and ABI changes are not detected here (references/verification-planning.md section 2)",
+    "a path outside the workspace root, or inside it but in no member, is unresolved, never guessed"
+  ],
+  "metadata_source": {
+    "status": "observed",
+    "value": "metadata_file"
+  },
+  "paths": [
+    {
+      "facts": [
+        {
+          "fact": "owning_package",
+          "source": "cargo_metadata manifest_path containment",
+          "status": "inferred",
+          "value": "kv-core"
+        },
+        {
+          "fact": "reverse_closure_count",
+          "source": "reverse dependency walk over normal, build and dev edges",
+          "status": "inferred",
+          "value": 4
+        }
+      ],
+      "index": 0,
+      "kind": "package",
+      "package": "kv-core",
+      "path": "crates/kv-core/src/lib.rs",
+      "path_truncated": false,
+      "reverse_closure": [
+        "kv-app",
+        "kv-core",
+        "kv-gen",
+        "kv-util"
+      ],
+      "reverse_closure_count": 4,
+      "reverse_closure_truncated": false,
+      "widening": []
+    },
+    {
+      "facts": [
+        {
+          "fact": "owning_package",
+          "source": "cargo_metadata manifest_path containment",
+          "status": "inferred",
+          "value": "kv-tables"
+        },
+        {
+          "fact": "reverse_closure_count",
+          "source": "reverse dependency walk over normal, build and dev edges",
+          "status": "inferred",
+          "value": 2
+        },
+        {
+          "fact": "widens_scope_to_whole_workspace",
+          "source": "path rule",
+          "status": "observed",
+          "value": "build_script"
+        },
+        {
+          "fact": "widens_scope_to_whole_workspace",
+          "source": "cargo_metadata custom-build target",
+          "status": "observed",
+          "value": "build_script"
+        }
+      ],
+      "index": 1,
+      "kind": "package",
+      "package": "kv-tables",
+      "path": "crates/kv-tables/build.rs",
+      "path_truncated": false,
+      "reverse_closure": [
+        "kv-app",
+        "kv-tables"
+      ],
+      "reverse_closure_count": 2,
+      "reverse_closure_truncated": false,
+      "widening": [
+        "build_script"
+      ]
+    },
+    {
+      "facts": [
+        {
+          "fact": "owning_package",
+          "source": "cargo_metadata manifest_path containment",
+          "status": "unknown",
+          "value": null
+        }
+      ],
+      "index": 2,
+      "kind": "workspace_file",
+      "package": null,
+      "path": "NOTES.md",
+      "path_truncated": false,
+      "reverse_closure": [],
+      "reverse_closure_count": 0,
+      "reverse_closure_truncated": false,
+      "widening": []
+    },
+    {
+      "facts": [
+        {
+          "fact": "outside_workspace_root",
+          "source": "path containment",
+          "status": "inferred",
+          "value": true
+        }
+      ],
+      "index": 3,
+      "kind": "outside",
+      "package": null,
+      "path": "../outside.rs",
+      "path_truncated": false,
+      "reverse_closure": [],
+      "reverse_closure_count": 0,
+      "reverse_closure_truncated": false,
+      "widening": []
+    },
+    {
+      "facts": [
+        {
+          "fact": "owning_package",
+          "source": "cargo_metadata manifest_path containment",
+          "status": "unknown",
+          "value": null
+        },
+        {
+          "fact": "widens_scope_to_whole_workspace",
+          "source": "path rule",
+          "status": "observed",
+          "value": "ci_workflow"
+        }
+      ],
+      "index": 4,
+      "kind": "workspace_file",
+      "package": null,
+      "path": ".github/workflows/ci.yml",
+      "path_truncated": false,
+      "reverse_closure": [],
+      "reverse_closure_count": 0,
+      "reverse_closure_truncated": false,
+      "widening": [
+        "ci_workflow"
+      ]
+    }
+  ],
+  "tool": "impact_scope",
+  "workspace_member_count": 6
+}
