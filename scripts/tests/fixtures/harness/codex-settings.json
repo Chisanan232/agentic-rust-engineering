@@ -1,0 +1,8 @@
+{
+  "cli_path": "codex",
+  "cli_version": "0.0.0-sample",
+  "model": "model-under-test",
+  "effort": "medium",
+  "prompt": "Do the task.",
+  "schema_path": "schema.json"
+}

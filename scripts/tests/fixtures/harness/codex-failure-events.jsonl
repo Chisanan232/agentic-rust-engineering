@@ -1,0 +1,3 @@
+{"type":"turn.failed","error":{"message":"You hit a rate limit"}}
+{"type":"error","message":"network connection reset"}
+{"type":"error","message":"something else"}

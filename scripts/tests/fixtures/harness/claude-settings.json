@@ -1,0 +1,17 @@
+{
+  "cli_path": "claude",
+  "cli_version": "0.0.0-sample",
+  "model": "model-under-test",
+  "effort": "medium",
+  "prompt": "Do the task.",
+  "tools": [
+    "Read",
+    "Edit",
+    "Bash"
+  ],
+  "permission_mode": "acceptEdits",
+  "allowed_tools": [
+    "Bash(git *)"
+  ],
+  "schema_json": "{\"type\":\"object\"}"
+}

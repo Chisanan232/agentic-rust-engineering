@@ -1,0 +1,7 @@
+{"type":"thread.started","thread_id":"thread-1"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"ls","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"ls","status":"completed"}}
+{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"ls","status":"completed"}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"{\"tasks\": [{\"task_id\": \"T3\", \"claimed_state\": \"PASS\"}], \"files_changed\": [\"crates/kv-macros/src/lib.rs\"]}"}}
+{"type":"turn.completed","usage":{"input_tokens":900,"cached_input_tokens":300,"output_tokens":200,"reasoning_output_tokens":50,"extra":1}}
