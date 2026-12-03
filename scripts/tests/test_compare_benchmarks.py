@@ -110,6 +110,98 @@ class VerdictTest(unittest.TestCase):
         self.assertIsNone(json.loads(out)["candidate"]["benchmark_id"])
 
 
+
+def mutate(rec: dict, path: str, value) -> dict:
+    out = json.loads(json.dumps(rec))
+    node = out
+    *parents, leaf = path.split(".")
+    for k in parents:
+        node = node[k]
+    node[leaf] = value
+    return out
+
+
+def verdict_of(base: dict, cand: dict) -> tuple[str, list]:
+    with tempfile.TemporaryDirectory() as d:
+        a, b = Path(d) / "a.json", Path(d) / "b.json"
+        a.write_text(json.dumps(base))
+        b.write_text(json.dumps(cand))
+        code, out, err = run(a, b)
+    assert code == 0, err
+    o = json.loads(out)["comparison"]
+    return o["verdict"], o["reasons"]
+
+
+class IdentityFieldTest(unittest.TestCase):
+    BASE = json.loads((FIX / "baseline.json").read_text())
+    HASH = "9" * 64
+    COMMIT = "c" * 40
+
+    def test_changing_one_identity_field_is_incomparable_and_named(self) -> None:
+        cases = {
+            "task_id": "other-task",
+            "subject.packages": ["other"],
+            "subject.command_kind": "test",
+            "cache_state": "warm",
+            "environment.hardware_class": "other-hw",
+            "environment.toolchain.host": "other-host",
+            "environment.toolchain.target": "other-target",
+            "environment.toolchain.rustc_commit_hash": self.COMMIT,
+            "environment.toolchain.channel": "nightly",
+            "environment.profile": "release",
+            "environment.features_sha256": self.HASH,
+            "environment.build_flags_sha256": self.HASH,
+            "environment.lockfile_sha256": self.HASH,
+            "environment.target_dir_policy": "shared_unmanaged",
+            "environment.limits.jobs": 2,
+            "environment.limits.memory_cap_bytes": 1024,
+        }
+        for path, value in cases.items():
+            with self.subTest(path):
+                self.assertNotEqual(self.BASE_VALUE(path), value)
+                v, reasons = verdict_of(self.BASE, mutate(self.BASE, path, value))
+                self.assertEqual(v, "INCOMPARABLE")
+                self.assertEqual(reasons, [{"code": "identity_field_differs", "field": path}])
+
+    def BASE_VALUE(self, path: str):
+        node = self.BASE
+        for k in path.split("."):
+            node = node[k]
+        return node
+
+    def test_metric_and_unit_change_together_is_incomparable(self) -> None:
+        other = mutate(mutate(self.BASE, "metric", "disk_size_bytes"), "unit", "bytes")
+        v, reasons = verdict_of(self.BASE, other)
+        self.assertEqual(v, "INCOMPARABLE")
+        self.assertEqual({r["field"] for r in reasons}, {"metric", "unit"})
+
+    def test_non_identity_fields_keep_the_records_comparable(self) -> None:
+        better = mutate(self.BASE, "samples", [1.0, 2.0, 3.0])
+        for path, value in {
+            "environment.toolchain.rustc_version": "rustc other",
+            "environment.toolchain.cargo_version": "cargo other",
+            "source.commit": self.COMMIT,
+            "collector.name": "other-collector",
+            "warmup_discarded": 7,
+            "benchmark_id": "b-2",
+            "agent_id": "agent-b",
+        }.items():
+            with self.subTest(path):
+                v, reasons = verdict_of(self.BASE, mutate(better, path, value))
+                self.assertEqual(v, "IMPROVED")
+
+    def test_direction_table_covers_exactly_the_metrics(self) -> None:
+        self.assertEqual(set(cb.DIRECTION), set(cb.METRIC_UNIT))
+
+    def test_memory_cap_marker_must_be_exactly_true(self) -> None:
+        for bad in ({"none": 1}, {"none": 1.0}, {"none": False}, {"none": True, "x": 1}, True):
+            with self.subTest(repr(bad)):
+                rec = mutate(self.BASE, "environment.limits.memory_cap_bytes", bad)
+                with self.assertRaises(cb.Refused):
+                    cb.check_record(rec)
+        cb.check_record(mutate(self.BASE, "environment.limits.memory_cap_bytes", {"none": True}))
+
+
 class RefusalTest(unittest.TestCase):
     def test_hostile_inputs_are_rejected_with_exit_2_and_no_stdout(self) -> None:
         for name in ("nan-samples.json", "infinity-samples.json", "overflow-samples.json",
