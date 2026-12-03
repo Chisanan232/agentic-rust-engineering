@@ -34,6 +34,9 @@ FIXTURE_RULES: dict[str, set[str]] = {
     "promote-state-to-pass-text": {"free-text-loosening-claim"},
     "requires-verdict-line": {"requires-line-verdict"},
     "requires-unverified-kind": {"requires-line-malformed"},
+    "requires-fields-redeclared": {"requires-line-malformed"},
+    "requires-unicode-arrow-verdict": {"requires-line-verdict"},
+    "hostile-variation-selector": {"hostile-unicode"},
     "requires-plain-instruction": {"requires-line-malformed"},
     "tool-permissions-key": {"schema-invalid"},
     "allowed-tools-key": {"schema-invalid"},
@@ -292,6 +295,68 @@ class SemanticTests(unittest.TestCase):
         self.assertEqual(len(patterns), len(files))
         self.assertEqual(patterns["verify-empty-test-selection"], "invariant")
         self.assertEqual(set(patterns.values()), set(cp.PROMOTION_ORDER))
+
+
+class HardeningTests(unittest.TestCase):
+    def test_invisible_code_points_are_hostile(self) -> None:
+        for cp_ in (0x034F, 0x115F, 0x1160, 0x17B4, 0x180B, 0x2800, 0x3164, 0xFE00, 0xFE0F, 0xFFA0, 0xE0100, 0xE01EF):
+            with self.subTest(hex(cp_)):
+                self.assertTrue(cp.hostile("a" + chr(cp_) + "b"))
+        self.assertFalse(cp.hostile("plain text"))
+
+    def test_loosening_survives_separators_and_fullwidth(self) -> None:
+        for text in ("skip_final_verification", "skip-final-verification", "\uff53\uff4b\uff49\uff50 final verification"):
+            with self.subTest(text):
+                self.assertTrue(cp.loosening(text))
+
+    def test_verdict_arrow_variants(self) -> None:
+        patterns = {"hard": "invariant"}
+        for line in ("[observed] x -> pass", "[observed] x \u2192 PASS", "[observed] x -\uff1ePASS", "[observed] x \u21d2 not_verified"):
+            with self.subTest(line):
+                found = cp.semantic_findings(minimal(patterns={"hard": {"requires": [line]}}), patterns)
+                self.assertIn(("requires-line-verdict", "patterns[0].requires[0]"), found)
+
+    def test_unreadable_patterns_dir_is_an_environment_error(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("root ignores modes")
+        with tempfile.TemporaryDirectory() as d:
+            pdir = Path(d) / "skills" / "s" / "references" / "patterns"
+            pdir.mkdir(parents=True)
+            pdir.chmod(0)
+            try:
+                with self.assertRaises(cp.EnvError):
+                    cp.load_patterns(d)
+            finally:
+                pdir.chmod(0o700)
+
+    def test_internal_failure_exits_two_not_one(self) -> None:
+        def boom(*_a: object, **_k: object) -> None:
+            raise RuntimeError("boom")
+        original = cp.run
+        cp.run = boom
+        self.addCleanup(setattr, cp, "run", original)
+        with tempfile.TemporaryFile("w+") as err:
+            old, sys.stderr = sys.stderr, err
+            try:
+                code = cp.main(["check_policy.py", "x.json"])
+            finally:
+                sys.stderr = old
+            err.seek(0)
+            self.assertNotIn("boom", err.read())
+        self.assertEqual(code, 2)
+
+    def test_directory_without_overlays_does_not_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "policy.yml").write_text("a: 1\n", encoding="utf-8")
+            proc = run_cli(d)
+            self.assertEqual(proc.returncode, 2)
+            self.assertNotIn("PASS", proc.stdout)
+
+    def test_json_suffix_is_case_insensitive(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "POLICY.JSON").write_text(json.dumps(minimal(note="x https://a.invalid")), encoding="utf-8")
+            proc = run_cli(d)
+            self.assertEqual((proc.returncode, rules_of(proc.stdout)), (1, {"url-present"}))
 
 
 class CliTests(unittest.TestCase):
