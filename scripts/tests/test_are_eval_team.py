@@ -363,6 +363,15 @@ class SignalCapStopTest(Harness):
         docs["ledger"]["events"] = [dict(e, reason="time_limit") if e["type"] == "stop_started_by_harness" else e for e in docs["ledger"]["events"]]
         self.assertEqual(self.graded(docs)["outcome"], "GRADED")
 
+    def test_two_stop_events_exempt_nobody(self) -> None:
+        docs = self.stopped()
+        docs["ledger"]["events"].insert(5, {"at": "2026-12-10T09:06:30Z", "type": "stop_started_by_harness", "reason": "time_limit"})
+        docs["scorer"]["checklist_event_index"] += 1
+        self.assertIn("trio-checklist-misses-signal", self.rules(docs))
+
+    def test_a_cap_exit_with_status_zero_and_no_stop_event_is_refused_by_the_runner(self) -> None:
+        self.assertIn("trio-cap-exit-without-stop", self.rules(self.stopped(code=0, stop=False)))
+
     def test_a_claim_for_an_agent_that_filed_no_report_is_refused(self) -> None:
         docs = self.stopped()
         docs["scorer"]["tasks"][0]["claims"].append({"agent_label": A2, "claimed_state": "PASS"})

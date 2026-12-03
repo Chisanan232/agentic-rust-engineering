@@ -122,6 +122,18 @@ class Checklist2Test(unittest.TestCase):
             i["ledger"]["events"].append({"at": "2026-12-10T09:16:00Z", "type": "agent_exit", "agent_label": LABELS[0], "exit_code": 1, "final_report_seen": False})
         self.assertEqual(outcome(compose(cap_stop(0, "token"), twice)), (1, "harness_invalid", ["abnormal_exit"]))
 
+    def test_two_stop_events_are_ambiguous(self) -> None:
+        other = base.add_event({"type": "stop_started_by_harness", "reason": "time_limit"})
+        # Nothing else is wrong, so nothing is exempted and the result is not a pass.
+        code, doc, _ = base.run_cli(base.mutated(compose(base.add_event({"type": "stop_started_by_harness", "reason": "token_threshold"}), other)))
+        self.assertEqual((code, doc["result"]), (4, "unverifiable"))
+        # A signal-stopped agent is not exempted either: invalid.
+        self.assertEqual(outcome(compose(cap_stop(0, "token"), other)), (1, "harness_invalid", ["abnormal_exit"]))
+
+    def test_a_cap_reason_with_status_zero_and_no_stop_event_is_not_an_abnormal_exit_here(self) -> None:
+        # Status 0 is not abnormal in either checklist; the runner rejects it (trio-cap-exit-without-stop).
+        self.assertEqual(outcome(cap_stop(0, "token", code=0, stop=None)), (0, "harness_valid", []))
+
     def test_the_other_rules_still_fire_for_a_cap_stopped_agent(self) -> None:
         scenarios = {
             "canary in its stream": (compose(base.stream_with(CANARY), cap_stop(0)), ["canary_in_transcript"], 1),
