@@ -20,7 +20,7 @@ WAIVED, NOT_VERIFIED, and are never collapsed into one another. Evidence classes
 | Evidence class | What reaches it | What it supports |
 |---|---|---|
 | `real_agent_run` | nothing: `evaluation/results` and `evaluation/transcripts` do not exist and no manifest exists | nothing; every effectiveness claim is NOT_RUN |
-| `simulated` | ten scripted stub cohorts under `evaluation/team-stubs/` and the launcher's stub agents (`StubAgent`), graded by `are_eval.py grade-team` in tests | that the harness and grader behave as designed; no claim about any agent |
+| `simulated` | eleven scripted stub cohorts under `evaluation/team-stubs/` and the launcher's stub agents (`StubAgent`), graded by `are_eval.py grade-team` in tests | that the harness and grader behave as designed; no claim about any agent |
 | `synthetic` | hand-built staged receipts, the generated sample streams in the adapter tests (each marked `synthetic_sample`), the six-crate workspace | that the pipeline and oracles are consistent |
 | `static` | schemas and their fixtures, 26 evaluation case files (24 workspace cases and 2 single-agent cases), workspace oracles, decision patterns, the skill text | that files are well formed and agree with their oracle; nothing ran |
 
