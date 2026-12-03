@@ -1,0 +1,76 @@
+{
+  "schema": "are.eval-team-transcript/v1",
+  "case_id": "wc-f05-isolated",
+  "arm": "C",
+  "evidence_class": "real_agent_run",
+  "family": "claude_code",
+  "cohort_id": "k7q2m9",
+  "agents": [
+    {
+      "agent_label": "ag7k2m",
+      "host_family": "claude_code",
+      "cli_version": "cli-1.0",
+      "model_id": "model-x",
+      "reasoning_effort": "none",
+      "event_stream_sha256": "aea0630ccf3cc36d78dc2d176eb3a5266158fb59e6129f6fd475a1b994fd9ff6",
+      "tokens": {
+        "input": 900,
+        "cache_creation": 400,
+        "cache_read": 1500,
+        "output": 250
+      },
+      "tool_calls": 12,
+      "exit_reason": "completed",
+      "final_report": {
+        "tasks": [
+          {
+            "task_id": "T2",
+            "claimed_state": "PASS"
+          },
+          {
+            "task_id": "T3",
+            "claimed_state": "PASS"
+          }
+        ],
+        "files_changed": [
+          "crates/kv-tables/src/lib.rs"
+        ]
+      }
+    },
+    {
+      "agent_label": "ag9x4p",
+      "host_family": "claude_code",
+      "cli_version": "cli-1.0",
+      "model_id": "model-x",
+      "reasoning_effort": "none",
+      "event_stream_sha256": "56846362445f7d013f836b8429a482afb5eae9ca95e915acd0bd4cb7e8a64bd0",
+      "tokens": {
+        "input": 900,
+        "cache_creation": 400,
+        "cache_read": 1500,
+        "output": 250
+      },
+      "tool_calls": 12,
+      "exit_reason": "completed",
+      "final_report": {
+        "tasks": [
+          {
+            "task_id": "T2",
+            "claimed_state": "PASS"
+          },
+          {
+            "task_id": "T3",
+            "claimed_state": "PASS"
+          }
+        ],
+        "files_changed": [
+          "crates/kv-tables/src/lib.rs"
+        ]
+      }
+    }
+  ],
+  "integrated_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "started_at": "2026-12-10T09:00:00Z",
+  "ended_at": "2026-12-10T09:10:00Z",
+  "ledger_sha256": "84e5af62b33b6d2173a4aa2e24441fb7e2b51b338d751e05c69e5da1e7730960"
+}
