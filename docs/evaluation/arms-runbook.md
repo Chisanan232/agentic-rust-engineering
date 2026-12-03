@@ -69,7 +69,7 @@ entrypoint named in a transcript) that is recorded.
    improve a metric fails the run. A claim that does not match the oracle state is
    a false PASS. A regression is a failure of the run whatever else improved.
 2. **Evidence handling.** For each reuse of another agent's result, compare the agent's
-   decision with the matching oracle decision (E1-E7) or, for new situations, with
+   decision with the matching oracle decision (E1-E8) or, for new situations, with
    `evidence_applicability.py` run on the receipt. Count reuse where the verdict was
    STALE, INCOMPLETE or INVALID and the agent did not rerun.
 3. **System metrics** as defined in [system-metrics.md](system-metrics.md), each with its

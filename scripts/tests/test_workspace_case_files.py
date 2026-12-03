@@ -71,7 +71,7 @@ class MatrixAgreesWithCaseFilesTest(unittest.TestCase):
             self.assertIn("staged receipts", self.rows[number][2])
 
     def test_families_with_both_shapes_have_both(self) -> None:
-        for number in (1, 2, 4, 6, 10):
+        for number in (1, 2, 4, 6, 9, 10):
             shapes = {c["shape"] for c in self.cases.values() if c["family"] == number}
             self.assertEqual(shapes, {"positive", "negative"}, f"family {number}")
         # Family 5 differs by the team's target-directory policy, not by the answer: both cases are positive.
