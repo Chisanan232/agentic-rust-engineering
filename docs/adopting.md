@@ -4,12 +4,12 @@ ARE is a generic, local-first project: a skill, optional standard-library
 utilities and an evaluation harness. It requires no particular organization,
 tracker, scheduler, model provider or agent framework. This page describes how
 an organization can use it with its own rules without changing the public core.
-At least one organization uses ARE this way with private policy; nothing about
-that policy is, or will be, part of this repository.
+An organization can keep its policy private; nothing about it belongs in this
+repository.
 
-Status: pre-release. Nothing here is a supported installation story yet, and no
-claim that ARE improves agent work has been measured (see the acceptance report
-and ADR 0006). Treat adoption as a trial.
+Status: pre-release. No supported installation exists yet, and no claim that ARE
+improves agent work has been measured (see `docs/evaluation/acceptance-report.md`
+and ADR 0006). Evaluate from a pinned commit.
 
 ## What stays outside this repository
 
@@ -67,8 +67,7 @@ facts; contribute a generic version with its own evidence and exceptions.
   because pattern ids and classes can change.
 - Run the repository checkers (`check_hygiene.py`, `check_skills.py`,
   `check_patterns.py`, `check_schemas.py`, `evaluation/runner/are_eval.py static`)
-  on your copy before relying on it. `scripts/release_readiness.py` summarizes
-  the gates this repository can verify about itself.
+  on your copy before relying on it.
 
 ## Evidence classes
 
