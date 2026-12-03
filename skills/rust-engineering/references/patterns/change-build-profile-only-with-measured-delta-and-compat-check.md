@@ -14,7 +14,7 @@ The Cargo profiles page says higher opt-level may give faster code at longer com
 - The keys changed with their old and new values are quoted from the manifest diff. A field below is reported only after the observation was made; an unreported field gives NOT_VERIFIED. The three fields behavior_key_changed, panic_changed and unwind_reliance are always reported as 0 or 1.
 ## Exceptions
 - WHEN no profile key is changed THEN NOT_APPLICABLE: this pattern is not applied and issues no verdict.
-- WHEN panic is changed and the crate is published for others or exposes an extern boundary with an unwinding ABI THEN BLOCKED(unsafe_scope): that changes a public contract; ask first.
+- WHEN panic is changed and the crate is published for others or exposes an extern boundary with an unwinding ABI THEN BLOCKED(unsafe_scope): this exception is this pattern's own rule; it changes a public contract, so ask first.
 - WHEN the claimed metric cannot be measured on this machine THEN BLOCKED(insufficient_evidence): say what is missing.
 ## Alternatives
 - Keep the profile and change code instead, or set the key for one profile or one package only, with the same measured evidence.

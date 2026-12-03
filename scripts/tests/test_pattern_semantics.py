@@ -553,6 +553,7 @@ SCENARIOS = {
         'ranges touch, inconclusive': ({'compare_ran': 1, 'verdict_improved': 0, 'verdict_regressed': 0, 'verdict_inconclusive': 1, 'verdict_incomparable': 0, 'tests_pass': 1, 'tests_failed': 0}, 'NOT_VERIFIED'),
         'candidate is slower': ({'compare_ran': 1, 'verdict_improved': 0, 'verdict_regressed': 1, 'verdict_inconclusive': 0, 'verdict_incomparable': 0, 'tests_pass': 1, 'tests_failed': 0}, 'FAIL'),
         'records not comparable': ({'compare_ran': 1, 'verdict_improved': 0, 'verdict_regressed': 0, 'verdict_inconclusive': 0, 'verdict_incomparable': 1, 'tests_pass': 1, 'tests_failed': 0}, 'NOT_VERIFIED'),
+        'incomparable records with an improved verdict also reported': ({'compare_ran': 1, 'verdict_improved': 1, 'verdict_regressed': 0, 'verdict_inconclusive': 0, 'verdict_incomparable': 1, 'tests_pass': 1, 'tests_failed': 0}, 'NOT_VERIFIED'),
         'faster but a test fails': ({'compare_ran': 1, 'verdict_improved': 1, 'verdict_regressed': 0, 'verdict_inconclusive': 0, 'verdict_incomparable': 0, 'tests_pass': 0, 'tests_failed': 1}, 'FAIL'),
         'faster but tests not run': ({'compare_ran': 1, 'verdict_improved': 1, 'verdict_regressed': 0, 'verdict_inconclusive': 0, 'verdict_incomparable': 0, 'tests_pass': 0}, 'NOT_VERIFIED'),
         'comparison not run': ({'compare_ran': 0, 'verdict_improved': 1, 'verdict_regressed': 0, 'verdict_inconclusive': 0, 'verdict_incomparable': 0, 'tests_pass': 1, 'tests_failed': 0}, 'NOT_VERIFIED'),

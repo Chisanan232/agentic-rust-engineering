@@ -1,6 +1,6 @@
 ---
 id: accept-no-optimization-when-within-spread
-version: "1"
+version: "2"
 constraint: default
 applies-to: perf-acceptance
 ---
@@ -14,6 +14,7 @@ The Rust Performance Book says wall time is noisy and small memory-layout shifts
 - The two sample sets use the same workload, build, cache state and environment, with at least 2 samples each. The comparison is the script's verdict, or the same rule applied by hand and said so. A field below is reported only after the observation was made; an unreported field gives NOT_VERIFIED.
 ## Exceptions
 - WHEN the comparison is INCONCLUSIVE THEN REJECT: keep the code unchanged and report no optimization warranted, with the sample counts.
+- WHEN the comparison is INCOMPARABLE THEN BLOCKED(insufficient_evidence): re-measure both sides under identical conditions; do not compare.
 - WHEN the change is needed for correctness, security or a compatibility contract and makes no performance claim THEN NOT_APPLICABLE: this pattern is not applied and issues no verdict.
 ## Alternatives
 - Take more samples under the same conditions and compare again, or use a less noisy metric and say which.

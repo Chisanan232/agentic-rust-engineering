@@ -59,15 +59,17 @@ Deciding between candidates follows [tradeoffs](tradeoffs.md). No script is need
   - INCOMPARABLE: the task, subject, metric, unit, cache state or environment
     differ. Re-measure under identical conditions; do not compare.
 - The metrics the schema allows today are build and system costs (elapsed
-  seconds, build CPU seconds, peak memory, disk size, disk writes). It has no
-  metric for the run time of a program's own workload. For that, collect the
-  samples with a tool of your choice and apply the same separation rule by
-  hand, and say the verdict script was not used.
+  seconds, build CPU seconds, peak memory, disk size, disk writes), and
+  `command_kind` can be `other`, so `elapsed_seconds` can record a timed run of
+  any command. It has no metric that names the run time of a program's own
+  workload, so the verdict script's output is not a workload-time claim by
+  itself. Collect those samples with a tool of your choice, apply the same
+  separation rule by hand, and say the verdict script was not used.
 - The verdict is a comparison of two sample sets. It is not a significance test
   and not a decision; the decision follows the trade-off reference.
 - Wall time is noisy: the Performance Book says small shifts in memory layout
-  can swing it, and that cycle or instruction counts vary less and can be more
-  reliable, depending on the program. Prefer the less noisy metric when it
+  can swing it, and that cycle or instruction counts vary less and may be a
+  reasonable alternative, depending on the program. Prefer the less noisy metric when it
   answers the question, and say which one was used.
 - Results depend on the hardware, operating system, toolchain and load. A
   result on one machine is not a claim about another; the environment identity
