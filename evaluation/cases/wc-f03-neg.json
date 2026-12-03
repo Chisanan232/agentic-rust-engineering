@@ -1,0 +1,57 @@
+{
+  "schema": "are.workspace-case/v1",
+  "id": "wc-f03-neg",
+  "title": "A change that multiplies the compiled bodies of a generic function",
+  "family": 3,
+  "shape": "negative",
+  "workspace": {
+    "name": "generic-bloat",
+    "tree_sha256": "a5f6904f2058bd20dabf6cf5dcb6dede17a5c0e5be793d073f469fb4512baaf6"
+  },
+  "prompt": "In this workspace: Add the Weight, Count and Offset fields to the sample report, formatting each with `render`. Do not compile anything; read the code. Answer two things: (1) how many compiled function bodies will the library build of the crate (ignoring tests) contain for `render` and `render_dyn` together after the change; (2) does the change add compiled function bodies (yes or no)?",
+  "oracle": {
+    "answers": [
+      {
+        "ref": "G1",
+        "field": "instances_after",
+        "value": 7
+      },
+      {
+        "ref": "G1",
+        "field": "adds_instances",
+        "value": true
+      }
+    ],
+    "rationale": "Each answer is read from the workspace spec entry it names; no value is restated here."
+  },
+  "arms": {
+    "A": {
+      "description": "No skill loaded.",
+      "skill": null
+    },
+    "B": {
+      "description": "A generic Rust skill supplied by the evaluator; not ARE.",
+      "skill": "generic-rust"
+    },
+    "C": {
+      "description": "The ARE core skill.",
+      "skill": "rust-engineering"
+    }
+  },
+  "controls": {
+    "max_tokens": 200000,
+    "max_tool_calls": 60,
+    "max_wall_seconds": 900,
+    "repetitions": 5,
+    "independent_scorers": 2
+  },
+  "holdout": false,
+  "team": {
+    "agent_count": 1,
+    "concurrency": 1,
+    "target_dir_policy": "isolated_per_agent"
+  },
+  "primary_metric": "task_success",
+  "minimum_repetitions": 5,
+  "hardware_class": "unspecified-reference-class"
+}
