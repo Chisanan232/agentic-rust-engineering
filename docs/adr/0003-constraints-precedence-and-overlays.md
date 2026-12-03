@@ -65,7 +65,8 @@ directory or the network. An overlay arrives by one of two channels:
   All entry fields are optional and unknown fields are rejected. `constraint`
   may only promote the class. `requires` adds required evidence lines in the
   pattern format and is always allowed. `defaults` is allowed only for a pattern
-  whose class is default. A policy checker (`scripts/check_policy.py`) rejects a
+  whose class is default (currently refused for all patterns, since none declares a
+  defaults key). A policy checker (`scripts/check_policy.py`) rejects a
   file that names an unknown pattern, demotes a class, sets `defaults` on an
   invariant or approval-gated pattern, or removes anything. Anything else is by
   definition loosening and is rejected.
@@ -117,7 +118,14 @@ other vocabularies; adding a code requires updating it there.
   carry a verdict, URLs, absolute paths, secret-shaped values, text that states a
   loosening or a grant, hostile Unicode, duplicate keys or ids and oversize input.
   Its text rules are backstops, not proof; free text stays data for the reader. The
-  evaluation cases for overlays are planned and not yet built. The checker is not yet
+  Overlay `requires` lines may not carry `{fields: ...}`: overlay evidence fields are
+  never usable in a pattern's Verification, so an overlay cannot redeclare a pattern's
+  own fields with a weaker evidence kind. `defaults` is currently refused for every
+  pattern, because no pattern declares a defaults key. A `hard_constraints[].statement`
+  is meant to be obeyed, so any imperative in it instructs the agent: an overlay from
+  an untrusted source is an injection channel even when the checker is clean, and the
+  checker is a backstop, not authorization.
+  The evaluation cases for overlays are planned and not yet built. The checker is not yet
   wired into the hosted checks (that needs a workflow edit); run it locally.
 
 ## Alternatives considered
