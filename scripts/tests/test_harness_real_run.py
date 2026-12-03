@@ -23,14 +23,15 @@ rr = load("real_run_under_test", HARNESS / "real_run.py")
 launcher, ada, col = rr.launcher, rr.ada, rr.col
 
 COMMIT = "c" * 40
-BUNDLE = "b" * 64
 CLI_LINE = "9.9.9 (Claude Code)"
+CLI_SHA = "e" * 64
+MODEL = "claude-test-model-1"
 OBSERVED = {"arch": "arm64", "os_name": "Darwin", "os_version": "25.0.0", "cpu_count": 16, "memory_gb": 128.0}
 CANARY = "ARE-CANARY-" + "0123456789abcdef"
 
 EMIT = """import json, sys, time
 per, count, delay = int(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3])
-print(json.dumps({"event": "init", "config": {"model_id": "stub-model", "tools": ["Edit", "Bash"], "skills": [], "mcp_servers": [], "instruction_files": [], "env_names": ["PATH"]}}), flush=True)
+print(json.dumps({"event": "init", "config": {"model_id": "claude-test-model-1", "tools": ["Edit", "Bash"], "skills": [], "mcp_servers": [], "instruction_files": [], "env_names": ["PATH"]}}), flush=True)
 for i in range(count):
     print(json.dumps({"event": "usage", "id": "m%d" % i, "input": per, "cache_creation": 0, "cache_read": 0, "output": 0}), flush=True)
     time.sleep(delay)
@@ -42,13 +43,20 @@ class RealStub(ada.StubAgent):
     """A stub that claims the real class, so the cohort treats it as a real adapter. Test-only: it is never registered outside these tests."""
     evidence_class = "real_agent_run"
     cli_version = "9.9.9"
-    model_id = "stub-model"
+    model_id = MODEL
     reasoning_effort = "high"
     login_markers: tuple = ()
 
     def __init__(self, script: str | None = None, per: int = 0, count: int = 0, delay: float = 0.3, on_argv=None) -> None:
         super().__init__()
         self.script, self.per, self.count, self.delay, self.on_argv = script, per, count, delay, on_argv
+
+    def parse(self, line: bytes):
+        events = super().parse(line)
+        for ev in events:
+            if ev["kind"] == "init":
+                ev["config"]["model_id"] = MODEL  # the stub's own program names itself "stub-model"; the pinned model is what a real agent would report
+        return events
 
     def argv(self, ctx):
         if self.on_argv:
@@ -64,12 +72,18 @@ class GateCase(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(os.path.realpath(self._tmp.name))
-        for d in ("runs", "home", "watch"):
+        for d in ("runs", "home", "watch", "bundle"):
             (self.tmp / d).mkdir()
         (self.tmp / "watch" / "f").write_text("x")
+        (self.tmp / "bundle" / "held-out.json").write_text("{}")
+        (self.tmp / "home" / ".claude.json").write_text("{}")  # the login marker: existence only
+        self.workspace = str(WORKSPACE)
         self.markers = self.tmp / "markers"
         self.markers.mkdir(mode=0o700)
         os.chmod(self.markers, 0o700)
+        old_seam = rr._TEST_ONLY_MARKER_DIR
+        rr._TEST_ONLY_MARKER_DIR = str(self.markers)  # the only way to move the marker directory, unreachable from the command line
+        self.addCleanup(setattr, rr, "_TEST_ONLY_MARKER_DIR", old_seam)
         self.canary = self.tmp / "canary.txt"
         self.canary.write_text(CANARY + "\n")
         os.chmod(self.canary, 0o600)
@@ -91,9 +105,10 @@ class GateCase(unittest.TestCase):
         doc = {
             "schema": rr.SCHEMA, "adapter": "claude_code", "token_components": ["input", "cache_creation", "cache_read", "output"], "token_cap": 50000,
             "stop_threshold": 42500, "wall_cap_s": 3600,
-            "pinned_settings": {"cli_path": "/opt/not-run/claude", "cli_version": "9.9.9", "model": "stub-model", "effort": "high", "prompt": "Do the task.",
+            "pinned_settings": {"cli_path": "/opt/not-run/claude", "cli_version": "9.9.9", "model": MODEL, "effort": "high", "prompt": "Do the task.",
                                 "tools": ["Edit", "Bash"]},
-            "frozen_are_commit": COMMIT, "bundle_sha256": BUNDLE, "scorer_version": "scorer-1", "scorer_sha256": rr.score.self_hash(),
+            "cli_sha256": CLI_SHA, "login_type": "subscription", "expected_config_files": [],
+            "frozen_are_commit": COMMIT, "bundle_sha256": rr.score.tree_hash(self.tmp / "bundle"), "workspace_tree_sha256": rr.score.tree_hash(Path(self.workspace)), "scorer_version": "scorer-1", "scorer_sha256": rr.score.self_hash(),
             "checklist_version": "checklist-2", "checklist_sha256": launcher.file_sha256(str(HARNESS / "checklist_2.py")),
             "arm": "C", "case_id": "wc-f05-isolated", "task_family": "wc-f05", "skills": [], "accept_partial_access_log": True,
             "host": {"description": "test host", "arch": "arm64", "os_name": "Darwin", "os_version": "25.0.0", "cpu_count": 16, "memory_gb": 128},
@@ -110,18 +125,20 @@ class GateCase(unittest.TestCase):
         return str(path), launcher.hashlib.sha256(data).hexdigest()
 
     def probes(self, **over):
-        values = dict(cli_version=lambda s, h: CLI_LINE, repo_state=lambda: (COMMIT, False), host=lambda: dict(OBSERVED), environ={})
+        values = dict(cli_version=lambda s, h: CLI_LINE, cli_sha256=lambda p: CLI_SHA, repo_state=lambda: (COMMIT, False), host=lambda: dict(OBSERVED), environ={})
         values.update(over)
         return rr.Probes(**values)
 
     def config(self) -> dict:
-        return {"workspace_dir": str(WORKSPACE), "run_root": str(self.tmp / "runs"), "eval_home": str(self.tmp / "home"), "toolchain_roots": ["/usr/bin"],
-                "watch_dirs": [str(self.tmp / "watch")]}
+        return {"workspace_dir": self.workspace, "run_root": str(self.tmp / "runs"), "eval_home": str(self.tmp / "home"), "toolchain_roots": ["/usr/bin"],
+                "watch_dirs": [str(self.tmp / "watch")], "bundle_dir": str(self.tmp / "bundle")}
 
     def run_gate(self, auth: tuple[str, str] | None = None, out: str = "out", **kw):
         path, sha = auth or self.write_auth()
         kw.setdefault("probes", self.probes())
-        return rr.run_real(path, sha, self.config(), str(self.markers), kw.pop("canary", str(self.canary)), str(self.tmp / out), **kw)
+        kw.setdefault("usage_before", 10.0)
+        cfg = kw.pop("config", None) or self.config()
+        return rr.run_real(path, sha, cfg, kw.pop("canary", str(self.canary)), str(self.tmp / out), **kw)
 
     def assertRefusedBeforeStart(self, exc_type=rr.GateError, **kw):
         """A refusal leaves no marker, no run directory content and no output."""
@@ -138,7 +155,7 @@ class GateCase(unittest.TestCase):
 class AuthorizationTest(GateCase):
     def test_a_complete_authorization_loads(self) -> None:
         auth = rr.load_authorization(*self.write_auth())
-        self.assertEqual((auth.model, auth.doc["adapter"]), ("stub-model", "claude_code"))
+        self.assertEqual((auth.model, auth.doc["adapter"]), (MODEL, "claude_code"))
 
     def test_every_missing_unknown_or_mismatched_field_is_refused_before_anything_starts(self) -> None:
         good = self.auth_doc()
@@ -299,8 +316,8 @@ class EnvironmentAndFilesTest(GateCase):
         self.addCleanup(lambda: os.environ.pop("ANTHROPIC_API_KEY") if old is None else os.environ.__setitem__("ANTHROPIC_API_KEY", old))
         path, sha = self.write_auth()
         with self.assertRaises(rr.GateError):
-            rr.run_real(path, sha, self.config(), str(self.markers), str(self.canary), str(self.tmp / "out"),
-                        probes=rr.Probes(cli_version=lambda s, h: CLI_LINE, repo_state=lambda: (COMMIT, False), host=lambda: dict(OBSERVED)))
+            rr.run_real(path, sha, self.config(), str(self.canary), str(self.tmp / "out"), usage_before=1.0,
+                        probes=rr.Probes(cli_version=lambda s, h: CLI_LINE, cli_sha256=lambda p: CLI_SHA, repo_state=lambda: (COMMIT, False), host=lambda: dict(OBSERVED)))
         self.assertEqual(os.listdir(self.markers), [])
 
     def test_an_agent_environment_outside_the_allowlist_is_refused(self) -> None:
@@ -318,7 +335,7 @@ class EnvironmentAndFilesTest(GateCase):
             if watch is None:
                 del cfg["watch_dirs"]
             with self.assertRaises(rr.GateError, msg=watch):
-                rr.run_real(path, sha, cfg, str(self.markers), str(self.canary), str(self.tmp / "out"), probes=self.probes())
+                rr.run_real(path, sha, cfg, str(self.canary), str(self.tmp / "out"), usage_before=1.0, probes=self.probes())
         self.assertEqual(os.listdir(self.markers), [])
 
     def test_the_canary_file_must_be_private(self) -> None:
@@ -365,8 +382,8 @@ class EnvironmentAndFilesTest(GateCase):
         cfg = self.tmp / "cfg.json"
         cfg.write_text(json.dumps(self.config()))
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
-            code = rr.main(["run", "--authorization", path, "--authorization-sha256", sha, "--config", str(cfg), "--marker-dir", str(self.markers),
-                            "--canary-file", str(self.canary), "--out-dir", str(self.tmp / "out")])
+            code = rr.main(["run", "--authorization", path, "--authorization-sha256", sha, "--config", str(cfg),
+                            "--canary-file", str(self.canary), "--out-dir", str(self.tmp / "out"), "--usage-before", "5"])
         self.assertEqual(code, 2)
         self.assertNotIn(CANARY, err.getvalue() + out.getvalue())
 
@@ -450,7 +467,12 @@ class GatedRunTest(GateCase):
         self.assertTrue(all(rr.GLOBAL_MARKER in names and f"authorization-{auth[1]}.used" in names for names in argv_markers), argv_markers)
         res = self.read_result()
         self.assertEqual((res["schema"], res["status"], res["adapter"]), ("are.real-run-result/1", "completed", "claude_code"))
-        self.assertEqual((res["model"], res["effort"], res["cli_version"], res["cli_version_line"]), ("stub-model", "high", "9.9.9", CLI_LINE))
+        self.assertEqual((res["model"], res["effort"], res["cli_version"], res["cli_version_line"]), (MODEL, "high", "9.9.9", CLI_LINE))
+        self.assertFalse(res["no_spend"])
+        self.assertEqual(res["provenance"]["environment_names"], "launcher_built_and_asserted")
+        self.assertTrue(res["overshoot_probably_understated"])
+        self.assertTrue(any("understated" in l for l in res["limitations"]))
+        self.assertEqual(res["host"]["warnings"], [])
         self.assertEqual((res["arm"], res["case_id"], res["task_family"], res["authorization_sha256"]), ("C", "wc-f05-isolated", "wc-f05", auth[1]))
         self.assertEqual(res["host"]["declared"]["arch"], "arm64")
         self.assertEqual(res["host"]["observed"], OBSERVED)
@@ -511,7 +533,8 @@ class GatedRunTest(GateCase):
         with self.assertRaises(rr.GateError):
             self.run_gate(self.write_auth())
         self.assertEqual(os.listdir(self.markers), [])
-        self.assertEqual(self.read_result()["status"], "aborted")
+        self.assertFalse((self.tmp / "out" / rr.RESULT_NAME).exists())  # nothing was consumed, so nothing is claimed
+        self.assertTrue((self.tmp / "out" / "abort-record.json").exists())
 
     def test_concurrent_gated_runs_with_different_authorizations_let_exactly_one_start(self) -> None:
         started: list[int] = []
@@ -577,6 +600,392 @@ class ResultAndUsageTest(GateCase):
     def test_an_invalid_before_value_is_refused_before_anything_starts(self) -> None:
         self.assertRefusedBeforeStart(usage_before=150)
         self.assertRefusedBeforeStart(usage_before=True)
+
+FAKE_CLAUDE = """#!{python}
+import json, os, signal, sys, time
+if sys.argv[1:] == ["--version"]:
+    print("9.9.9 (Claude Code)")
+    sys.exit(0)
+{trap}
+def emit(doc):
+    print(json.dumps(doc), flush=True)
+emit({{"type": "system", "subtype": "init", "model": "claude-test-model-1", "tools": ["Edit", "Bash"], "skills": [], "mcp_servers": [], "cwd": os.getcwd()}})
+for i in range({count}):
+    emit({{"type": "assistant", "message": {{"id": "msg_%d" % i, "usage": {{"input_tokens": {per}, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0}}, "content": []}}}})
+    time.sleep({delay})
+time.sleep(300)
+"""
+
+
+class FakeClaudeEndToEndTest(GateCase):
+    """The REAL ClaudeCodeAgent, the real version probe and the real checksum, against a fake `claude` script: no real CLI, no tokens."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        rr.ADAPTER_FACTORIES["claude_code"] = rr.claude_factory  # the production factory, not the stub one
+
+    def fake(self, trap: str = "", count: int = 20, per: int = 8000, delay: float = 0.4) -> tuple[str, str, str]:
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        path = bin_dir / "claude"
+        path.write_text(FAKE_CLAUDE.format(python=sys.executable, trap=trap, count=count, per=per, delay=delay))
+        os.chmod(path, 0o755)
+        digest = launcher.hashlib.sha256(path.read_bytes()).hexdigest()
+        doc = self.auth_doc(cli_sha256=digest)
+        doc["pinned_settings"] = {**doc["pinned_settings"], "cli_path": str(path)}
+        return (*self.write_auth(doc), str(path))
+
+    def go(self, trap: str = ""):
+        path, sha, _ = self.fake(trap)
+        real = rr.Probes(repo_state=lambda: (COMMIT, False), host=lambda: dict(OBSERVED), environ={})  # the version probe and the checksum are the real ones
+        return self.run_gate((path, sha), probes=real)
+
+    def test_a_clean_cap_stop_seals_as_harness_valid_with_launcher_sourced_inputs(self) -> None:
+        out = self.go()
+        self.assertEqual((out["result"], out["reasons"]), ("harness_valid", []))
+        res = self.read_result()
+        self.assertEqual(res["stop_reason"], "token_threshold")
+        self.assertGreaterEqual(res["final_aggregate_tokens"], 42500)
+        self.assertEqual(res["overshoot_tokens"], res["final_aggregate_tokens"] - 42500)
+        self.assertEqual(res["cli_version_line"], CLI_LINE)
+        self.assertFalse(res["no_spend"])
+        record = json.loads((self.tmp / "out" / "checklist-record.json").read_text())
+        self.assertEqual(record["environment_names_from"], "launcher_built_and_asserted")
+        self.assertEqual(record["instruction_files_from"], "launcher_scan_against_pinned_list")
+        ledger = json.loads(Path(out["ledger"]).read_text())
+        stops = [e for e in ledger["events"] if e["type"] == "stop_started_by_harness"]
+        self.assertEqual([e["reason"] for e in stops], ["token_threshold"])
+        exits = [e for e in ledger["events"] if e["type"] == "agent_exit"]
+        self.assertTrue(exits and all(e["exit_code"] == -9 for e in exits))  # SIGKILL of the process group: a negative status, never a CLI's own
+
+    def test_a_cli_that_traps_sigterm_and_exits_143_is_still_a_valid_cap_stop(self) -> None:
+        out = self.go(trap="signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))")
+        self.assertEqual((out["result"], out["reasons"]), ("harness_valid", []))
+        ledger = json.loads(Path(out["ledger"]).read_text())
+        self.assertTrue(all(e["exit_code"] < 0 for e in ledger["events"] if e["type"] == "agent_exit"))
+
+    def test_the_binary_is_hashed_before_it_is_executed(self) -> None:
+        path, sha, cli = self.fake()
+        marker = self.tmp / "executed"
+        doc = self.auth_doc(cli_sha256="0" * 64)
+        doc["pinned_settings"] = {**doc["pinned_settings"], "cli_path": cli}
+        Path(cli).write_text(Path(cli).read_text().replace("if sys.argv", f"open({str(marker)!r}, 'w').write('x')\nif sys.argv", 1))
+        with self.assertRaises(rr.GateError):
+            self.run_gate(self.write_auth(doc), probes=rr.Probes(repo_state=lambda: (COMMIT, False), host=lambda: dict(OBSERVED), environ={}))
+        self.assertFalse(marker.exists())  # a binary that does not match its pin was never run, not even for --version
+
+    def test_the_version_probe_has_a_timeout_and_kills_the_whole_group(self) -> None:
+        bin_dir = self.tmp / "slow"
+        bin_dir.mkdir()
+        pidfile = self.tmp / "child.pid"
+        cli = bin_dir / "claude"
+        cli.write_text(f"#!/bin/sh\nsleep 300 &\necho $! > {pidfile}\nsleep 300\n")
+        os.chmod(cli, 0o755)
+        settings = ada.PinnedSettings(cli_path=str(cli), cli_version="9.9.9", model=MODEL, effort="high", prompt="x")
+        old = rr.VERSION_TIMEOUT_S
+        rr.VERSION_TIMEOUT_S = 1
+        self.addCleanup(setattr, rr, "VERSION_TIMEOUT_S", old)
+        self.assertEqual(rr.probe_cli_version(settings, str(self.tmp / "home")), "")
+        child = int(pidfile.read_text())
+        for _ in range(20):
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                break
+            launcher.time.sleep(0.1)
+        else:
+            self.fail("the version probe left a child running")
+
+
+class ReviewFixTest(GateCase):
+    def test_no_marker_directory_flag_exists_and_the_directory_is_fixed_in_code(self) -> None:
+        path, sha = self.write_auth()
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            rr.main(["run", "--authorization", path, "--authorization-sha256", sha, "--config", "x", "--marker-dir", str(self.markers),
+                     "--canary-file", str(self.canary), "--out-dir", str(self.tmp / "o"), "--usage-before", "1"])
+        rr._TEST_ONLY_MARKER_DIR = None
+        old_home = os.environ.get("HOME")
+        os.environ["HOME"] = str(self.tmp)  # $HOME cannot move it either
+        self.addCleanup(lambda: os.environ.__setitem__("HOME", old_home) if old_home else os.environ.pop("HOME", None))
+        expected = os.path.join(rr.pwd.getpwuid(os.getuid()).pw_dir, ".are-real-run")
+        self.assertEqual(rr.marker_directory(), expected)
+        self.assertNotIn(str(self.tmp), rr.marker_directory())
+
+    def test_the_login_type_must_attest_the_subscription(self) -> None:
+        for value in ("console", "api_key", "", None):
+            self.assertRefusedBeforeStart(auth=self.write_auth(self.auth_doc(login_type=value)))
+
+    def test_settings_that_can_switch_billing_are_refused_by_key_name_without_echoing_values(self) -> None:
+        secret = "SECRET-VALUE-" + "XYZ123"
+        home_claude = self.tmp / "home" / ".claude"
+        home_claude.mkdir()
+        cases = {
+            "apiKeyHelper": {"apiKeyHelper": "/bin/sh " + secret},
+            "env api key": {"env": {"ANTHROPIC_API_KEY": secret}},
+            "env provider": {"env": {"CLAUDE_CODE_USE_BEDROCK": "1"}},
+            "env token": {"env": {"SOME_SERVICE_TOKEN": secret}},
+            "aws helper": {"awsAuthRefresh": secret},
+            "login method": {"forceLoginMethod": "console"},
+        }
+        for name, content in cases.items():
+            with self.subTest(name):
+                for fn in ("settings.json", "settings.local.json"):
+                    (home_claude / fn).write_text(json.dumps(content))
+                    with self.assertRaises(rr.GateError) as caught:
+                        self.run_gate()
+                    self.assertNotIn(secret, str(caught.exception))
+                    (home_claude / fn).unlink()
+        (home_claude / "settings.json").write_text("{not json " + secret)
+        with self.assertRaises(rr.GateError) as caught:
+            self.run_gate()
+        self.assertNotIn(secret, str(caught.exception))
+        self.assertEqual(os.listdir(self.markers), [])
+
+    def test_a_workspace_settings_file_is_checked_too_and_harmless_keys_pass_the_key_check(self) -> None:
+        ws = self.tmp / "ws"
+        launcher.shutil.copytree(WORKSPACE, ws)
+        (ws / ".claude").mkdir()
+        (ws / ".claude" / "settings.json").write_text(json.dumps({"env": {"ANTHROPIC_API_KEY": "x"}}))
+        self.workspace = str(ws)
+        with self.assertRaises(rr.GateError) as caught:
+            self.run_gate(self.write_auth())
+        self.assertIn("workspace", str(caught.exception))
+        rr.scan_settings_keys.__doc__  # the scan itself accepts an env block with unrelated names
+        ok = self.tmp / "ok-settings.json"
+        ok.write_text(json.dumps({"env": {"FOO": "1"}, "permissions": {}}))
+        rr.scan_settings_keys(str(ok), "a file")
+
+    def test_the_settings_key_scan_is_decisive_on_its_own(self) -> None:
+        for name, content in {"api key env": {"env": {"ANTHROPIC_API_KEY": "v"}}, "provider env": {"env": {"CLAUDE_CODE_USE_VERTEX": "1"}},
+                              "aws env": {"env": {"AWS_PROFILE": "p"}}, "token env": {"env": {"MY_TOKEN": "v"}}, "env not an object": {"env": ["A"]},
+                              "helper": {"apiKeyHelper": "x"}, "gcp": {"gcpAuthRefresh": "x"}, "login method": {"forceLoginMethod": "console"}}.items():
+            f = self.tmp / "s.json"
+            f.write_text(json.dumps(content))
+            with self.assertRaises(rr.GateError, msg=name):
+                rr.scan_settings_keys(str(f), "a file")
+        f.write_text(json.dumps({"forceLoginMethod": "claudeai", "env": {"EDITOR": "vi"}}))
+        rr.scan_settings_keys(str(f), "a file")
+
+    def test_an_output_directory_that_already_exists_is_refused_even_when_empty(self) -> None:
+        (self.tmp / "out").mkdir()
+        with self.assertRaises(rr.GateError):
+            self.run_gate()
+        self.assertEqual(os.listdir(self.markers), [])
+
+    def test_the_usage_before_percentage_is_required(self) -> None:
+        for bad in (None, "10", True, float("nan"), -1, 101):
+            self.assertRefusedBeforeStart(usage_before=bad)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            rr.main(["run", "--authorization", "a", "--authorization-sha256", "b", "--config", "c", "--canary-file", "d", "--out-dir", "e"])
+
+    def test_record_usage_never_overwrites_a_recorded_value(self) -> None:
+        self.run_gate(usage_before=41.5)
+        path = str(self.tmp / "out" / rr.RESULT_NAME)
+        with self.assertRaises(rr.GateError):
+            rr.record_usage(path, 1.0, None)
+        rr.record_usage(path, None, 47.0)
+        with self.assertRaises(rr.GateError):
+            rr.record_usage(path, None, 50.0)
+        usage = self.read_result()["weekly_usage"]
+        self.assertEqual((usage["before_percent"], usage["after_percent"]), (41.5, 47.0))
+
+    def test_the_cli_binary_pin_and_the_version_line_shape(self) -> None:
+        self.assertRefusedBeforeStart(probes=self.probes(cli_sha256=lambda p: "f" * 64))
+        for line in ("9.9.9", "9.9.9 (Claude Code) extra", "9.9 (Claude Code)", "v9.9.9 (Claude Code)", "9.9.9 (Other)", "9.9.9 (Claude Code)\n9.9.9 (Claude Code)"):
+            with self.subTest(line):
+                self.assertRefusedBeforeStart(probes=self.probes(cli_version=lambda s, h, line=line: line))
+        doc = self.auth_doc()
+        doc["pinned_settings"] = {**doc["pinned_settings"], "cli_path": "/opt/not-run/notclaude"}
+        self.assertRefusedBeforeStart(auth=self.write_auth(doc))
+        doc["pinned_settings"] = {**doc["pinned_settings"], "cli_path": "claude"}
+        self.assertRefusedBeforeStart(auth=self.write_auth(doc))
+        self.assertRefusedBeforeStart(auth=self.write_auth({k: v for k, v in self.auth_doc().items() if k != "cli_sha256"}))
+
+    def test_the_version_probe_is_not_called_when_the_checksum_differs(self) -> None:
+        called: list[int] = []
+        self.assertRefusedBeforeStart(probes=self.probes(cli_sha256=lambda p: "f" * 64, cli_version=lambda s, h: called.append(1) or CLI_LINE))
+        self.assertEqual(called, [])
+
+    def test_a_second_launch_naming_the_same_output_directory_cannot_overwrite_the_first(self) -> None:
+        self.run_gate()
+        before = (self.tmp / "out" / rr.RESULT_NAME).read_bytes()
+        with self.assertRaises(rr.GateError):
+            self.run_gate(self.write_auth(self.auth_doc(task_family="other")))  # the same out directory
+        self.assertEqual((self.tmp / "out" / rr.RESULT_NAME).read_bytes(), before)
+
+    def test_a_launch_that_loses_the_marker_race_writes_no_result(self) -> None:
+        self.run_gate()
+        with self.assertRaises(rr.MarkerExists):
+            self.run_gate(self.write_auth(self.auth_doc(task_family="late")), out="loser")
+        self.assertFalse((self.tmp / "loser" / rr.RESULT_NAME).exists())
+
+    def test_the_approved_arm_model_effort_and_trees_are_enforced(self) -> None:
+        self.assertRefusedBeforeStart(auth=self.write_auth(self.auth_doc(arm="A")))
+        self.assertRefusedBeforeStart(auth=self.write_auth(self.auth_doc(arm="B")))
+        for alias in ("opus", "sonnet", "haiku", "default", "fable", "claude", "claude-", "Claude-Opus-4", "claude opus", "claude-x;rm"):
+            doc = self.auth_doc()
+            doc["pinned_settings"] = {**doc["pinned_settings"], "model": alias}
+            with self.subTest(alias):
+                self.assertRefusedBeforeStart(auth=self.write_auth(doc))
+        for effort in ("ultra", "", "High", "default"):
+            doc = self.auth_doc()
+            doc["pinned_settings"] = {**doc["pinned_settings"], "effort": effort}
+            with self.subTest(effort):
+                self.assertRefusedBeforeStart(auth=self.write_auth(doc))
+
+    def test_the_bundle_and_the_workspace_are_rehashed_with_the_scorers_tree_hash(self) -> None:
+        path, sha = self.write_auth()
+        (self.tmp / "bundle" / "extra.json").write_text("{}")  # changed after the authorization was written
+        self.assertRefusedBeforeStart(auth=(path, sha))
+        (self.tmp / "bundle" / "extra.json").unlink()
+        self.assertRefusedBeforeStart(auth=self.write_auth(self.auth_doc(bundle_sha256="0" * 64)))
+        self.assertRefusedBeforeStart(auth=self.write_auth(self.auth_doc(workspace_tree_sha256="0" * 64)))
+        cfg = self.config()
+        del cfg["bundle_dir"]
+        self.assertRefusedBeforeStart(config=cfg)
+
+    def test_the_host_os_must_match_and_other_differences_are_recorded_as_warnings(self) -> None:
+        self.assertRefusedBeforeStart(probes=self.probes(host=lambda: {**OBSERVED, "os_name": "Linux"}))
+        self.run_gate(probes=self.probes(host=lambda: {**OBSERVED, "cpu_count": 8, "memory_gb": 64.0, "os_version": "26.0.0"}))
+        warnings = self.read_result()["host"]["warnings"]
+        self.assertEqual(len(warnings), 3)
+        self.assertTrue(any("memory" in w for w in warnings) and any("cpu_count" in w for w in warnings))
+
+    def test_a_failure_before_any_usage_marks_no_spend_and_keeps_the_markers(self) -> None:
+        real = RealStub.argv
+        RealStub.argv = lambda self_, ctx: ["/nonexistent/agent-binary"]
+        self.addCleanup(setattr, RealStub, "argv", real)
+        with self.assertRaises(OSError):
+            self.run_gate()
+        res = self.read_result()
+        self.assertTrue(res["no_spend"])
+        self.assertEqual(len(os.listdir(self.markers)), 2)  # only the owner may remove them, never the gate
+
+    def test_duplicate_keys_in_the_authorization_are_refused(self) -> None:
+        text = json.dumps(self.auth_doc())[:-1] + ', "arm": "A"}'
+        p = self.tmp / "dup.json"
+        p.write_text(text)
+        os.chmod(p, 0o600)
+        self.assertRefusedBeforeStart(auth=(str(p), launcher.hashlib.sha256(text.encode()).hexdigest()))
+        text2 = json.dumps(self.auth_doc()).replace('"arm": "C"', '"arm": "C", "arm": "C"')
+        p.write_text(text2)
+        self.assertRefusedBeforeStart(auth=(str(p), launcher.hashlib.sha256(text2.encode()).hexdigest()))
+
+    def test_marker_directory_exclusions_are_case_insensitive_and_work_both_ways(self) -> None:
+        base = self.tmp / "Parent"
+        base.mkdir()
+        marker = base / "Markers"
+        marker.mkdir(mode=0o700)
+        os.chmod(marker, 0o700)
+        for other in (str(base / "markers" / "out"), str(base).upper(), str(marker).lower(), str(marker / "inside")):
+            with self.assertRaises(rr.GateError, msg=other):
+                rr.check_marker_dir(str(marker), [other])
+        sibling = self.tmp / "elsewhere"
+        sibling.mkdir()
+        self.assertEqual(rr.check_marker_dir(str(marker), [str(sibling)]), str(marker))
+        for name in ("workspace_dir", "eval_home", "bundle_dir", "run_root"):
+            cfg = {**self.config(), name: str(self.markers / "inside")}
+            (self.markers / "inside").mkdir(exist_ok=True)
+            with self.assertRaises(rr.GateError, msg=name):
+                self.run_gate(config=cfg)
+        cfg = {**self.config(), "watch_dirs": [str(self.markers)]}
+        with self.assertRaises(rr.GateError):
+            self.run_gate(config=cfg)
+        self.assertEqual([n for n in os.listdir(self.markers) if n != "inside"], [])
+
+    def test_run_cohort_refuses_a_real_adapter_that_did_not_come_through_the_gate(self) -> None:
+        cfg = launcher.CohortConfig(
+            case_id="wc-f05-isolated", arm="C", adapters=(RealStub(), RealStub()), behaviors=("correct", "correct"), workspace_dir=self.workspace,
+            run_root=str(self.tmp / "runs"), out_dir=str(self.tmp / "direct"), eval_home=str(self.tmp / "home"), token_definition=launcher.TokenDefinition(["input"]),
+            token_cap=50000, wall_cap_s=60, checklist=lambda i: {}, pinned_config={}, toolchain_roots=[], accept_partial_access_log=True,
+            real_run_authorization="x" * 64)
+        with self.assertRaises(launcher.LauncherError):
+            launcher.Cohort(cfg).check()
+        cfg.real_run_gate = object()
+        with self.assertRaises(launcher.LauncherError):
+            launcher.Cohort(cfg).check()
+
+
+class InstructionFilesTest(GateCase):
+    """The launcher's own scan of instruction and settings files against the owner's pinned list (provenance: launcher, not the agent)."""
+
+    def pinned(self, scope: str, path: str, text: str) -> dict:
+        return {"scope": scope, "path": path, "sha256": launcher.hashlib.sha256(text.encode()).hexdigest()}
+
+    def ws_copy(self) -> Path:
+        ws = self.tmp / "ws"
+        launcher.shutil.copytree(WORKSPACE, ws)
+        self.workspace = str(ws)
+        return ws
+
+    def test_an_unpinned_instruction_file_in_the_workspace_refuses_the_launch_before_the_markers(self) -> None:
+        ws = self.ws_copy()
+        (ws / "CLAUDE.md").write_text("be nice")
+        self.assertRefusedBeforeStart_after_setup(auth=self.write_auth(self.auth_doc(workspace_tree_sha256=rr.score.tree_hash(ws))))
+
+    def assertRefusedBeforeStart_after_setup(self, **kw) -> None:
+        with self.assertRaises(rr.GateError) as caught:
+            self.run_gate(**kw)
+        self.assertIn("pinned list", str(caught.exception))
+        self.assertEqual(os.listdir(self.markers), [])
+
+    def test_the_pinned_file_passes_and_a_changed_or_missing_one_does_not(self) -> None:
+        ws = self.ws_copy()
+        (ws / "CLAUDE.md").write_text("be nice")
+        tree = rr.score.tree_hash(ws)
+        good = self.pinned("workspace", "CLAUDE.md", "be nice")
+        out = self.run_gate(self.write_auth(self.auth_doc(workspace_tree_sha256=tree, expected_config_files=[good])))
+        self.assertEqual(out["result"], "harness_valid")
+        self.assertEqual(os.listdir(self.markers).__len__(), 2)
+
+    def test_changed_and_missing_pins_are_violations(self) -> None:
+        found = {("workspace", "CLAUDE.md"): launcher.hashlib.sha256(b"a").hexdigest()}
+        pins = [{"scope": "workspace", "path": "CLAUDE.md", "sha256": "1" * 64}]
+        self.assertEqual(len(rr.config_violations(found, pins)), 1)
+        self.assertTrue(rr.config_violations(found, pins)[0].startswith("changed-workspace-"))
+        self.assertTrue(rr.config_violations({}, pins)[0].startswith("missing-workspace-"))
+        self.assertTrue(rr.config_violations(found, [])[0].startswith("unexpected-workspace-"))
+        self.assertEqual(rr.config_violations(found, [{"scope": "workspace", "path": "CLAUDE.md", "sha256": found[("workspace", "CLAUDE.md")]}]), [])
+        for name in rr.config_violations(found, pins):
+            self.assertRegex(name, r"^[A-Za-z0-9._+-]{1,100}$")  # an identifier the checklist's input format accepts
+
+    def test_every_place_claude_code_reads_is_scanned(self) -> None:
+        home, clone = self.tmp / "h", self.tmp / "deep" / "er" / "clone"
+        clone.mkdir(parents=True)
+        home.mkdir()
+        (self.tmp / "deep" / "CLAUDE.md").write_text("ancestor")
+        (home / ".claude").mkdir()
+        (home / ".claude" / "settings.json").write_text("{}")
+        (home / ".claude" / "commands").mkdir()
+        (home / ".claude" / "commands" / "x.md").write_text("x")
+        (clone / ".mcp.json").write_text("{}")
+        (clone / ".claude").mkdir()
+        os.symlink("/etc/hosts", clone / ".claude" / "settings.local.json")
+        plug = self.tmp / "plug"
+        plug.mkdir()
+        (plug / "p.json").write_text("{}")
+        found = rr.scan_config_files(str(home), [str(clone)], [str(plug)])
+        keys = set(found)
+        self.assertIn(("eval_home", ".claude/settings.json"), keys)
+        self.assertIn(("eval_home", ".claude/commands/x.md"), keys)
+        self.assertIn(("workspace", ".mcp.json"), keys)
+        self.assertEqual(found[("workspace", ".claude/settings.local.json")], "not-a-plain-file")  # a link is never followed
+        self.assertIn(("ancestor", str(Path(os.path.realpath(self.tmp)) / "deep" / "CLAUDE.md")), keys)
+        self.assertIn(("plugin", "p.json"), keys)
+
+    def test_an_ancestor_instruction_file_outside_the_run_is_a_violation(self) -> None:
+        (self.tmp / "CLAUDE.md").write_text("ancestor of the run root")
+        with self.assertRaises(rr.GateError) as caught:
+            self.run_gate()
+        self.assertIn("pinned list", str(caught.exception))
+        pin = self.pinned("ancestor", str(Path(os.path.realpath(self.tmp)) / "CLAUDE.md"), "ancestor of the run root")
+        out = self.run_gate(self.write_auth(self.auth_doc(expected_config_files=[pin])), out="ok")
+        self.assertEqual(out["result"], "harness_valid")
+
+    def test_a_pinned_file_that_is_gone_refuses_the_launch(self) -> None:
+        pin = self.pinned("eval_home", ".claude/settings.json", "{}")
+        with self.assertRaises(rr.GateError):
+            self.run_gate(self.write_auth(self.auth_doc(expected_config_files=[pin])))
 
 
 if __name__ == "__main__":

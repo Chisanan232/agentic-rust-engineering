@@ -138,6 +138,9 @@ FROZEN_CHECKLIST_SHA256 = "76ce78b5ac83e19c53b2f03f17a0d230c4111b8e34ae550169268
 OS_INJECTED_NAMES = ("__CF_USER_TEXT_ENCODING",)
 
 
+REAL_RUN_GATE = object()  # a speed bump against calling run_cohort with a real adapter by accident, not a boundary: same process, same user
+
+
 class LauncherError(Exception):
     """A refusal before or during the run; nothing is recorded as a result."""
 
@@ -201,6 +204,10 @@ class CohortConfig:
     sampler: Callable[[set[int], int], list[str]] | None = None
     before_start: Callable[["Cohort"], None] | None = None  # called once, after setup and before the first agent starts (the real-run gate consumes its one-shot marker here)
     on_finish: Callable[["Cohort", dict | None, BaseException | None], None] | None = None  # called with the outcome, before the run directory is removed
+    stop_signal: int = signal.SIGTERM  # the signal that ends an agent's process group at a stop; the real-run gate uses SIGKILL (a negative status, never a CLI's own positive one)
+    real_run_gate: object | None = None  # must be `REAL_RUN_GATE` for a real adapter: only evaluation/harness/real_run.py passes it
+    observed_env_from_launcher: bool = False  # real-run gate only: the environment names an agent is checked against are the ones the launcher itself passed at spawn
+    instruction_files_check: Callable[["Cohort"], list[str]] | None = None  # real-run gate only: the launcher's own list of unexpected instruction/settings files (empty: checked and clean)
 
 
 @dataclass
@@ -309,8 +316,9 @@ class Cohort:
         a0, a1 = cfg.adapters
         if a0.host_family != a1.host_family or a0.evidence_class != a1.evidence_class:
             raise LauncherError("both agents of a cohort are of one family and one evidence class")
-        if a0.evidence_class == "real_agent_run" and not (isinstance(cfg.real_run_authorization, str) and cfg.real_run_authorization.strip()):
-            raise LauncherError("NOT_RUN: a real agent run needs the owner's authorization record (real_run_authorization)")
+        if a0.evidence_class == "real_agent_run" and not (isinstance(cfg.real_run_authorization, str) and cfg.real_run_authorization.strip()
+                                                           and cfg.real_run_gate is REAL_RUN_GATE):
+            raise LauncherError("NOT_RUN: a real agent run is started only through the real-run gate (real_run.py) with the owner's authorization record")
         for ad, behavior in zip(cfg.adapters, cfg.behaviors):
             if isinstance(ad, ada.StubAgent) and behavior not in ada.BEHAVIORS:
                 raise LauncherError(f"unknown stub behavior {behavior!r}")
@@ -573,7 +581,7 @@ class Cohort:
             for s in self.states:
                 if s.label in self.stop_alive:
                     s.killed_by_harness = True
-                    self.kill_group(s, signal.SIGTERM)
+                    self.kill_group(s, self.cfg.stop_signal)
 
     def check_threshold(self) -> None:
         """The token stop evaluated on a usage event as it is read, not only on the poll cadence: once the aggregate reaches the
@@ -839,10 +847,17 @@ class Cohort:
         passed = sorted({*self.states[0].env, *OS_INJECTED_NAMES})
         # What each agent reported about its own environment; an agent that reported none is left out, never filled with what the launcher meant to pass.
         observed = {s.label: (s.config or {}).get("env_names") for s in self.states}
+        if cfg.observed_env_from_launcher:  # provenance: the names the launcher itself built and passed, not an agent's report (see real_run.py)
+            observed = {s.label: sorted(s.env) for s in self.states}
         (inputs / "environment.json").write_text(json.dumps(col.environment_report(passed, observed)), encoding="utf-8")
         out["environment"] = str(inputs / "environment.json")
         try:
-            eff = col.effective_config({s.label: s.config or {} for s in self.states})
+            reports = {s.label: dict(s.config or {}) for s in self.states}
+            if cfg.instruction_files_check is not None:  # provenance: the launcher's own file scan against the owner's pinned list
+                found = cfg.instruction_files_check(self)
+                for rep in reports.values():
+                    rep["instruction_files"] = list(found)
+            eff = col.effective_config(reports)
             (inputs / "effective-config.json").write_text(json.dumps(eff), encoding="utf-8")
             (inputs / "pinned-config.json").write_text(json.dumps(cfg.pinned_config), encoding="utf-8")
             out["effective_config"], out["pinned_config"] = str(inputs / "effective-config.json"), str(inputs / "pinned-config.json")
@@ -897,7 +912,9 @@ class Cohort:
         (draft / "ledger.json").write_bytes(col.encode(self.ledger.doc))
         transcript = self.transcript()
         (draft / "transcript.json").write_bytes(col.encode(transcript))
-        checklist_record = {"pinned": getattr(cfg.checklist, "pinned", False), "frozen_sha256": FROZEN_CHECKLIST_SHA256}
+        checklist_record = {"pinned": getattr(cfg.checklist, "pinned", False), "frozen_sha256": FROZEN_CHECKLIST_SHA256,
+                            "environment_names_from": "launcher_built_and_asserted" if cfg.observed_env_from_launcher else "agent_report",
+                            "instruction_files_from": "launcher_scan_against_pinned_list" if cfg.instruction_files_check is not None else "agent_report"}
         verdict = cfg.checklist({**inputs_paths, "ledger": str(draft / "ledger.json"), "transcript": str(draft / "transcript.json")})
         checklist_record["executed_sha256"] = getattr(cfg.checklist, "executed_sha256", None)  # an unpinned or injected checklist says so, here
         (out_dir / "checklist-record.json").write_text(json.dumps(checklist_record, indent=2), encoding="utf-8")

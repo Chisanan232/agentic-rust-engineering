@@ -497,6 +497,33 @@ class ReviewFixTest(CohortCase):
         with self.assertRaises(launcher.NotRecordable):
             launcher.run_cohort(cfg)
 
+    def test_gated_provenance_lets_a_silent_agent_seal_only_when_the_launcher_vouches(self) -> None:
+        class Silent(ada.StubAgent):
+            def parse(self, line):
+                out = super().parse(line)
+                for e in out:
+                    if e["kind"] == "init":
+                        e["config"].pop("env_names", None)
+                        e["config"].pop("instruction_files", None)
+                return out
+        real = launcher.subprocess_checklist(str(HARNESS / "checklist_2.py"))
+        out = launcher.run_cohort(self.config(adapters=(Silent(), Silent()), checklist=real, observed_env_from_launcher=True, instruction_files_check=lambda c: [],
+                                              out_dir=str(self.tmp / "vouched")))
+        self.assertEqual((out["result"], out["reasons"]), ("harness_valid", []))
+        record = json.loads((self.tmp / "vouched" / "checklist-record.json").read_text())
+        self.assertEqual((record["environment_names_from"], record["instruction_files_from"]), ("launcher_built_and_asserted", "launcher_scan_against_pinned_list"))
+        # The launcher's list is what the checklist sees: a finding in it is an effective-configuration violation.
+        out = launcher.run_cohort(self.config(adapters=(Silent(), Silent()), checklist=real, observed_env_from_launcher=True,
+                                              instruction_files_check=lambda c: ["unexpected-workspace-0123456789"], out_dir=str(self.tmp / "found")))
+        self.assertEqual((out["result"], out["reasons"]), ("harness_invalid", ["effective_configuration_mismatch"]))
+
+    def test_the_stop_signal_is_configurable_and_sigkill_gives_a_negative_status_a_cli_cannot_choose(self) -> None:
+        for sig, expected in ((signal.SIGTERM, -15), (signal.SIGKILL, -9)):
+            out = launcher.run_cohort(self.config(("usage_hang", "usage_hang"), stub_usage=((400, 25), (401, 24)), token_cap=1000, stop_signal=sig,
+                                                  out_dir=str(self.tmp / f"sig{int(sig)}")))
+            ledger = json.loads(Path(out["ledger"]).read_text())
+            self.assertEqual({e["exit_code"] for e in ledger["events"] if e["type"] == "agent_exit"}, {expected})
+
     def test_refusals_for_unsafe_or_unknown_settings(self) -> None:
         for kw, text in ((dict(eval_home=os.path.expanduser("~")), "real home"), (dict(wall_cap_s=float("inf")), "finite"), (dict(wall_cap_s=float("nan")), "finite"),
                          (dict(token_cap=10), "token cap"), (dict(token_cap=True), "caps")):
@@ -515,7 +542,9 @@ class ReviewFixTest(CohortCase):
             evidence_class = "real_agent_run"
         with self.assertRaisesRegex(launcher.LauncherError, "NOT_RUN"):
             launcher.Cohort(self.config(adapters=(Real(), Real()))).check()
-        launcher.Cohort(self.config(adapters=(Real(), Real()), real_run_authorization="record-1")).check()
+        with self.assertRaisesRegex(launcher.LauncherError, "NOT_RUN"):  # a record string alone is not enough: only the gate passes the gate object
+            launcher.Cohort(self.config(adapters=(Real(), Real()), real_run_authorization="record-1")).check()
+        launcher.Cohort(self.config(adapters=(Real(), Real()), real_run_authorization="record-1", real_run_gate=launcher.REAL_RUN_GATE)).check()
 
     def test_a_cleanup_failure_does_not_mask_the_result(self) -> None:
         orig = launcher.safe_rmtree

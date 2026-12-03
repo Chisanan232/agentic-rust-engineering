@@ -16,15 +16,28 @@ Checks, in order (any failure refuses; nothing has started, nothing is spent)
      the checklist could only answer `unverifiable` and the single approved run would be wasted.
   1. The authorization file's SHA-256 equals the digest the operator passes on the command line (the content is bound, not just named).
   2. The file is a closed JSON object: no unknown or missing key, exact types, adapter `claude_code` (Codex and anything else refused).
-  3. Token components, cap, stop threshold (cap * 85 / 100) and wall cap equal APPROVED. Model, effort, CLI path and CLI version are pinned
-     and non-empty, and the pinned CLI version equals the first word of `<cli> --version` observed now.
+  3. Token components, cap, stop threshold (cap * 85 / 100), wall cap and arm C equal APPROVED. The model is a full model id (no alias),
+     effort is one of the CLI's levels, the CLI path is absolute and named `claude`, and its SHA-256 equals the pinned one BEFORE the binary is
+     executed; its `--version` line must be `<major>.<minor>.<patch> (Claude Code)` and its first word equals the pinned version.
   4. The frozen ARE commit equals this repository's HEAD (clean tracked files); scorer-1 and checklist-2 hashes equal the files on disk and
-     the launcher's own pin.
-  5. The declared host architecture equals `platform.machine()`; the observed host is recorded (hosts are never pooled).
+     the launcher's own pin; the bundle and the workspace are re-hashed with the scorer's tree hash and must equal the authorized hashes.
+  5. The declared host architecture and OS name equal the observed ones (refusal); a differing CPU count, memory or OS version is recorded as a
+     warning; the observed host is recorded (hosts are never pooled).
   6. No credential environment variable is present in the launcher's environment (the run must use the existing subscription login), the
-     canary file is a private (0600) regular file owned by the caller, the marker directory is private and outside the run and output paths.
-  7. Last, after setup and before the first agent exists: the one-shot markers are created exclusively (O_EXCL). An authorization is
+     attested `login_type` is `subscription`, and no settings file (the evaluation home's, the workspace's) names a billing switch (an
+     `apiKeyHelper`, an `env` block with ANTHROPIC_*, CLAUDE_CODE_USE_*, API key or token names): checked by KEY NAME only, values never read
+     into output. The canary file is a private (0600) regular file owned by the caller.
+  7. The marker directory is FIXED IN CODE (`~/.are-real-run`, the owner's real home from the account database, mode 0700, created by the
+     owner); no flag, environment variable or authorization field can move it, so a second directory cannot buy a second cohort.
+  8. Last, after setup and before the first agent exists: the one-shot markers are created exclusively (O_EXCL). An authorization is
      consumed exactly once; ANY second real run is refused while the global marker exists. Deleting a marker is an owner action.
+
+Provenance of the two checklist inputs a real Claude Code stream cannot supply (honest, not agent-reported)
+  The Claude `init` event reports no environment names and no instruction files. For this gated path only, the launcher feeds the checklist
+  (a) the environment NAMES it itself built and passed at spawn (asserted against a fixed allowlist), and (b) the list of instruction and
+  settings files it found (workspace clones, ancestors of the clone, the evaluation home, managed settings, plugin directories) that are not in the
+  owner-pinned `expected_config_files` of the digest-bound authorization (name, scope and SHA-256), or that changed or went missing. Both are
+  recorded in `checklist-record.json` as launcher-sourced. Login state files are never read. Every other path keeps the rule: unreported means not checkable.
 
 Result
   `real-run-result.json` beside the ledger (written on success and on abort): authorization digest, pinned identity, host, timestamps,
@@ -43,7 +56,9 @@ import json
 import math
 import os
 import platform
+import pwd
 import re
+import signal
 import stat as stat_mod
 import subprocess
 import sys
@@ -71,8 +86,14 @@ ada, col = launcher.ada, launcher.col
 SCHEMA = "are.real-run-authorization/v1"
 RESULT_NAME = "real-run-result.json"
 GLOBAL_MARKER = "single-cohort.used"
+MARKER_DIR_NAME = ".are-real-run"
 APPROVED = {"adapter": "claude_code", "components": ("cache_creation", "cache_read", "input", "output"), "token_cap": 50_000,
-            "stop_threshold": 42_500, "wall_cap_s": 3_600, "scorer_version": "scorer-1", "checklist_version": "checklist-2"}
+            "stop_threshold": 42_500, "wall_cap_s": 3_600, "scorer_version": "scorer-1", "checklist_version": "checklist-2", "arm": "C",
+            "login_type": "subscription"}
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+VERSION_TIMEOUT_S = 30
+MODEL_ID_RE = re.compile(r"claude-[a-z0-9][a-z0-9.\-]{2,78}\Z")  # a full model name; an alias (opus, sonnet, default, ...) would follow whatever is latest
+VERSION_LINE_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+ \(Claude Code\)\Z")  # observed 2026-12 from `claude --version`: "2.1.328 (Claude Code)"
 # Credential-bearing or billing-switching variables: the run uses the owner's existing subscription login, so none may exist in the
 # launcher's environment (they could never reach an agent, which gets a fixed allowlist, but their presence means the wrong setup).
 DENIED_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_PROJECT_ID",
@@ -83,16 +104,37 @@ AGENT_ENV_ALLOWED = frozenset({
     "GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL", "PATH", "HOME", "CARGO_HOME", "CARGO_TARGET_DIR",
     "CARGO_NET_OFFLINE", "TMPDIR", "LANG", "LC_ALL", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT", "GIT_OPTIONAL_LOCKS", "GIT_ATTR_NOSYSTEM",
     "GIT_EXTERNAL_DIFF", "GIT_PAGER", "GIT_CONFIG_GLOBAL"})
-AUTH_KEYS = ("schema", "adapter", "token_components", "token_cap", "stop_threshold", "wall_cap_s", "pinned_settings", "frozen_are_commit", "bundle_sha256",
-             "scorer_version", "scorer_sha256", "checklist_version", "checklist_sha256", "arm", "case_id", "task_family", "skills",
-             "accept_partial_access_log", "host")
+AUTH_KEYS = ("schema", "adapter", "token_components", "token_cap", "stop_threshold", "wall_cap_s", "pinned_settings", "cli_sha256", "login_type",
+             "frozen_are_commit", "bundle_sha256", "workspace_tree_sha256", "scorer_version", "scorer_sha256", "checklist_version", "checklist_sha256",
+             "arm", "case_id", "task_family", "skills", "accept_partial_access_log", "expected_config_files", "host")
 HOST_KEYS = ("description", "arch", "os_name", "os_version", "cpu_count", "memory_gb")
 ARCHES = ("arm64", "x86_64")
+CONFIG_SCOPES = ("eval_home", "workspace", "ancestor", "managed", "plugin")
 HEX40, HEX64 = re.compile(r"[0-9a-f]{40}\Z"), re.compile(r"[0-9a-f]{64}\Z")
 MAX_AUTH_BYTES = 64 * 1024
+MAX_CONFIG_FILES = 200
+MAX_SCAN_FILES = 5_000
+MAX_CONFIG_FILE_BYTES = 4 * 1024 * 1024
 LIMITATIONS = ("The weekly usage percentages are typed in by the operator from the provider's own display; the harness never reads them. They are "
                "rounded by the provider, they cover everything charged to the account in that week (not only this cohort), and they cannot be "
                "attributed to either agent. They are a cross-check on the token count, not a measurement of it.")
+RESULT_LIMITATIONS = [
+    "Counts come from the agent's own stream. output_tokens in a stream message can be partial, and calls in flight when the agents are ended are never seen, so the recorded overshoot is probably understated.",
+    "The stream-based aggregate has not been compared with the provider's own billing figure.",
+    "The environment names and the instruction-file list given to the checklist are the launcher's own (launcher-built environment, launcher file scan against the owner's pinned list), not agent reports; login state files are not read.",
+    "Markers and checks detect and refuse; agents run as the same operating-system user as the launcher.",
+    "A failure before any usage (a login or CLI error) still consumes the one-shot markers; the result then says no_spend and only the owner may remove a marker.",
+]
+# Candidate instruction/settings files, relative to a base directory (a clone, an ancestor of a clone, the evaluation home, a plugin directory).
+CONFIG_FILES = ("CLAUDE.md", "CLAUDE.local.md", ".mcp.json", ".claude/settings.json", ".claude/settings.local.json", ".claude/CLAUDE.md")
+CONFIG_DIRS = (".claude/commands", ".claude/agents", ".claude/skills", ".claude/hooks", ".claude/output-styles", ".claude/plugins")
+MANAGED_FILES = ("/Library/Application Support/ClaudeCode/managed-settings.json", "/Library/Application Support/ClaudeCode/CLAUDE.md",
+                 "/etc/claude-code/managed-settings.json", "/etc/claude-code/CLAUDE.md")
+BILLING_KEYS = ("apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh")
+BILLING_ENV_RE = re.compile(r"^(ANTHROPIC_|CLAUDE_CODE_USE_|CLAUDE_CODE_OAUTH|AWS_|GOOGLE_|OPENAI_)|API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL", re.IGNORECASE)
+
+# The marker directory is fixed in code. Tests may move it through this attribute only; no flag, environment variable or file reaches it.
+_TEST_ONLY_MARKER_DIR: str | None = None
 
 
 class GateError(launcher.LauncherError):
@@ -147,6 +189,15 @@ def check_private(path: str, what: str) -> None:
         raise GateError(f"{what} must be a regular file with mode 0600 owned by the caller (never a link)")
 
 
+def _no_duplicates(pairs: list[tuple[str, object]]) -> dict:
+    out: dict = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError("duplicate key")  # a second value for a key would silently win in a plain parse
+        out[key] = value
+    return out
+
+
 def load_authorization(path: str, expected_sha256: str) -> Authorization:
     if not (isinstance(expected_sha256, str) and HEX64.match(expected_sha256)):
         raise _refuse("the expected SHA-256 must be 64 lowercase hex digits")
@@ -155,9 +206,9 @@ def load_authorization(path: str, expected_sha256: str) -> Authorization:
     if not hmac.compare_digest(digest, expected_sha256):
         raise _refuse("the file's SHA-256 differs from the digest given on the command line")
     try:
-        doc = json.loads(data.decode("utf-8"), parse_constant=lambda _: (_ for _ in ()).throw(ValueError("constant")))
+        doc = json.loads(data.decode("utf-8"), object_pairs_hook=_no_duplicates, parse_constant=lambda _: (_ for _ in ()).throw(ValueError("constant")))
     except (ValueError, RecursionError, UnicodeDecodeError):
-        raise _refuse("not a JSON document") from None
+        raise _refuse("not a JSON document without duplicate keys") from None
     return Authorization(digest, doc, validate_authorization(doc))
 
 
@@ -166,6 +217,23 @@ def _text(doc: dict, key: str, limit: int = 200) -> str:
     if not (isinstance(value, str) and value.strip() and len(value) <= limit and value.isprintable()):
         raise _refuse(f"{key} must be a non-empty printable string")
     return value
+
+
+def _valid_expected(entries: object) -> None:
+    if not (isinstance(entries, list) and len(entries) <= MAX_CONFIG_FILES):
+        raise _refuse("expected_config_files must be a list of at most %d entries" % MAX_CONFIG_FILES)
+    seen = set()
+    for e in entries:
+        if not (isinstance(e, dict) and set(e) == {"scope", "path", "sha256"} and e["scope"] in CONFIG_SCOPES and isinstance(e["path"], str) and e["path"]
+                and len(e["path"]) <= 500 and "\0" not in e["path"] and isinstance(e["sha256"], str) and HEX64.match(e["sha256"])):
+            raise _refuse("each expected config file is {scope, path, sha256}")
+        absolute = e["scope"] in ("ancestor", "managed")
+        if absolute != e["path"].startswith("/") or (not absolute and (".." in e["path"].split("/") or e["path"].startswith("/"))):
+            raise _refuse("a path is absolute for scopes ancestor and managed and relative otherwise, without ..")
+        key = (e["scope"], e["path"])
+        if key in seen:
+            raise _refuse("duplicate expected config file")
+        seen.add(key)
 
 
 def validate_authorization(doc: object) -> "ada.PinnedSettings":
@@ -188,11 +256,14 @@ def validate_authorization(doc: object) -> "ada.PinnedSettings":
         raise _refuse("the stop threshold must be exactly 85% of the cap")
     if doc["scorer_version"] != APPROVED["scorer_version"] or doc["checklist_version"] != APPROVED["checklist_version"]:
         raise _refuse("scorer-1 and checklist-2 are the approved versions")
-    for key, rx in (("frozen_are_commit", HEX40), ("bundle_sha256", HEX64), ("scorer_sha256", HEX64), ("checklist_sha256", HEX64)):
+    if doc["login_type"] != APPROVED["login_type"]:
+        raise _refuse("login_type must attest the subscription login")
+    for key, rx in (("frozen_are_commit", HEX40), ("bundle_sha256", HEX64), ("workspace_tree_sha256", HEX64), ("scorer_sha256", HEX64),
+                    ("checklist_sha256", HEX64), ("cli_sha256", HEX64)):
         if not (isinstance(doc[key], str) and rx.match(doc[key])):
             raise _refuse(f"{key} must be lowercase hex of the right length")
-    if doc["arm"] not in ("A", "B", "C"):
-        raise _refuse("arm must be A, B or C")
+    if doc["arm"] != APPROVED["arm"]:
+        raise _refuse("arm must be the approved arm C")
     for key in ("case_id", "task_family"):
         if not (isinstance(doc[key], str) and col.IDENT_RE.match(doc[key])):
             raise _refuse(f"{key} must be an identifier")
@@ -200,6 +271,7 @@ def validate_authorization(doc: object) -> "ada.PinnedSettings":
         raise _refuse("skills must be a list of identifiers (empty for an arm without skills)")
     if type(doc["accept_partial_access_log"]) is not bool:
         raise _refuse("accept_partial_access_log must be an explicit boolean")
+    _valid_expected(doc["expected_config_files"])
     host = doc["host"]
     if not (isinstance(host, dict) and set(host) == set(HOST_KEYS)):
         raise _refuse("host must name exactly: " + ", ".join(HOST_KEYS))
@@ -215,19 +287,51 @@ def validate_authorization(doc: object) -> "ada.PinnedSettings":
         ada.validate_settings("claude_code", settings)
     except ValueError as exc:
         raise _refuse(str(exc)[:200]) from None
-    if not os.path.isabs(settings.cli_path):
-        raise _refuse("the CLI path must be absolute (no lookup on a search path)")
-    if not (settings.model.strip() and settings.effort.strip() and settings.cli_version.strip()):
-        raise _refuse("model, effort and cli_version must be pinned")
+    if not os.path.isabs(settings.cli_path) or os.path.basename(settings.cli_path) != "claude":
+        raise _refuse("the CLI path must be absolute and name a file called claude (no lookup on a search path)")
+    if not MODEL_ID_RE.match(settings.model):
+        raise _refuse("model must be a full model id (claude-...), never an alias such as opus, sonnet or default")
+    if settings.effort not in EFFORTS:
+        raise _refuse("effort must be one of " + ", ".join(EFFORTS))
+    if not settings.cli_version.strip():
+        raise _refuse("cli_version must be pinned")
     return settings
 
 
 # -- probes of the machine (replaceable in tests; the defaults never start an agent) ---------------------------------
+def hash_file_streaming(path: str) -> str:
+    """SHA-256 of a regular file (links resolved first), read in blocks: the CLI binary is hundreds of megabytes."""
+    real = os.path.realpath(path)
+    h = hashlib.sha256()
+    fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        if not stat_mod.S_ISREG(os.fstat(fd).st_mode):
+            raise GateError("the CLI path must resolve to a regular file")
+        while True:
+            block = os.read(fd, 1 << 20)
+            if not block:
+                break
+            h.update(block)
+    finally:
+        os.close(fd)
+    return h.hexdigest()
+
+
 def probe_cli_version(settings: "ada.PinnedSettings", eval_home: str) -> str:
-    """`<cli> --version`, in a minimal environment, argv list, no shell. Prints nothing secret; the output is compared and recorded."""
-    out = subprocess.run([settings.cli_path, "--version"], capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL, check=False,
-                         env={"PATH": "/usr/bin:/bin", "HOME": eval_home, "LANG": "C"})
-    return out.stdout.strip() if out.returncode == 0 else ""
+    """`<cli> --version` and nothing else: no model call. Minimal environment, argv list, no shell, a timeout, and the whole process group killed."""
+    proc = subprocess.Popen([settings.cli_path, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
+                            env={"PATH": "/usr/bin:/bin", "HOME": eval_home, "LANG": "C"})
+    try:
+        out, _ = proc.communicate(timeout=VERSION_TIMEOUT_S)
+        return out.decode("utf-8", "replace")[:300].strip() if proc.returncode == 0 else ""
+    except subprocess.TimeoutExpired:
+        return ""
+    finally:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)  # nothing of it may outlive the probe
+        except (ProcessLookupError, PermissionError):
+            pass
+        proc.communicate()
 
 
 def probe_repo_state() -> tuple[str, bool]:
@@ -253,6 +357,7 @@ def probe_host() -> dict:
 @dataclasses.dataclass
 class Probes:
     cli_version: Callable[["ada.PinnedSettings", str], str] = probe_cli_version
+    cli_sha256: Callable[[str], str] = hash_file_streaming
     repo_state: Callable[[], tuple[str, bool]] = probe_repo_state
     host: Callable[[], dict] = probe_host
     environ: Mapping[str, str] | None = None  # None: the process environment
@@ -280,11 +385,21 @@ def verify_host(auth: Authorization, probes: Probes) -> dict:
     if not isinstance(observed, dict) or observed.get("arch") != declared["arch"]:
         raise GateError(f"NOT_RUN: the declared host architecture ({declared['arch']}) differs from the observed one ({observed.get('arch') if isinstance(observed, dict) else None}); "
                         "results of different hosts are never pooled")
-    return {"declared": dict(declared), "observed": {k: observed.get(k) for k in ("arch", "os_name", "os_version", "cpu_count", "memory_gb")}}
+    if observed.get("os_name") != declared["os_name"]:
+        raise GateError("NOT_RUN: the declared operating system differs from the observed one; results of different hosts are never pooled")
+    warnings = []
+    if observed.get("cpu_count") != declared["cpu_count"]:
+        warnings.append("cpu_count differs from the declared host")
+    mem = observed.get("memory_gb")
+    if not isinstance(mem, (int, float)) or abs(mem - declared["memory_gb"]) > 0.1 * declared["memory_gb"]:
+        warnings.append("memory differs from the declared host by more than 10%")
+    if observed.get("os_version") != declared["os_version"]:
+        warnings.append("os_version differs from the declared host")
+    return {"declared": dict(declared), "observed": {k: observed.get(k) for k in ("arch", "os_name", "os_version", "cpu_count", "memory_gb")}, "warnings": warnings}
 
 
 def verify_pins(auth: Authorization, probes: Probes, eval_home: str) -> str:
-    """The commit, the scorer, the checklist and the CLI version, each against the file or command that exists now. Returns the CLI's full version line."""
+    """The commit, the scorer, the checklist, the CLI binary and its version, each against the file or command that exists now. Returns the CLI's version line."""
     head, dirty = probes.repo_state()
     if head != auth.doc["frozen_are_commit"] or dirty:
         raise GateError("NOT_RUN: this repository is not at the frozen ARE commit with clean tracked files")
@@ -294,28 +409,184 @@ def verify_pins(auth: Authorization, probes: Probes, eval_home: str) -> str:
         raise GateError("NOT_RUN: checklist-2 on disk, in the launcher pin and in the authorization are not one and the same file")
     if not (score.SCORER_VERSION == auth.doc["scorer_version"] and score.self_hash() == auth.doc["scorer_sha256"]):
         raise GateError("NOT_RUN: the scorer on disk is not the authorized scorer-1")
-    line = probes.cli_version(auth.settings, eval_home)
-    if not line or line.split()[0] != auth.settings.cli_version:
-        raise GateError("NOT_RUN: the pinned CLI version differs from the version the CLI reports now")
+    try:
+        cli_digest = probes.cli_sha256(auth.settings.cli_path)
+    except OSError:
+        raise GateError("NOT_RUN: the CLI binary cannot be read") from None
+    if not (isinstance(cli_digest, str) and hmac.compare_digest(cli_digest, auth.doc["cli_sha256"])):
+        raise GateError("NOT_RUN: the CLI binary is not the pinned one (SHA-256 differs); nothing was executed")
+    line = probes.cli_version(auth.settings, eval_home)  # only after the binary matched its pin
+    if not (isinstance(line, str) and VERSION_LINE_RE.match(line) and line.split()[0] == auth.settings.cli_version):
+        raise GateError("NOT_RUN: the pinned CLI version differs from the version the CLI reports now, or its version line has an unknown shape")
     return line
 
 
+def verify_trees(auth: Authorization, config: dict) -> None:
+    """The bundle and the workspace, hashed now with the scorer's tree hash, against the digest-bound authorization."""
+    for key, field in (("bundle_dir", "bundle_sha256"), ("workspace_dir", "workspace_tree_sha256")):
+        try:
+            got = score.tree_hash(Path(config[key]))
+        except Exception as exc:  # noqa: BLE001 - any failure to hash is a refusal, whatever its type
+            raise GateError(f"NOT_RUN: the {key} cannot be hashed ({type(exc).__name__})") from None
+        if not hmac.compare_digest(got, auth.doc[field]):
+            raise GateError(f"NOT_RUN: the {key} does not match the authorized {field}")
+
+
+# -- billing mode, by key name only ------------------------------------------------------------------------------------
+def scan_settings_keys(path: str, label: str) -> None:
+    """Refuse a settings file that can switch billing: an apiKeyHelper, a cloud credential helper, a non-subscription login method, or an `env`
+    block naming an API key, token or provider variable. Only key NAMES are inspected and reported; a value is never printed or kept."""
+    data = read_private_file(path, label, 1024 * 1024)
+    try:
+        doc = json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError, UnicodeDecodeError):
+        raise GateError(f"NOT_RUN: {label} cannot be parsed, so its billing keys cannot be checked") from None
+    if not isinstance(doc, dict):
+        raise GateError(f"NOT_RUN: {label} is not a settings object")
+    for key in BILLING_KEYS:
+        if key in doc:
+            raise GateError(f"NOT_RUN: {label} sets {key}; the run must use the subscription login")
+    if "forceLoginMethod" in doc and doc["forceLoginMethod"] != "claudeai":
+        raise GateError(f"NOT_RUN: {label} forces a login method other than the subscription")
+    env = doc.get("env")
+    if env is not None:
+        if not isinstance(env, dict):
+            raise GateError(f"NOT_RUN: the env block of {label} is not an object")
+        bad = sorted(k for k in env if isinstance(k, str) and BILLING_ENV_RE.search(k))
+        if bad:
+            raise GateError(f"NOT_RUN: {label} sets environment variables that can switch billing: " + ", ".join(bad)[:200])
+
+
+def verify_billing_mode(auth: Authorization, config: dict) -> None:
+    roots = [("the evaluation home", os.path.join(config["eval_home"], ".claude")), ("the workspace", os.path.join(config["workspace_dir"], ".claude"))]
+    for what, d in roots:
+        if os.path.isdir(d):
+            for name in sorted(os.listdir(d)):
+                if name.startswith("settings") and name.endswith(".json"):
+                    scan_settings_keys(os.path.join(d, name), f"{what}'s {name}")
+
+
+# -- instruction and settings files (launcher-sourced provenance) -----------------------------------------------------------
+def _hash_under(base: str, rel: str, scope: str, found: dict, shown: str | None = None) -> None:
+    path = os.path.join(base, rel)
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError:
+        return
+    except OSError:
+        found[(scope, shown or rel)] = "unreadable"
+        return
+    key = (scope, shown or rel)
+    if stat_mod.S_ISLNK(st.st_mode) or not stat_mod.S_ISREG(st.st_mode) or st.st_size > MAX_CONFIG_FILE_BYTES:
+        found[key] = "not-a-plain-file"
+        return
+    try:
+        found[key] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        found[key] = "unreadable"
+
+
+def _walk_dir(base: str, rel_dir: str, scope: str, found: dict, prefix_abs: bool = False) -> None:
+    root = os.path.join(base, rel_dir)
+    if not os.path.isdir(root) or os.path.islink(root):
+        if os.path.lexists(root):
+            found[(scope, root if prefix_abs else rel_dir)] = "not-a-plain-directory"
+        return
+    count = 0
+    for dirpath, dirs, files in os.walk(root, followlinks=False, onerror=lambda e: found.__setitem__((scope, rel_dir + "/<unreadable>"), "unreadable")):
+        for name in files + [d for d in dirs if os.path.islink(os.path.join(dirpath, d))]:
+            count += 1
+            if count > MAX_SCAN_FILES:
+                found[(scope, rel_dir + "/<too-many>")] = "too-many-files"
+                return
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, base)
+            _hash_under(base, rel, scope, found, shown=full if prefix_abs else rel)
+
+
+def scan_config_files(eval_home: str, clones: list[str], plugin_dirs: list[str]) -> dict:
+    """{(scope, path): sha256 or a marker} of every instruction/settings file that exists in the places Claude Code reads them."""
+    found: dict = {}
+    for rel in CONFIG_FILES:
+        _hash_under(eval_home, rel, "eval_home", found)
+    for rel in CONFIG_DIRS:
+        _walk_dir(eval_home, rel, "eval_home", found)
+    seen_ancestors: set[str] = set()
+    for clone in clones:
+        for rel in CONFIG_FILES:
+            _hash_under(clone, rel, "workspace", found)
+        for rel in CONFIG_DIRS:
+            _walk_dir(clone, rel, "workspace", found)
+        parent = os.path.dirname(os.path.realpath(clone))
+        while parent not in seen_ancestors:  # Claude Code also reads the instruction files of every directory above the working directory
+            seen_ancestors.add(parent)
+            for rel in CONFIG_FILES:
+                _hash_under(parent, rel, "ancestor", found, shown=os.path.join(parent, rel))
+            up = os.path.dirname(parent)
+            if up == parent:
+                break
+            parent = up
+    for path in MANAGED_FILES:
+        _hash_under("/", path.lstrip("/"), "managed", found, shown=path)
+    for d in plugin_dirs:
+        _walk_dir(d, ".", "plugin", found, prefix_abs=False)
+    return found
+
+
+def config_violations(found: dict, expected: list[dict]) -> list[str]:
+    """Identifiers (schema-safe, no path text) for every file that is not exactly what the owner pinned, changed, or is missing."""
+    pinned = {(e["scope"], e["path"]): e["sha256"] for e in expected}
+    out = set()
+
+    def ident(kind: str, scope: str, path: str) -> str:
+        return f"{kind}-{scope}-{hashlib.sha256(path.encode()).hexdigest()[:10]}"
+    for key, sha in found.items():
+        if key not in pinned:
+            out.add(ident("unexpected", *key))
+        elif pinned[key] != sha:
+            out.add(ident("changed", *key))
+    for key in pinned:
+        if key not in found:
+            out.add(ident("missing", *key))
+    return sorted(out)
+
+
+def plugin_dirs_of(settings: "ada.PinnedSettings") -> list[str]:
+    args = list(settings.extra_args)
+    return [args[i + 1] for i, a in enumerate(args[:-1]) if a == "--plugin-dir"]
+
+
 # -- one-shot markers ------------------------------------------------------------------------------------------------
-def check_marker_dir(marker_dir: str, forbidden: list[str]) -> str:
-    """An existing private directory owned by the caller, outside the run root, the output directory and this repository."""
+def real_home() -> str:
+    """The account's home directory from the user database, not from $HOME (which a caller can change)."""
+    return pwd.getpwuid(os.getuid()).pw_dir
+
+
+def marker_directory() -> str:
+    return _TEST_ONLY_MARKER_DIR if _TEST_ONLY_MARKER_DIR is not None else os.path.join(real_home(), MARKER_DIR_NAME)
+
+
+def _norm(path: str) -> str:
+    """Comparable form of a path: links resolved, case folded (the default macOS volume is case-insensitive)."""
+    return os.path.normcase(os.path.realpath(path)).casefold()
+
+
+def check_marker_dir(marker_dir: str, others: list[str]) -> str:
+    """An existing private directory owned by the caller that neither contains nor lies inside any other path the run uses."""
     if not os.path.isabs(marker_dir):
         raise GateError("the marker directory must be an absolute path")
     try:
         st = os.lstat(marker_dir)
     except OSError:
-        raise GateError("the marker directory must exist") from None
+        raise GateError(f"the marker directory ({marker_dir}) must exist: the owner creates it with mode 0700") from None
     if not stat_mod.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or stat_mod.S_IMODE(st.st_mode) & 0o077:
         raise GateError("the marker directory must be a real directory owned by the caller, mode 0700 or stricter")
     real = os.path.realpath(marker_dir)
-    for bad in [*forbidden, str(REPO)]:
-        other = os.path.realpath(bad)
-        if real == other or real.startswith(other + os.sep) or other.startswith(real + os.sep):
-            raise GateError("the marker directory must lie outside the run root, the output directory and the repository")
+    mine = _norm(marker_dir)
+    for bad in [*others, str(REPO)]:
+        other = _norm(bad)
+        if mine == other or mine.startswith(other + os.sep) or other.startswith(mine + os.sep):
+            raise GateError("the marker directory must lie outside the run root, the output directory, the workspace, the evaluation home, the watched and bundle directories and the repository")
     return real
 
 
@@ -396,14 +667,18 @@ def build_result(cohort, ctx: dict, result: dict | None, exc: BaseException | No
     doc = {
         "schema": "are.real-run-result/1",
         "status": "completed" if exc is None and result is not None else "aborted",
+        "no_spend": not all_calls,  # zero usage events: the markers are consumed but nothing was charged (only the owner may remove them)
         "authorization_sha256": ctx["authorization_sha256"], "cohort_id": getattr(cohort, "cohort_id", None),
         "adapter": APPROVED["adapter"], "model": ctx["model"], "effort": ctx["effort"], "cli_version": ctx["cli_version"], "cli_version_line": ctx["cli_version_line"],
         "arm": cfg.arm, "case_id": cfg.case_id, "task_family": ctx["task_family"], "host": ctx["host"],
+        "provenance": {"environment_names": "launcher_built_and_asserted", "instruction_files": "launcher_scan_against_pinned_list",
+                       "login_type": "attested_in_authorization", "bundle_and_workspace": "rehashed_at_launch"},
         "started_at": ctx.get("started_at"), "ended_at": col.utc_text(end),
         "duration_seconds": round((end - ctx["start_dt"]).total_seconds(), 3) if ctx.get("start_dt") else None,
         "token_definition": sorted(cfg.token_definition.components), "token_cap": cfg.token_cap, "stop_threshold_tokens": threshold,
         "final_aggregate_tokens": final if final is not None else dict(col.NOT_MEASURED),
         "overshoot_tokens": max(0, final - threshold) if final is not None else dict(col.NOT_MEASURED),
+        "overshoot_probably_understated": True,
         "aggregate_at_stop_decision": stop_total if stop_total is not None else dict(col.NOT_MEASURED),
         "stop_reason": getattr(cohort, "stop_reason", None),
         "totals_by_component": _component_totals(all_calls) if all_calls else {n: dict(col.NOT_MEASURED) for n in ada.COMPONENTS},
@@ -412,9 +687,7 @@ def build_result(cohort, ctx: dict, result: dict | None, exc: BaseException | No
                        "exit_code": s.proc.returncode if s.proc is not None else None, "stopped_by_harness": s.killed_by_harness} for s in states],
         "weekly_usage": {"before_percent": ctx["usage_before"], "after_percent": None, "source": "operator-supplied", "captured_by_harness": False,
                          "limitations": LIMITATIONS},
-        "limitations": ["Counts come from the agent's own stream; the final call may overshoot the threshold, and that overshoot is recorded, not prevented.",
-                        "The stream-based aggregate has not been compared with the provider's own billing figure.",
-                        "Markers and checks detect and refuse; agents run as the same operating-system user as the launcher."],
+        "limitations": list(RESULT_LIMITATIONS),
     }
     if result is not None:
         doc["harness_result"] = {"result": result["result"], "reasons": result["reasons"]}
@@ -424,27 +697,29 @@ def build_result(cohort, ctx: dict, result: dict | None, exc: BaseException | No
 
 
 # -- the gated run --------------------------------------------------------------------------------------------------
-def run_real(authorization_path: str, authorization_sha256: str, config: dict, marker_dir: str, canary_file: str, out_dir: str, *,
-             usage_before: float | None = None, probes: Probes | None = None) -> dict:
+def run_real(authorization_path: str, authorization_sha256: str, config: dict, canary_file: str, out_dir: str, *,
+             usage_before: float, probes: Probes | None = None) -> dict:
     probes = probes or Probes()
     auth = load_authorization(authorization_path, authorization_sha256)
     settings, doc = auth.settings, auth.doc
     environ = os.environ if probes.environ is None else probes.environ
     verify_environment(environ)
-    if usage_before is not None and not (isinstance(usage_before, (int, float)) and not isinstance(usage_before, bool) and 0 <= usage_before <= 100):
-        raise GateError("the weekly usage percentage must be a number from 0 to 100")
-    for key in ("workspace_dir", "run_root", "eval_home"):
-        if not isinstance(config.get(key), str):
-            raise GateError(f"the configuration needs {key}")
+    if isinstance(usage_before, bool) or not isinstance(usage_before, (int, float)) or not math.isfinite(usage_before) or not 0 <= usage_before <= 100:
+        raise GateError("the weekly usage percentage before the run is required: a number from 0 to 100, typed by the operator")
+    for key in ("workspace_dir", "run_root", "eval_home", "bundle_dir"):
+        if not (isinstance(config.get(key), str) and os.path.isabs(config[key])):
+            raise GateError(f"the configuration needs {key} as an absolute path")
     watch = config.get("watch_dirs")
     if not (isinstance(watch, list) and watch and all(isinstance(d, str) and os.path.isdir(d) for d in watch)):
-        # Without a watched directory there is no file-access evidence, the checklist could only say unverifiable, and the one approved run would be spent.
+        # Without a watched directory there is no file-access evidence, the checklist could only answer unverifiable, and the one approved run would be spent.
         raise GateError("NOT_RUN: the configuration needs watch_dirs: existing directories that must stay untouched (the file-access evidence)")
     check_private(canary_file, "the canary file")
-    marker_real = check_marker_dir(marker_dir, [config["run_root"], out_dir])
+    marker_real = check_marker_dir(marker_directory(), [config["run_root"], out_dir, config["workspace_dir"], config["eval_home"], config["bundle_dir"], *watch])
     preflight_markers(marker_real, auth.sha256)
     host = verify_host(auth, probes)
     line = verify_pins(auth, probes, config["eval_home"])
+    verify_trees(auth, config)
+    verify_billing_mode(auth, config)
     factory = ADAPTER_FACTORIES.get(doc["adapter"])
     if factory is None:
         raise GateError("NOT_RUN: no adapter is registered for this authorization")
@@ -452,20 +727,29 @@ def run_real(authorization_path: str, authorization_sha256: str, config: dict, m
     for ad in adapters:
         if ad.host_family != "claude_code" or ad.evidence_class != "real_agent_run":
             raise GateError("NOT_RUN: the adapter is not a real Claude Code adapter")
+    plugins = plugin_dirs_of(settings)
     ctx = {"authorization_sha256": auth.sha256, "model": settings.model, "effort": settings.effort, "cli_version": settings.cli_version, "cli_version_line": line[:200],
-           "task_family": doc["task_family"], "host": host, "usage_before": usage_before}
+           "task_family": doc["task_family"], "host": host, "usage_before": usage_before, "consumed": False}
     now = lambda: launcher.dt.datetime.now(launcher.dt.timezone.utc)  # noqa: E731
+
+    def violations(cohort) -> list[str]:
+        found = scan_config_files(config["eval_home"], [s.clone for s in cohort.states], plugins)
+        return config_violations(found, doc["expected_config_files"])
 
     def before_start(cohort) -> None:
         verify_agent_environment(cohort.states)  # assertion at launch, on the environments the launcher actually built
+        bad = violations(cohort)
+        if bad:
+            raise GateError("NOT_RUN: instruction or settings files differ from the owner's pinned list: " + ", ".join(bad)[:300])
         consume_markers(marker_real, auth.sha256, col.utc_text(now()))  # durable before the first agent exists
+        ctx["consumed"] = True
         ctx["start_dt"] = cohort.cfg.utc_now()
 
     def on_finish(cohort, result, exc) -> None:
+        if not ctx["consumed"]:
+            return  # a launch that did not consume the markers never writes a result: it must not be able to overwrite another launch's
         ctx["started_at"] = getattr(cohort, "started_at", None)
-        out = Path(out_dir)
-        out.mkdir(parents=True, exist_ok=True)
-        launcher.write_atomic(out / RESULT_NAME, col.encode(build_result(cohort, ctx, result, exc)))
+        launcher.write_atomic(Path(out_dir) / RESULT_NAME, col.encode(build_result(cohort, ctx, result, exc)))
 
     observed = host["observed"]
     cfg = launcher.CohortConfig(
@@ -474,14 +758,21 @@ def run_real(authorization_path: str, authorization_sha256: str, config: dict, m
         wall_cap_s=float(doc["wall_cap_s"]), checklist=launcher.subprocess_checklist(str(HERE / "checklist_2.py")),
         pinned_config={"model_id": settings.model, "tools": list(settings.tools), "skills": list(doc["skills"])},
         toolchain_roots=list(config.get("toolchain_roots", [])), accept_partial_access_log=doc["accept_partial_access_log"], canary_file=canary_file,
-        toolchain_path=config.get("toolchain_path", "/usr/bin:/bin"), watch_dirs=list(config.get("watch_dirs", [])),
+        toolchain_path=config.get("toolchain_path", "/usr/bin:/bin"), watch_dirs=list(watch),
         host_machine_class=launcher.utc_ident(f"{observed['arch']}-{observed['os_name']}".lower()), real_run_authorization=auth.sha256,
-        before_start=before_start, on_finish=on_finish)
+        before_start=before_start, on_finish=on_finish, stop_signal=signal.SIGKILL, real_run_gate=launcher.REAL_RUN_GATE,
+        observed_env_from_launcher=True, instruction_files_check=violations)
+    try:
+        os.mkdir(out_dir, 0o700)  # exclusive: of two launches naming one output directory only one gets it, so neither can overwrite the other's files
+    except FileExistsError:
+        raise GateError("NOT_RUN: the output directory must not exist yet (the gate creates it)") from None
+    except OSError:
+        raise GateError("NOT_RUN: the output directory cannot be created (its parent must exist)") from None
     return launcher.run_cohort(cfg)
 
 
 def record_usage(result_path: str, before: float | None, after: float | None) -> None:
-    """Fill the operator-supplied weekly usage percentages of a finished result. The harness captured neither; this only writes what was typed."""
+    """Fill the operator-supplied weekly usage percentages of a finished result. Write-once: a value already recorded is never replaced."""
     for v in (before, after):
         if v is not None and not (isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0 <= v <= 100):
             raise GateError("a weekly usage percentage is a number from 0 to 100")
@@ -489,10 +780,13 @@ def record_usage(result_path: str, before: float | None, after: float | None) ->
     doc = json.loads(read_private_file(str(path), "the result file", 4 * 1024 * 1024).decode("utf-8"))
     if not (isinstance(doc, dict) and doc.get("schema") == "are.real-run-result/1" and isinstance(doc.get("weekly_usage"), dict)):
         raise GateError("not a real-run result file")
-    if before is not None:
-        doc["weekly_usage"]["before_percent"] = before
-    if after is not None:
-        doc["weekly_usage"]["after_percent"] = after
+    usage = doc["weekly_usage"]
+    for key, value in (("before_percent", before), ("after_percent", after)):
+        if value is None:
+            continue
+        if usage.get(key) is not None:
+            raise GateError(f"{key} is already recorded and is never overwritten")
+        usage[key] = value
     launcher.write_atomic(path, col.encode(doc))
 
 
@@ -502,12 +796,11 @@ def main(argv: list[str]) -> int:
     run = sub.add_parser("run")
     run.add_argument("--authorization", required=True, help="the operator-supplied authorization file (never committed)")
     run.add_argument("--authorization-sha256", required=True, help="the SHA-256 the operator expects of that file")
-    run.add_argument("--config", required=True, help="JSON with workspace_dir, run_root, eval_home and optional toolchain_roots, toolchain_path, watch_dirs")
-    run.add_argument("--marker-dir", required=True, help="a private directory outside the run and output paths that holds the one-shot markers")
+    run.add_argument("--config", required=True, help="JSON with workspace_dir, run_root, eval_home, bundle_dir, watch_dirs and optional toolchain_roots, toolchain_path")
     run.add_argument("--canary-file", required=True, help="a 0600 file holding the canary (a path, never the value)")
-    run.add_argument("--out-dir", required=True)
-    run.add_argument("--usage-before", type=float, help="weekly usage percentage before the run, typed by the operator")
-    rec = sub.add_parser("record-usage", help="write the operator's weekly usage percentages into a finished result")
+    run.add_argument("--out-dir", required=True, help="must not exist yet; the gate creates it")
+    run.add_argument("--usage-before", type=float, required=True, help="weekly usage percentage before the run, typed by the operator")
+    rec = sub.add_parser("record-usage", help="write the operator's weekly usage percentages into a finished result (write-once)")
     rec.add_argument("--result", required=True)
     rec.add_argument("--before", type=float)
     rec.add_argument("--after", type=float)
@@ -517,7 +810,7 @@ def main(argv: list[str]) -> int:
             record_usage(args.result, args.before, args.after)
             return 0
         config = json.loads(Path(args.config).read_text(encoding="utf-8"))
-        out = run_real(args.authorization, args.authorization_sha256, config, args.marker_dir, args.canary_file, args.out_dir, usage_before=args.usage_before)
+        out = run_real(args.authorization, args.authorization_sha256, config, args.canary_file, args.out_dir, usage_before=args.usage_before)
         print(json.dumps({k: v for k, v in out.items() if k in ("ledger", "transcript", "result", "reasons", "cohort_id")}))
         return 0
     except launcher.NotRecordable as exc:
