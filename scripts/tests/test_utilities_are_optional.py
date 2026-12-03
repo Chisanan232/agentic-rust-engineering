@@ -19,6 +19,8 @@ UTILITIES = (
     "skills/rust-engineering/scripts/discover_context.py",
     "skills/rust-engineering/scripts/test_receipt.py",
     "evaluation/runner/are_eval.py",
+    "evaluation/harness/bundle.py",
+    "evaluation/harness/checklist.py",
     "scripts/check_schemas.py",
     "scripts/check_hygiene.py",
     "scripts/check_patterns.py",
@@ -67,7 +69,7 @@ class UtilitiesAreOptionalTest(unittest.TestCase):
     def test_the_list_covers_every_script_the_repository_ships(self) -> None:
         shipped = {
             str(p.relative_to(REPO))
-            for root in ("skills", "evaluation/runner", "scripts")
+            for root in ("skills", "evaluation/runner", "evaluation/harness", "scripts")
             for p in (REPO / root).rglob("*.py")
             if "tests" not in p.relative_to(REPO).parts
         }
