@@ -31,8 +31,11 @@ import re
 import shlex
 import signal
 import subprocess
+import select
 import tempfile
 import threading
+import time
+import unicodedata
 from pathlib import Path, PurePosixPath
 from typing import Iterator
 
@@ -44,12 +47,29 @@ MAX_TREE_FILES = 50_000
 MAX_TREE_BYTES = 512 * 1024 * 1024
 MAX_OUTPUT_BYTES = 8 * 1024 * 1024
 KILL_GRACE_SECONDS = 5
-# Real cargo or libtest output only. A bare `error:` or `Running` is what an admission wrapper may print.
+# Evidence that cargo (or libtest) ran. Cargo's own failures can come before any `Compiling` line
+# (resolution, manifest, linker, build script), so any `error: ` or `error[E..]: ` line counts, unless it
+# is a message of the admission wrapper. A bare `Running`, `waiting for a lane` or similar never counts.
 CARGO_OUTPUT = re.compile(
-    r"^\s*(?:running \d+ tests?$|Compiling \S|Finished \S|Doc-tests \S|test result: (?:ok|FAILED)\."
-    r"|error\[E\d+\]:|error: could not compile|error: failed to (?:parse|load) manifest)", re.M)
+    r"^\s*(?:running \d+ tests?$|Compiling \S|Finished \S|Doc-tests \S|test result: (?:ok|FAILED)\.)")
+ERROR_LINE = re.compile(r"^\s*error(?:\[E\d+\])?: (?P<message>.*)$")
+WRAPPER_MESSAGE = re.compile(
+    r"heavy-run|^(?:admission|queue|queued|heavy|lane|slot|denied|refused|memory|disk|resource|wrapper|waiting)\b",
+    re.I)
 GIT_HARDENING = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "--no-optional-locks"]
 TREE_LINE = re.compile(rb"^(\d{6}) (\w+) ([0-9a-f]{40})\t(.+)$", re.S)
+
+
+def marker_line(line: str) -> bool:
+    """True when one output line shows cargo or libtest at work, not the admission wrapper."""
+    if CARGO_OUTPUT.match(line):
+        return True
+    error = ERROR_LINE.match(line)
+    return bool(error) and not WRAPPER_MESSAGE.search(error.group("message"))
+
+
+def looks_like_cargo(output: str) -> bool:
+    return any(marker_line(line) for line in output.splitlines())
 
 
 def build_argv(argv: list[str], prefix: list[str]) -> list[str]:
@@ -124,7 +144,17 @@ def read_tree(repo: Path, commit: str) -> list[tuple[str, str, str]]:
 def read_blobs(repo: Path, shas: list[str]) -> dict[str, bytes]:
     """Raw blob contents through one `cat-file --batch`; no filter or attribute is applied."""
     unique = sorted(set(shas))
-    out = git(repo, "cat-file", "--batch", stdin=("\n".join(unique) + "\n").encode()) if unique else b""
+    request = ("\n".join(unique) + "\n").encode()
+    if unique:  # sizes first, so an oversized tree is refused before any content is buffered
+        sizes = git(repo, "cat-file", "--batch-check", stdin=request).split(b"\n")
+        declared = 0
+        for line in sizes:
+            fields = line.split()
+            if len(fields) == 3 and fields[1] == b"blob" and fields[2].isdigit():
+                declared += int(fields[2])
+                if declared > MAX_TREE_BYTES:
+                    raise InputError("the tree is too large")
+    out = git(repo, "cat-file", "--batch", stdin=request) if unique else b""
     blobs, pos, total = {}, 0, 0
     for sha in unique:
         end = out.index(b"\n", pos)
@@ -155,7 +185,7 @@ def materialize(repo: Path, commit: str, root: Path) -> None:
     links = []
     seen: set[str] = set()
     for _, _, rel in entries:
-        folded = rel.casefold()
+        folded = unicodedata.normalize("NFC", rel).casefold()
         if folded in seen:
             raise InputError("two tree paths differ only by case")
         seen.add(folded)
@@ -181,25 +211,62 @@ def materialize(repo: Path, commit: str, root: Path) -> None:
 
 
 class Capture:
-    """Keeps the tail of a stream, bounded, so a noisy test cannot exhaust memory."""
+    """Keeps the tail of a stream, bounded, and notes whether a cargo marker line ever went by (even if the
+    line is later cut from the tail). Reading is deadline-bound: it never blocks on a pipe that a process
+    which escaped our group still holds open."""
 
     def __init__(self, stream) -> None:
         self.data = bytearray()
+        self.saw_marker = False
+        self.partial = b""
+        self.stop = threading.Event()
+        self.deadline = float("inf")
         self.thread = threading.Thread(target=self.pump, args=(stream,), daemon=True)
         self.thread.start()
 
+    def feed(self, chunk: bytes) -> None:
+        self.data += chunk
+        if len(self.data) > 2 * MAX_OUTPUT_BYTES:
+            del self.data[:-MAX_OUTPUT_BYTES]
+        if not self.saw_marker:
+            lines = (self.partial + chunk).split(b"\n")
+            self.partial = lines.pop()[-4096:]
+            self.saw_marker = any(marker_line(line.decode("utf-8", "replace")) for line in lines)
+
+    def chunks(self, stream):
+        try:
+            fd = stream.fileno()
+        except (AttributeError, OSError, ValueError):  # not a real pipe (tests): plain blocking reads
+            yield from iter(lambda: stream.read(65536), b"")
+            return
+        while time.monotonic() < self.deadline:
+            ready, _, _ = select.select([fd], [], [], 0.1)
+            if ready:
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    return
+                yield chunk
+            elif self.stop.is_set():
+                return
+
     def pump(self, stream) -> None:
         try:
-            for chunk in iter(lambda: stream.read(65536), b""):
-                self.data += chunk
-                if len(self.data) > 2 * MAX_OUTPUT_BYTES:
-                    del self.data[:-MAX_OUTPUT_BYTES]
+            for chunk in self.chunks(stream):
+                self.feed(chunk)
         except (ValueError, OSError):
             pass  # the stream was closed under us
 
-    def text(self) -> str:
-        self.thread.join(KILL_GRACE_SECONDS)
+    def finish(self) -> str:
+        """Called once the leader is reaped: drain what is already there, for at most the grace period."""
+        self.deadline = time.monotonic() + KILL_GRACE_SECONDS
+        self.stop.set()
+        self.thread.join(KILL_GRACE_SECONDS + 1)
+        if self.partial and not self.saw_marker:
+            self.saw_marker = marker_line(self.partial.decode("utf-8", "replace"))
         return bytes(self.data[-MAX_OUTPUT_BYTES:]).decode("utf-8", "replace")
+
+    def text(self) -> str:
+        return self.finish()
 
 
 def kill_group(proc: subprocess.Popen, sig: int) -> None:
@@ -208,7 +275,12 @@ def kill_group(proc: subprocess.Popen, sig: int) -> None:
 
 
 def run_process(argv: list[str], cwd: Path, env: dict[str, str], timeout: int) -> RunResult:
-    """Run in its own session; on timeout, and after exit, no member of the process group survives."""
+    return run_marked(argv, cwd, env, timeout)[0]
+
+
+def run_marked(argv: list[str], cwd: Path, env: dict[str, str], timeout: int) -> tuple[RunResult, bool]:
+    """Run in its own session; on timeout, and after exit, no member of the process group survives.
+    Also returns whether a cargo marker line was seen anywhere in the output."""
     try:
         proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 stdin=subprocess.DEVNULL, start_new_session=True)
@@ -227,9 +299,10 @@ def run_process(argv: list[str], cwd: Path, env: dict[str, str], timeout: int) -
             pass
     kill_group(proc, signal.SIGKILL)  # grandchildren that outlived the leader
     proc.wait()
-    text = capture.text()  # joins the pump thread before the pipe is closed
-    proc.stdout.close()
-    return RunResult(-1 if timed_out else proc.returncode, text, timed_out)
+    text = capture.finish()  # the reader stops by itself within the grace period, even if a pipe is still held
+    with contextlib.suppress(OSError, ValueError):
+        proc.stdout.close()
+    return RunResult(-1 if timed_out else proc.returncode, text, timed_out), capture.saw_marker
 
 
 def real_backend(args: argparse.Namespace) -> Backend:
@@ -255,8 +328,8 @@ def real_backend(args: argparse.Namespace) -> Backend:
         return [safe_relative(p) for p in out.split(b"\0") if p]
 
     def run(argv: list[str], cwd: Path, env: dict[str, str], timeout: int) -> RunResult:
-        result = run_process(build_argv(argv, prefix), cwd, test_env(env), timeout)
-        if argv and argv[0] == "cargo" and not CARGO_OUTPUT.search(result.output):
+        result, saw_marker = run_marked(build_argv(argv, prefix), cwd, test_env(env), timeout)
+        if argv and argv[0] == "cargo" and not saw_marker:
             raise InputError("the run showed no cargo output: the admission wrapper failed, denied the "
                              "command, or the timeout hit while queued")
         return result
