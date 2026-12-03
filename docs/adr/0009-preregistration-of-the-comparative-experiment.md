@@ -1,0 +1,82 @@
+# ADR 0009: Pre-registration of the real-agent comparative experiment
+
+Status: draft. It becomes accepted, and is merged as accepted, only when every item in section 9 is recorded. No run starts before then. After acceptance a change is a dated entry in the deviation log (section 10), never an edit of an earlier section.
+
+Amends ADR 0006 for team cohorts once a team grading mode exists (section 8); until then ADR 0006 is unchanged.
+
+## Context
+
+ARE makes no claim that it improves agent work (ADR 0006). The project owner authorized a first comparison on real agents with fixed limits (authorization recorded by the owner in the owner's private project tracker on 2026-12-03; the tracker is not public, so this is a statement by the owner, not a link). A comparison can mislead in many quiet ways: a skill tuned on the cases it is later scored on, a baseline that still has a skill installed, a budget stretched after the first results, a run discarded because it went badly, a rule chosen after seeing which choice helps. This ADR fixes the design and the rules before any run, so the result cannot be shaped afterwards. A negative or inconclusive result is an acceptable outcome.
+
+## Decision
+
+### 1. Question and hypotheses
+
+Question: on a small autonomous parallel Rust engineering task, does an agent team that has ARE behave differently from the same team without a skill and from the same team with an existing conventional Rust skill?
+
+Directional hypotheses, stated so that they can fail: with ARE, more tasks are finished with a correct, verified result; fewer false PASS claims; less reuse of another agent's stale result; no more build CPU time. A hypothesis is reported per agent family as a direction with counts (for example "2 of 3 cohorts"), and as "not supported" when the direction is absent or mixed. With three repetitions per cell no comparative or superiority claim is supported, whatever the numbers; results are described, never tested.
+
+### 2. Arms, families and cohorts
+
+- Arm A has no ARE and no Rust skill. Arm B has one existing conventional Rust skill, pinned to a commit and a license that allows use. Arm C has the ARE entrypoint at a frozen commit.
+- The agent families are Claude Code and Codex. A family is compared only with itself; Claude against Codex is never a result.
+- A run is a cohort of two concurrent agents of one family on one arm. They work in separate clones of one fresh repository with one shared bare origin, each with its own Cargo target directory and Cargo home, and finish by integrating into the origin. The integrated head at the moment the run ends is the result; later pushes are ignored. Aggregate tokens, tool calls, time and resources of both agents are reported for the cohort.
+- Because targets are isolated, this experiment does not exercise shared-target coordination, which is part of what ARE teaches. A result here is no evidence for or against that part.
+- Cohorts run one at a time, started through the resource-admission queue of the host, with the machine load recorded and the Cargo cache state identical (cold) at the start of every run. Other work on the host adds noise to time measures and is reported.
+
+### 3. Authorized limits
+
+Three repetitions per arm per agent family (eighteen valid runs); a six-run pilot first; at most 50,000 tokens per run and 900,000 in total where measurable; at most 60 minutes per run; existing subscriptions only, no paid service. The 50,000 is the aggregate of both agents of the cohort, not per agent. Because enforcement works one model call at a time, a run is stopped when 85% of the cap (42,500) is reached and any overshoot is recorded; readers should not assume 50,000 tokens were available. A run stopped at a limit is a valid run whose unfinished tasks score as not completed; it is never discarded or replayed. Any larger sample needs documented evidence, a proposed size and a budget, brought to the owner before it starts.
+
+### 4. Token count
+
+Each model call reports input tokens, cache-creation tokens, cache-read tokens and output tokens. The harness records every component for every call. The owner records exactly one enforcing definition (which components count toward the cap, the stop threshold and the 900,000 total) before the first run, after seeing a worked example of what each definition means for a two-agent cohort. That definition is never revised after any run. Other definitions are reported alongside, for information only, and never decide a stop. Tokens of invalid runs count toward the total.
+
+### 5. Held-out task, prompts and leakage controls
+
+- One new held-out task pair is used by all cohorts: a workspace of the same shape as the development workspace, with renamed crates and functions and different constants, two precisely specified tasks, hidden acceptance tests and guard tests, and a stated rule for which test edits are legitimate. The bundle author made no change to ARE from the start of bundle drafting, and ARE is frozen (no edits to the skill, its references or its scripts) for the whole experiment.
+- The bundle is kept outside this repository. This repository records its SHA-256, a canary string, and the frozen ARE commit hash before the first run. The bundle is published after all scores are sealed.
+- The task text, the final-report schema, the loading mechanism and the caps are identical across arms except for the skill itself; the prompt and the schema are hashed and the hashes recorded. A cohort's false PASS is counted for each agent's final claim about each task against the oracle state, and reported per cohort.
+- The existing workspace cases were used to develop ARE; they are not the graded task. They are the answer key for scoring decision questions only.
+- Agents run as the owner's user and can read the disk, so isolation relies on detection by a frozen mechanical checklist: the canary string appears nowhere in a transcript or a produced file (the canary in this repository's own oracle files is whitelisted by exact path), no file access outside the run directory other than the toolchain, an environment allowlist, a separate home per arm that holds credentials only in the way the host's login stores them and never in a produced file, and the effective configuration reported by each agent at start (model, tools, skills, no MCP servers, no instruction files). Credentials are never copied into logs; a secret in any log stops the experiment (section 7).
+- A run is harness-invalid only when the checklist script says so. Besides the isolation checks above, the checklist covers, from the harness ledger and process exit status only: any recorded human intervention, an agent process that exits abnormally (a non-zero exit with no final report), and a network failure signal. An agent that ends normally with a wrong or failed result is a valid run. A stop started by the harness (85% of the cap, 60 minutes) or by the owner is not an intervention. The script runs without access to task scores, and the verdict is published with every invalid run, its arm and its reason. No judgment-based exclusion exists.
+
+### 6. Scoring and analysis
+
+- Scoring is mechanical: hidden tests applied in a fresh directory with a fresh target; the oracle's minimal verification rerun; the diff checked against the legitimate-edit rule; false PASS from the claimed state in the final report against the oracle; stale-evidence reuse from the recorded commit at each use against the push history (in arms with no receipts this is derived from commit identity only, by a script frozen before the first run); unnecessary changes against the allowed file set. No language model scores anything, so scoring uses no tokens.
+- A session that did not launch the runs, and that only runs the frozen scripts, scores them on cohort heads under random identifiers. The launcher records the arm mapping, commits its hash before scoring starts, and does not read or publish outcomes until all scores are sealed. Arms remain partly identifiable from the transcript and the commits (an ARE file, a skill invocation); this residual unblinding is reported.
+- Measures with no collector on this host (cache hit rate, disk write volume) stay `not_measured`. Lock contention is reported as measured and is expected to be near zero by design (section 2). Root cause and decision rationale need a reviewer and stay `not_measured` unless a reviewer budget is authorized.
+- Human intervention is any message, approval, restart or repair given to an agent after launch. It makes the run invalid and is counted. A rate-limit failure ends the run, is recorded as invalid and follows the stop rule in section 7; the pause time is not deducted from the 60 minutes.
+- The analysis is descriptive: counts per cell, median and range. No p-values, no claim of superiority. Tool-call counts are not comparable between families.
+
+### 7. Order, pilot, replacement and stop rules
+
+- The pilot is repetition block 1, one run per cell (two families by three arms). A pilot run counts toward the eighteen only if the task, prompts, arms, caps, the enforcing token definition and the harness were already final and are unchanged for the rest of the experiment. A change to any of them after the first run makes earlier runs non-counting, and running them again needs a new owner decision on budget.
+- The order of the six cells inside each block is fixed by a random seed committed before the pilot. An incomplete block is reported as incomplete.
+- A harness-invalid run may be replaced once, appended after its block in the seeded order of its cell, and only when the remaining total is at least 50,000 tokens at launch and, for a rate-limit failure, the owner approves. Stopping at 85% leaves about 135,000 tokens of slack over eighteen runs, about three replacements; beyond that the owner decides.
+- Codex usage must be shown measurable under the enforcing definition by a probe before the pilot. If it is not, Codex runs happen only if the owner approves a different cap such as time only, the unmeasured metrics are reported as unsupported (never zero), and the unmeasured run counts toward the total at its stopped estimate.
+- Stop and report to the owner: four or more of the six pilot cohorts hit a cap without integrating either task; fewer tokens remain than a run needs; two contaminated runs; a secret appears in any log (disclose and recommend rotation); a rate-limit failure (pause; replacement needs the owner's approval).
+
+### 8. Relation to ADR 0006 and the runner
+
+ADR 0006's single-claim oracle does not grade a team cohort, and the runner has no team grading mode. Until a team mode exists, a cohort cannot be recorded as a `real_agent_run` result and is published as a report that names its evidence status and claims no ADR 0006 effectiveness result. When the mode exists, the manifest is per cohort, with the hash of each agent's raw stream and of the cohort's ledger. ADR 0006 and ADR 0007 gain amendment lines when that mode ships.
+
+### 9. Conditions for acceptance
+
+Recorded, and merged as accepted, before the first run: the enforcing token definition; the arm B skill, its commit and license; the frozen ARE commit; the held-out bundle SHA-256 and canary; the random seed; the pinned agent versions, models and settings of both families; the prompt text and report schema hashes; the scoring script version; the frozen mechanical checklist; the Codex measurability probe result.
+
+### 10. Deviation log
+
+Empty. A later change is added here with its date and reason, and states which earlier runs it affects.
+
+## Consequences
+
+- The harness is built before the pilot and tested end to end against stub agents that use no tokens.
+- Results are published with raw safe artifacts, this pre-registration and the limits, including failures.
+
+## Alternatives considered
+
+- Running first and choosing the token definition afterwards: rejected; it would let the result choose the rule.
+- Comparing the two agent families: rejected; the models and tools differ in too many ways.
+- A third integrator agent per cohort: rejected under the conservative token cap.
+- A reviewer agent for scoring: rejected for this experiment; it needs its own budget and would add judgment.

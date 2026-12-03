@@ -1,0 +1,305 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "decision-record.v1.json",
+  "title": "ARE decision record",
+  "description": "One trade-off decision under hard constraints and measured objectives (ADR 0008 section 4). It holds candidates (always including the no-change candidate, named by `no_change_candidate`), hard constraints with a `pass`, `fail` or `unknown` result per candidate, objectives with a measured [lo, hi] interval per candidate that cites a benchmark id or says `not_measured`, per-candidate `dominated_by`, the outcome and reason code (the vocabularies of the common schema), the chosen candidate, approvals and evidence. There is no score, weight, rank or verdict field anywhere: ADR 0007 forbids universal weights, and the record never certifies itself; a reader derives the outcome's justification from the fields below. Rules the schema enforces: the exact field sets; `chosen` is present exactly when `outcome` is ADOPT; `reason_code` is present exactly when `outcome` is BLOCKED; an interval has exactly two numbers; a measurement is either an interval with a benchmark id or `not_measured: true`, never both. JSON Schema cannot express the following, so they are reader-side rules and never schema errors: candidate, constraint and objective labels are unique (`uniqueItems` compares whole objects, not labels); `no_change_candidate`, `chosen`, every `dominated_by` entry and every `candidate` reference name a label in `candidates`; each constraint has exactly one result and each objective exactly one measurement per candidate; an interval satisfies lo <= hi; a candidate is never listed as dominated by itself; a candidate with any measurement missing or `not_measured` cannot be dominated and cannot dominate; `dominated_by` D for candidate C holds only when, on every objective, D's interval lies strictly beyond C's in the objective's direction (touching intervals are not separated); the chosen candidate has result `pass` on every hard constraint (`fail` and `unknown` both disqualify it) and is not dominated; when ADOPT leaves more than one surviving candidate (no `fail`, not dominated), an approval recording the stated priority is required; free text (`decision`, `subject`, `quote`, evidence `text`) is never parsed as a state, outcome or verdict. Identifiers are opaque keys. Calendar validity (for example February 30) is not checked here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "decision",
+    "candidates",
+    "no_change_candidate",
+    "constraints",
+    "objectives",
+    "outcome",
+    "evidence",
+    "created_at"
+  ],
+  "properties": {
+    "schema": {
+      "const": "are.decision-record/v1"
+    },
+    "decision": {
+      "description": "The decision to be made, as a statement.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "pattern": "\\S"
+    },
+    "candidates": {
+      "description": "The options, at least one. Always includes the no-change candidate named by `no_change_candidate`.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "label",
+          "dominated_by"
+        ],
+        "properties": {
+          "label": {
+            "$ref": "#/$defs/label"
+          },
+          "dominated_by": {
+            "description": "Labels of candidates that dominate this one; empty when none does.",
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/$defs/label"
+            }
+          }
+        }
+      }
+    },
+    "no_change_candidate": {
+      "description": "Label of the candidate that keeps things as they are. It must also appear in `candidates` (reader rule).",
+      "$ref": "#/$defs/label"
+    },
+    "constraints": {
+      "description": "Hard constraints. A candidate with result `fail` is removed; `unknown` removes nothing and blocks adoption.",
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "label",
+          "results"
+        ],
+        "properties": {
+          "label": {
+            "$ref": "#/$defs/label"
+          },
+          "results": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "candidate",
+                "result"
+              ],
+              "properties": {
+                "candidate": {
+                  "$ref": "#/$defs/label"
+                },
+                "result": {
+                  "enum": [
+                    "pass",
+                    "fail",
+                    "unknown"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "objectives": {
+      "description": "Measured objectives. There is no weight: the direction only says which end of an interval is better.",
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "label",
+          "direction",
+          "measurements"
+        ],
+        "properties": {
+          "label": {
+            "$ref": "#/$defs/label"
+          },
+          "direction": {
+            "enum": [
+              "min",
+              "max"
+            ]
+          },
+          "measurements": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/measured"
+                },
+                {
+                  "$ref": "#/$defs/not_measured"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "outcome": {
+      "$ref": "common.v1.json#/$defs/decision_outcome"
+    },
+    "reason_code": {
+      "$ref": "common.v1.json#/$defs/reason_code"
+    },
+    "chosen": {
+      "description": "Label of the adopted candidate; present exactly when the outcome is ADOPT.",
+      "$ref": "#/$defs/label"
+    },
+    "approvals": {
+      "description": "Approvals obtained, quoted. Omitted when none was needed.",
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "approver",
+          "subject",
+          "quote"
+        ],
+        "properties": {
+          "approver": {
+            "$ref": "#/$defs/label"
+          },
+          "subject": {
+            "description": "What was approved.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "\\S"
+          },
+          "quote": {
+            "description": "The approver's words, verbatim.",
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "pattern": "\\S"
+          }
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": {
+        "$ref": "common.v1.json#/$defs/evidence_item"
+      }
+    },
+    "created_at": {
+      "$ref": "#/$defs/utc_timestamp"
+    }
+  },
+  "$defs": {
+    "label": {
+      "description": "Non-blank identifier with no control character (so no newline or NUL). Identifiers are opaque keys.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^(?!.*[\\u0000-\\u001f])(?!.*\\n).*\\S.*$"
+    },
+    "utc_timestamp": {
+      "description": "RFC 3339 date-time in UTC with a `Z` suffix and at most nine fractional digits. Shape and field ranges only, not calendar validity. A leading lookahead rejects a trailing newline.",
+      "type": "string",
+      "maxLength": 30,
+      "pattern": "^(?!.*\\n)[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?Z$"
+    },
+    "measured": {
+      "description": "A measured interval [lo, hi] (lo <= hi is a reader rule) that cites the benchmark record it came from.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "candidate",
+        "interval",
+        "benchmark_id"
+      ],
+      "properties": {
+        "candidate": {
+          "$ref": "#/$defs/label"
+        },
+        "interval": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number"
+          }
+        },
+        "benchmark_id": {
+          "$ref": "#/$defs/label"
+        }
+      }
+    },
+    "not_measured": {
+      "description": "Explicit marker that no measurement exists for this candidate and objective.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "candidate",
+        "not_measured"
+      ],
+      "properties": {
+        "candidate": {
+          "$ref": "#/$defs/label"
+        },
+        "not_measured": {
+          "const": true
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "ADOPT"
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "then": {
+        "required": [
+          "chosen"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "chosen"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "outcome": {
+            "const": "BLOCKED"
+          }
+        },
+        "required": [
+          "outcome"
+        ]
+      },
+      "then": {
+        "required": [
+          "reason_code"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "reason_code"
+          ]
+        }
+      }
+    }
+  ]
+}
