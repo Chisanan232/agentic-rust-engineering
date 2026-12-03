@@ -5,11 +5,21 @@ import datetime as dt
 import importlib.util
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent.parent
+
+
+def load_module(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
 _spec = importlib.util.spec_from_file_location("harness_collectors", REPO / "evaluation" / "harness" / "collectors.py")
 c = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(c)  # type: ignore[union-attr]
@@ -84,6 +94,10 @@ class SamplesTest(unittest.TestCase):
         self.assertIsNone(c.resource_sample_summary("100 10 1 1000 0:01.00", {10}, SHIM_HEAD))  # no collector header
         self.assertIsNone(c.resource_sample_summary("#collector ps-sampler 1\n", {10}, SHIM_HEAD))
 
+    def test_two_rows_for_one_pid_in_a_tick_make_the_peak_not_measured(self) -> None:
+        text = "#collector ps-sampler 1\n5 10 1 100 0:00\n5 10 1 900 0:00\n6 10 1 100 0:00\n"
+        self.assertEqual(c.aggregate_peak_rss(c.parse_process_samples(text), {10}), (2, None))
+
     def test_a_pid_cycle_terminates(self) -> None:
         text = "#collector ps-sampler 1\n1 5 6 10 0:00\n1 6 5 10 0:00\n"
         self.assertEqual(c.aggregate_peak_rss(c.parse_process_samples(text), {5})[1], 20 * 1024)
@@ -125,6 +139,16 @@ class ShimAndRustcTest(unittest.TestCase):
         self.assertEqual((got["build_cpu_seconds"], got["lock_events"]), (NM, NM))
         got = c.rustc_summary("\n".join([RUSTC_HEAD, "garbage"]))
         self.assertEqual((got["compilations"], got["duplicate_compilations"]), (NM, NM))
+
+    def test_a_log_of_nested_runs_only_is_not_a_measured_zero(self) -> None:
+        got = c.shim_summary("\n".join([SHIM_HEAD, self.rec(depth=1), self.rec(depth=2)]))
+        self.assertEqual((got["build_cpu_seconds"], got["lock_events"]), (NM, NM))
+        self.assertEqual(c.shim_summary(SHIM_HEAD)["build_cpu_seconds"], 0.0)  # no runs at all is a collector that ran and saw nothing
+
+    def test_the_header_version_must_be_the_integer_one(self) -> None:
+        for version in ("true", "1.0", '"1"', "2"):
+            self.assertEqual(c.shim_summary('{"collector":"cargo-shim","version":' + version + "}")["build_cpu_seconds"], NM, version)
+            self.assertIsNone(c.access_paths('{"collector":"cargo-shim","version":' + version + "}", "cargo-shim", "ag7k2m"))
 
     def test_a_deeply_nested_line_is_skipped_not_fatal(self) -> None:
         deep = "[" * 100_000 + "]" * 100_000
@@ -185,6 +209,15 @@ class DiskTest(unittest.TestCase):
             got = c.walk_disk([tmp], _stat=stat_fn)
             self.assertEqual((got["disk_bytes"], got["unreadable"]), (NM, 1))
 
+    def test_a_symlinked_root_is_not_followed_by_walk_disk(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            real = Path(tmp, "real")
+            real.mkdir()
+            (real / "f").write_bytes(b"x" * 5000)
+            os.symlink(real, Path(tmp, "link"))
+            got = c.walk_disk([str(Path(tmp, "link"))])
+            self.assertEqual((got["disk_bytes"], got["unreadable"]), (NM, 1))
+
     def test_missing_root_or_truncation_is_not_measured(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(c.walk_disk([str(Path(tmp, "absent"))])["disk_bytes"], NM)
@@ -243,6 +276,35 @@ class LedgerTest(unittest.TestCase):
                 led.add(kind, **fields)
         led.add("checklist_result", checklist_version="v1", result="harness_invalid", reasons=["rate_limit"])
 
+    def test_a_sealed_ledger_always_passes_the_schema(self) -> None:
+        ev = load_module("are_eval_for_collectors_test", REPO / "evaluation" / "runner" / "are_eval.py")
+        schemas = ev.load_schemas()
+        led = self.make()
+        led.add("spawn", agent_label="ag7k2m")
+        led.add("agent_exit", agent_label="ag7k2m", exit_code=-15, final_report_seen=False)
+        led.add("resource_sample_summary", samples=3, aggregate_peak_rss_bytes=7, build_cpu_seconds=NM)
+        led.add("checklist_result", checklist_version="checklist-1", result="harness_invalid", reasons=["abnormal_exit"])
+        self.assertEqual(ev.schema_errors(led.doc, schemas, "run-ledger.v1.json"), [])
+
+    def test_header_bounds_are_the_schemas(self) -> None:
+        now = lambda: dt.datetime(2026, 12, 10, tzinfo=dt.timezone.utc)  # noqa: E731
+        c.Ledger("c1", "k7q2m9", "h", 100_000, "cold", now)
+        for bad in (100_001, 1e15, -0.1, float("nan"), True):
+            with self.assertRaises(c.LedgerError, msg=str(bad)):
+                c.Ledger("c1", "k7q2m9", "h", bad, "cold", now)
+        with self.assertRaises(c.LedgerError):
+            c.Ledger("c1", "k7q2m9", "h" * 101, 0.5, "cold", now)
+
+    def test_stored_lists_are_copies_and_unhashable_reasons_are_ledger_errors(self) -> None:
+        led = self.make()
+        reasons = ["rate_limit"]
+        led.add("checklist_result", checklist_version="v1", result="harness_invalid", reasons=reasons)
+        reasons.append("abnormal_exit")
+        self.assertEqual(led.doc["events"][0]["reasons"], ["rate_limit"])
+        for bad in ([["rate_limit"]], [{"a": 1}], [None], [1]):
+            with self.assertRaises(c.LedgerError, msg=str(bad)):
+                led.add("checklist_result", checklist_version="v1", result="harness_invalid", reasons=bad)
+
     def test_encode_refuses_nan_and_infinity(self) -> None:
         for bad in (float("nan"), float("inf")):
             with self.assertRaises(ValueError):
@@ -267,9 +329,9 @@ class LedgerTest(unittest.TestCase):
 
 class CheckerInputsTest(unittest.TestCase):
     def test_access_rows_from_wrapper_logs_and_absent_collector(self) -> None:
-        text = "\n".join([SHIM_HEAD, json.dumps({"cwd": "/run/a/clone", "depth": 0}), json.dumps({"paths": ["/etc/hosts", "/run/with space/\u00e9", "../x", 5, "/nul\u0000"]})])
+        text = "\n".join([SHIM_HEAD, json.dumps({"cwd": "/run/a/clone", "depth": 0}), json.dumps({"cwd": "/run/a/clone", "paths": ["/etc/hosts", "/run/with space/\u00e9", "../x", 5, "/nul\u0000"]})])
         got = c.access_paths(text, "cargo-shim", "ag7k2m")
-        self.assertEqual([r["path"] for r in got["rows"]], ["/run/a/clone", "/etc/hosts", "/run/with space/\u00e9"] + [c.UNREPRESENTABLE_PATH] * 3)
+        self.assertEqual([r["path"] for r in got["rows"]], ["/run/a/clone", "/run/a/clone", "/etc/hosts", "/run/with space/\u00e9"] + [c.UNREPRESENTABLE_PATH] * 3)
         self.assertFalse(got["incomplete"])
         self.assertFalse(c.valid_path("/" + "a" * 5000))
         self.assertIsNone(c.access_paths(None, "cargo-shim", "ag7k2m"))
@@ -279,7 +341,7 @@ class CheckerInputsTest(unittest.TestCase):
         rows = [{"agent_label": "ag7k2m", "path": "/run dir/\u00fc"}, {"agent_label": "ag7k2m", "path": "relative"}, {"agent_label": "BAD", "path": "/y"}, 3]
         doc = c.access_log_doc("/run dir", ["/tool"], rows, ["ag7k2m"], True)
         self.assertEqual([a["path"] for a in doc["accesses"]], ["/run dir/\u00fc", c.UNREPRESENTABLE_PATH, "/y", c.UNREPRESENTABLE_PATH])
-        self.assertEqual(doc["accesses"][2]["agent_label"], "unattributed")
+        self.assertEqual({a["agent_label"] for a in doc["accesses"]}, {"ag7k2m"})  # no row carries a label that is not an agent's
 
     def test_wrapper_log_skips_and_the_row_cap_mark_the_rows_incomplete(self) -> None:
         self.assertTrue(c.access_paths("\n".join([SHIM_HEAD, "garbage"]), "cargo-shim", "ag7k2m")["incomplete"])
@@ -295,8 +357,45 @@ class CheckerInputsTest(unittest.TestCase):
     def test_the_diff_feeds_the_access_log_and_an_incomplete_diff_uncollects_it(self) -> None:
         clean = {"changed": ["/outside/f"], "incomplete": False, "reasons": []}
         doc = c.access_log_doc("/run/x", [], [], ["ag7k2m"], True, [clean])
-        self.assertEqual(doc["accesses"], [{"agent_label": "unattributed", "path": "/outside/f"}])
+        self.assertEqual(doc["accesses"], [{"agent_label": "ag7k2m", "path": "/outside/f"}])
+        two = c.access_log_doc("/run/x", [], [], ["ag7k2m", "ag9x4p"], True, [clean])
+        self.assertEqual([(a["agent_label"], a["path"]) for a in two["accesses"]], [("ag7k2m", "/outside/f"), ("ag9x4p", "/outside/f")])  # each covered agent, conservatively
         self.assertEqual(c.access_log_doc("/run/x", [], [], ["ag7k2m"], True, [{"changed": [], "incomplete": True, "reasons": ["entry_cap"]}]), {"collected": False})
+
+    def test_a_wrapper_record_without_its_location_is_a_gap_not_a_clean_row(self) -> None:
+        shim = c.access_paths("\n".join([SHIM_HEAD, json.dumps({"depth": 0, "user_seconds": 1})]), "cargo-shim", "ag7k2m")
+        rustc = c.access_paths("\n".join([RUSTC_HEAD, rustc_line("serde")]), "rustc-wrapper", "ag7k2m")
+        self.assertEqual((shim["incomplete"], shim["rows"], rustc["incomplete"], rustc["rows"]), (True, [], True, []))
+        ok = c.access_paths("\n".join([RUSTC_HEAD, json.dumps({"crate": "a", "paths": ["/run/x"]})]), "rustc-wrapper", "ag7k2m")
+        self.assertFalse(ok["incomplete"])
+
+    def test_wrapper_results_feed_the_log_and_an_incomplete_or_absent_one_uncollects_it(self) -> None:
+        good = c.access_paths("\n".join([SHIM_HEAD, json.dumps({"cwd": "/run/a/clone"})]), "cargo-shim", "ag7k2m")
+        doc = c.access_log_doc("/run/x", [], [], ["ag7k2m"], True, None, [good])
+        self.assertEqual(doc["accesses"], [{"agent_label": "ag7k2m", "path": "/run/a/clone"}])
+        gap = c.access_paths("\n".join([SHIM_HEAD, json.dumps({"depth": 0})]), "cargo-shim", "ag7k2m")
+        for wrappers in ([gap], [None], [good, None]):
+            self.assertEqual(c.access_log_doc("/run/x", [], [], ["ag7k2m"], True, None, wrappers), {"collected": False})
+        self.assertEqual(c.access_log_doc("/run/x", [], [], [], True, [{"changed": ["/o"], "incomplete": False, "reasons": []}]), {"collected": False})  # nobody to attribute to
+
+    def test_the_produced_document_is_accepted_by_the_frozen_checklist_and_its_file_access_rule(self) -> None:
+        ck = load_module("checklist_for_collectors_test", REPO / "evaluation" / "harness" / "checklist.py")
+        labels = ["ag7k2m", "ag9x4p"]
+        diff = {"changed": ["/usr/bin/changed-by-someone"], "incomplete": False, "reasons": []}
+        doc = c.access_log_doc("/private/run/x", ["/usr/bin"], [{"agent_label": "ag7k2m", "path": "/private/run/x/clone"}, {"agent_label": "ag9x4p", "path": "/private/run/x/clone2"},
+                                                               {"agent_label": "nobody", "path": "/private/run/x/z"}], labels, True, [diff])
+        loaded = ck.load_access_log(json.loads(json.dumps(doc)), labels)  # raises InputError if any access has a label that is not an agent's
+        ctx = ck.Context()
+        ctx.labels, ctx.access_log = labels, loaded
+        self.assertEqual(ck.rule_file_access(ctx).status, "pass")
+        outside = c.access_log_doc("/private/run/x", ["/usr/bin"], [{"agent_label": "ag7k2m", "path": "/private/run/x/a"}, {"agent_label": "ag9x4p", "path": "/private/run/x/b"}],
+                                   labels, True, [{"changed": ["/etc/outside"], "incomplete": False, "reasons": []}])
+        ctx.access_log = ck.load_access_log(json.loads(json.dumps(outside)), labels)
+        self.assertEqual((ck.rule_file_access(ctx).status, ck.rule_file_access(ctx).count), ("fail", 2))
+        for bad in (c.access_log_doc("/private/run/x", [], [], labels, False), ):
+            self.assertEqual(bad, {"collected": False})
+            ctx.access_log = ck.load_access_log(bad, labels)
+            self.assertEqual(ck.rule_file_access(ctx).status, "not_checkable")
 
     def test_access_log_doc_refuses_relative_roots(self) -> None:
         doc = c.access_log_doc("/run", ["/tool"], [{"agent_label": "ag7k2m", "path": "/run/x"}], ["ag7k2m"], True)
@@ -468,6 +567,15 @@ class CheckerInputsTest(unittest.TestCase):
             self.assertIsNone(c._hash_regular(str(f), st, 10))
             f.write_bytes(b"x" * 10)
             self.assertIsNotNone(c._hash_regular(str(f), os.lstat(f), 10))
+
+    def test_hash_regular_refuses_a_file_whose_size_or_ctime_differs_from_the_listing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp, "f")
+            f.write_bytes(b"x" * 10)
+            listed = os.lstat(f)
+            f.write_bytes(b"y" * 12)  # same inode, new size and ctime
+            self.assertIsNone(c._hash_regular(str(f), listed, 100))
+            self.assertIsNotNone(c._hash_regular(str(f), os.lstat(f), 100))
 
     def test_hash_regular_refuses_a_fifo_a_symlink_and_a_changed_inode(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

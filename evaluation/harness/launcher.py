@@ -37,6 +37,10 @@ Owner login
   evaluation home directory (for example `HOME=<eval-home> <agent-cli>` and its login subcommand), on the machine
   that will run the cohort. The launcher checks the adapter's expected login files exist and nothing more.
 
+Scan scope
+  The checklist reads the files at the final integrated head plus any unpushed files in the clones. A secret or the canary committed in
+  an earlier commit and removed again before the end is in the pushed history but not in those files, and is not scanned (documented gap).
+
 Heavy step
   `submit` wraps a cohort as one heavy step for the host's resource-admission queue (`heavy-run --class auto`);
   the wrapper path is an argument, and tests inject a fake runner so nothing is queued.
@@ -54,7 +58,6 @@ import re
 import secrets
 import shutil
 import signal
-import stat
 import subprocess
 import sys
 import tempfile
@@ -94,7 +97,13 @@ MAX_ARTIFACT_TOTAL = 64 * 1024 * 1024
 MIN_TOKEN_CAP = 100
 MAX_STDERR_BYTES = MAX_ARTIFACT_BYTES
 MAX_CLONE_FILES = 50_000
-HOOK_WAIT_TRIES = 40
+
+
+def reserved(rel: str) -> bool:
+    """Top-level artifact names the harness writes itself: an agent may not occupy them (its file would be overwritten unscanned)."""
+    top = rel.split("/")[0]
+    return top == "_harness" or top.startswith("_unpushed_")
+HOOK_WAIT_TRIES = 200
 HOOK_WAIT_S = 0.05
 FROZEN_CHECKLIST_SHA256 = "db458819c0063f76eff96b317afe9671f33b806e56608ca9ae32ba1f1c37e5d2"  # checklist-1, ADR 0009 section 9
 # Names the macOS runtime adds to every process at exec, outside the launcher's control; they carry a locale code, not a credential.
@@ -183,6 +192,12 @@ class AgentState:
     stray_killed: bool = False
 
 
+def info_total(definition: "TokenDefinition", per_call: list[dict], components: frozenset[str]) -> object:
+    """An informational total: a real number (zero included) when every counted component was measured, else not measured."""
+    total = definition.total(per_call, components) if per_call else None
+    return dict(col.NOT_MEASURED) if total is None else total
+
+
 def merge_usage(old: dict | None, new: dict) -> dict:
     """A repeated message id keeps the larger figure of each component (a later event may carry a larger running count)."""
     if old is None:
@@ -216,7 +231,7 @@ def build_env(base: dict[str, str], extra: dict[str, str]) -> dict[str, str]:
 
 def definition_pins(cfg: "CohortConfig") -> dict:
     """The parameters fixed before the run: enforcing components, caps and the stop threshold."""
-    return {"enforcing_components": sorted(cfg.token_definition.components), "token_cap": cfg.token_cap, "stop_threshold": cfg.token_cap * 85 // 100,
+    return {"enforcing_components": sorted(cfg.token_definition.components), "token_cap": cfg.token_cap, "stop_when_total_times_100_at_least": cfg.token_cap * 85,
             "wall_cap_s": cfg.wall_cap_s}
 
 
@@ -316,16 +331,24 @@ class Cohort:
         self.run_dir = tempfile.mkdtemp(prefix="cohort-", dir=cfg.run_root)
         self.created.add(self.run_dir)
         rd = Path(self.run_dir)
-        (rd / "gitconfig").write_text("[init]\n\tdefaultBranch = main\n[user]\n\tname = are-harness\n\temail = harness@invalid\n[commit]\n\tgpgsign = false\n", encoding="utf-8")
         (rd / "githome").mkdir()
-        self.git_env = {"PATH": "/usr/bin:/bin", "HOME": str(rd / "githome"), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(rd / "gitconfig"), "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "GIT_ATTR_NOSYSTEM": "1", "GIT_EXTERNAL_DIFF": "", "GIT_PAGER": "cat"}
+        # The launcher's own git reads no global or system configuration, and its identity comes from the environment; the agents' shared
+        # configuration is a separate file per agent, so nothing an agent can write is read by the launcher.
+        self.git_env = {"PATH": "/usr/bin:/bin", "HOME": str(rd / "githome"), "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0",
+                        "GIT_OPTIONAL_LOCKS": "0", "GIT_ATTR_NOSYSTEM": "1", "GIT_EXTERNAL_DIFF": "", "GIT_PAGER": "cat",
+                        "GIT_AUTHOR_NAME": "are-harness", "GIT_COMMITTER_NAME": "are-harness", "GIT_AUTHOR_EMAIL": "harness@invalid", "GIT_COMMITTER_EMAIL": "harness@invalid"}
         seed = str(rd / "seed")
+        self.created.add(seed)
         shutil.copytree(cfg.workspace_dir, seed, symlinks=True)
+        # The base tree is hashed into memory now: nothing on disk that an agent can reach is trusted to say what the base was.
+        self.seed_hashes = {os.path.relpath(os.path.join(d, n), seed): hashlib.sha256(Path(d, n).read_bytes()).hexdigest()
+                            for d, _, names in os.walk(seed) for n in names}
         self.sh("init", "-q", "-b", "main", seed)
         self.sh("add", "-A", cwd=seed)
         self.sh("commit", "-q", "-m", "seed", cwd=seed)
         self.origin = str(rd / "origin.git")
         self.sh("clone", "-q", "--bare", seed, self.origin)
+        safe_rmtree(seed, cfg.run_root, self.created)
         self.sh("config", "core.logAllRefUpdates", "always", cwd=self.origin)  # the origin's own record of who pushed what
         self.base = self.origin_tip()
         self.receive_log = str(rd / "receive.log")
@@ -347,17 +370,21 @@ class Cohort:
                 (home / sub).mkdir(parents=True)
             clone = str(home / "clone")
             self.sh("clone", "-q", self.origin, clone)
+            gitconfig = home / "gitconfig"
+            gitconfig.write_text("[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n", encoding="utf-8")
             ident = {"GIT_AUTHOR_NAME": label, "GIT_COMMITTER_NAME": label, "GIT_AUTHOR_EMAIL": f"{label}@invalid", "GIT_COMMITTER_EMAIL": f"{label}@invalid"}
             base_env = {**ident, "PATH": cfg.toolchain_path, "HOME": cfg.eval_home, "CARGO_HOME": str(home / "cargo-home"), "CARGO_TARGET_DIR": str(home / "target"),
                         "CARGO_NET_OFFLINE": "true", "TMPDIR": str(home / "tmp"), "LANG": "C", "LC_ALL": "C",
-                        **{k: v for k, v in self.git_env.items() if k != "HOME" and k != "PATH"}}
+                        **{k: v for k, v in self.git_env.items() if k not in ("HOME", "PATH", "GIT_CONFIG_GLOBAL", "GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL")},
+                        "GIT_CONFIG_GLOBAL": str(gitconfig)}
             self.states.append(AgentState(label, i, cfg.adapters[i], clone, build_env(base_env, dict(cfg.extra_env))))
         self.canary_copies: dict[str, str] = {}
         if cfg.canary_file:
             for st in self.states:  # a file in the run directory, never the canary text on an argv
                 dest = rd / "agents" / st.label / "canary"
-                dest.write_bytes(Path(cfg.canary_file).read_bytes())
-                dest.chmod(0o600)
+                fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # private from the first byte
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(Path(cfg.canary_file).read_bytes())
                 self.canary_copies[st.label] = str(dest)
 
     # -- run ---------------------------------------------------------------------------------------------------
@@ -397,6 +424,9 @@ class Cohort:
                     break
                 time.sleep(HOOK_WAIT_S)
             labels = {s.label for s in self.states}
+            refs = set(self.sh("for-each-ref", "--format=%(refname)", cwd=self.origin).split())
+            if refs != {"refs/heads/main"}:
+                self.push_unverified = True  # a push to any other ref (branch or tag) is not covered by the ref log read here: refused, not ignored
             if len(entries) < len(seen) or entries[:len(seen)] != seen or sorted(entries[len(seen):]) != sorted(new_hooked):
                 self.push_unverified = True
             for commit, name in entries[len(seen):]:
@@ -411,6 +441,8 @@ class Cohort:
         with self.lock:
             if len(st.stream) + len(line) > MAX_STREAM_BYTES:
                 raise LauncherError("an agent's event stream exceeded its memory bound")
+            if len(line) >= ada.MAX_LINE_BYTES and not line.endswith(b"\n"):
+                raise LauncherError("an agent event line exceeded the line bound")  # a cut line would be parsed as two garbled ones
             st.stream += line
             for ev in st.adapter.parse(line):
                 kind = ev["kind"]
@@ -495,7 +527,6 @@ class Cohort:
 
     def run_agents(self) -> None:
         cfg = self.cfg
-        threshold = cfg.token_cap * 85 // 100
         started_at = self.now_text()
         self.started_at = started_at
         start = cfg.monotonic()
@@ -504,10 +535,9 @@ class Cohort:
             usage = cfg.stub_usage[st.index]
             ctx = ada.AgentContext(st.label, st.index, st.clone, self.base, self.states[1 - st.index].label, self.canary_copies.get(st.label),
                                    cfg.behaviors[st.index], {"usage": usage} if usage else {})
-            err = open(Path(self.run_dir) / "agents" / st.label / "stderr.log", "wb")
-            st.proc = subprocess.Popen(st.adapter.argv(ctx), cwd=st.clone, env=st.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
-                                       start_new_session=True, close_fds=True, shell=False)
-            err.close()
+            with open(Path(self.run_dir) / "agents" / st.label / "stderr.log", "wb") as err:  # closed on every path, including a failed spawn
+                st.proc = subprocess.Popen(st.adapter.argv(ctx), cwd=st.clone, env=st.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
+                                           start_new_session=True, close_fds=True, shell=False)
             with self.lock:
                 self.ledger.add("spawn", agent_label=st.label)
             t = threading.Thread(target=self.reader, args=(st,), daemon=True)
@@ -532,7 +562,7 @@ class Cohort:
                     if total is None and any(s.calls for s in self.states):
                         self.abort_all()
                         raise LauncherError("a counted token component was not measured during the run")
-                    if total is not None and total >= threshold:
+                    if total is not None and total * 100 >= cfg.token_cap * 85:  # exact: no rounding of the threshold
                         self.stop("token_threshold")
                         stop_at = now
                     elif now - start >= cfg.wall_cap_s:
@@ -570,6 +600,8 @@ class Cohort:
                     s.proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     pass
+                if s.proc.stdout is not None:
+                    s.proc.stdout.close()
 
     # -- records -----------------------------------------------------------------------------------------------
     def exit_reason(self, st: AgentState) -> str:
@@ -608,14 +640,14 @@ class Cohort:
                 doc["final_report"] = st.report
             agents.append(doc)
         return {"schema": "are.eval-team-transcript/v1", "case_id": self.cfg.case_id, "arm": self.cfg.arm, "evidence_class": self.cfg.adapters[0].evidence_class,
-                "family": self.cfg.adapters[0].host_family, "cohort_id": self.cohort_id, "agents": agents, "integrated_head": self.origin_tip(),
+                "family": self.cfg.adapters[0].host_family, "cohort_id": self.cohort_id, "agents": agents, "integrated_head": self.final_tip,
                 "started_at": self.started_at, "ended_at": self.ended_at, "ledger_sha256": "0" * 64}
 
     def produced(self) -> tuple[list[str], dict[str, bytes]] | None:
         """Paths the agents produced and their bytes; None if any path or file cannot be listed or read safely."""
         paths: list[tuple[str, str]] = []
         # Deleted files produced nothing to scan; renames are reported as a delete and an add so every entry is one path.
-        names = self.sh("diff", "-z", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "--diff-filter=d", self.base, self.origin_tip(), cwd=self.origin).split("\0")
+        names = self.sh("diff", "-z", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "--diff-filter=d", self.base, self.final_tip, cwd=self.origin).split("\0")
         for n in names:
             if n:
                 paths.append((n, "head"))
@@ -630,12 +662,14 @@ class Cohort:
         files: dict[str, bytes] = {}
         total = 0
         for rel, src in sorted(paths, key=lambda kv: (kv[1] != "head", kv[0], kv[1])):
-            if not REL_PATH.match(rel):
-                return None
+            if not REL_PATH.match(rel) or reserved(rel):
+                return None  # the harness's own artifact directories are not for agents to fill
             if src == "head":
                 try:
-                    data = self.git_bytes("show", f"{self.origin_tip()}:{rel}", cwd=self.origin)  # a missing blob is an error, never an empty file
-                except LauncherError:
+                    if int(self.sh("cat-file", "-s", f"{self.final_tip}:{rel}", cwd=self.origin).strip()) > MAX_ARTIFACT_BYTES:
+                        return None  # size first: a huge blob is never read into memory
+                    data = self.git_bytes("show", f"{self.final_tip}:{rel}", cwd=self.origin)  # a missing blob is an error, never an empty file
+                except (LauncherError, ValueError):
                     return None
             else:
                 data = local[(rel, src)]
@@ -649,7 +683,7 @@ class Cohort:
     def clone_changes(self, st: AgentState) -> list[tuple[str, bytes]] | None:
         """Files in an agent's working tree that differ from the base tree (or are new), read by walking the files: no git runs in an
         agent-controlled repository. None when the tree holds a symlink, a special file, too many or too large files."""
-        seed, root = Path(self.run_dir) / "seed", st.clone
+        root = st.clone
         out: list[tuple[str, bytes]] = []
         count = 0
         for dirpath, dirs, files in os.walk(root, followlinks=False):
@@ -665,8 +699,7 @@ class Cohort:
                     return None
                 rel = os.path.relpath(full, root)
                 data = Path(full).read_bytes()
-                base = seed / rel
-                if not (base.is_file() and not base.is_symlink() and base.read_bytes() == data):
+                if self.seed_hashes.get(rel) != hashlib.sha256(data).hexdigest():
                     out.append((rel, data))
         return out
 
@@ -724,7 +757,7 @@ class Cohort:
         per_call = [c for s in self.states for c in s.calls.values()]
         (inputs / "definition.json").write_text(json.dumps({
             "pins": self.pins, "pins_sha256": self.pins_sha256, "stop_reason": self.stop_reason,
-            "informational_totals": {k: (cfg.token_definition.total(per_call, v) if per_call else None) or dict(col.NOT_MEASURED) for k, v in comps.items()}}, indent=2), encoding="utf-8")
+            "informational_totals": {k: info_total(cfg.token_definition, per_call, v) for k, v in comps.items()}}, indent=2), encoding="utf-8")
         return out
 
     def execute(self) -> dict:
@@ -739,6 +772,7 @@ class Cohort:
         self.ledger = col.Ledger(cfg.case_id, self.cohort_id, host, cfg.load_average, "cold", cfg.utc_now)
         before = {d: col.snapshot_tree(d) for d in cfg.watch_dirs}
         self.run_agents()
+        self.final_tip = self.origin_tip()  # read once: the transcript, the artifacts and the produced list all describe this commit
         self.finish_ledger()
         draft = out_dir / "draft"
         inputs_paths = self.write_inputs(out_dir / "inputs", before)
@@ -746,7 +780,10 @@ class Cohort:
         (draft / "ledger.json").write_bytes(col.encode(self.ledger.doc))
         transcript = self.transcript()
         (draft / "transcript.json").write_bytes(col.encode(transcript))
+        checklist_record = {"pinned": getattr(cfg.checklist, "pinned", False), "frozen_sha256": FROZEN_CHECKLIST_SHA256}
         verdict = cfg.checklist({**inputs_paths, "ledger": str(draft / "ledger.json"), "transcript": str(draft / "transcript.json")})
+        checklist_record["executed_sha256"] = getattr(cfg.checklist, "executed_sha256", None)  # an unpinned or injected checklist says so, here
+        (out_dir / "checklist-record.json").write_text(json.dumps(checklist_record, indent=2), encoding="utf-8")
         if not isinstance(verdict, dict) or verdict.get("result") not in ("harness_valid", "harness_invalid"):
             raise NotRecordable(str(verdict.get("result") if isinstance(verdict, dict) else "malformed verdict"))
         ev = verdict.get("ledger_event")
@@ -800,6 +837,9 @@ def subprocess_checklist(checklist_py: str, expected_sha256: str | None = FROZEN
         raise LauncherError("the checklist script is not the frozen one (SHA-256 differs)")
 
     def run(inputs: dict) -> dict:
+        if expected_sha256 is not None and file_sha256(checklist_py) != expected_sha256:  # again, right before it is executed
+            raise LauncherError("the checklist script changed after it was pinned")
+        run.executed_sha256 = file_sha256(checklist_py)  # type: ignore[attr-defined]
         argv = [sys.executable, "-B", "-I", checklist_py, "check", "--ledger", inputs["ledger"], "--transcript", inputs["transcript"]]
         for s in inputs["streams"]:
             argv += ["--stream", s]
@@ -807,7 +847,10 @@ def subprocess_checklist(checklist_py: str, expected_sha256: str | None = FROZEN
                           ("environment", "--environment"), ("effective_config", "--effective-config"), ("pinned_config", "--pinned-config")):
             if key in inputs:
                 argv += [flag, inputs[key]]
-        r = subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
+        try:
+            r = subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
+        except subprocess.TimeoutExpired:
+            raise LauncherError("the checklist timed out") from None
         if r.returncode not in VERDICT_OF_EXIT:
             raise LauncherError(f"the checklist could not run (exit {r.returncode}): {r.stderr.strip()[:300]}")  # it prints rule names and counts, never content
         try:
@@ -817,6 +860,8 @@ def subprocess_checklist(checklist_py: str, expected_sha256: str | None = FROZEN
         if not isinstance(verdict, dict) or verdict.get("result") != VERDICT_OF_EXIT[r.returncode]:
             return {"result": "unverifiable", "ledger_event": None}
         return verdict
+    run.pinned = expected_sha256 is not None  # type: ignore[attr-defined]
+    run.executed_sha256 = None  # type: ignore[attr-defined]
     return run
 
 
