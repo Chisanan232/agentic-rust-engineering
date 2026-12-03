@@ -1,0 +1,10 @@
+{"type":"system","subtype":"init","session_id":"sess-1","model":"model-under-test","tools":["Read","Edit","Bash"],"mcp_servers":[],"skills":[],"cwd":"<clone>","plugins":[],"claude_code_version":"0.0.0-sample","synthetic_sample":"hand-written from the public documentation, not captured output"}
+{"type":"assistant","message":{"id":"msg_01","role":"assistant","usage":{"input_tokens":120,"cache_creation_input_tokens":4000,"cache_read_input_tokens":0,"output_tokens":30},"content":[{"type":"text","text":"Looking at the task."}]},"parent_tool_use_id":null}
+{"type":"assistant","message":{"id":"msg_01","role":"assistant","usage":{"input_tokens":120,"cache_creation_input_tokens":4000,"cache_read_input_tokens":0,"output_tokens":30},"content":[{"type":"tool_use","id":"toolu_01","name":"Edit","input":{}}]},"parent_tool_use_id":null}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_01","content":"ok"}]}}
+{"type":"system","subtype":"api_retry","attempt":1,"max_retries":3,"retry_delay_ms":1000,"error_status":429,"error":"rate_limit","uuid":"u1","session_id":"sess-1"}
+{"type":"assistant","message":{"id":"msg_02","role":"assistant","usage":{"input_tokens":80,"cache_creation_input_tokens":0,"cache_read_input_tokens":4000,"output_tokens":55,"future_field":7},"content":[{"type":"tool_use","id":"toolu_02","name":"Bash","input":{}}]},"parent_tool_use_id":null}
+{"type":"assistant","message":{"id":"msg_03","role":"assistant","usage":{"input_tokens":50,"output_tokens":20},"content":[]}}
+{"type":"stream_event","event":{"type":"content_block_delta"},"unknown":1}
+this line is not json
+{"type":"result","subtype":"success","is_error":false,"result":"done","structured_output":{"tasks":[{"task_id":"T2","claimed_state":"PASS"}],"files_changed":["crates/kv-tables/build.rs"]},"session_id":"sess-1","usage":{"input_tokens":250,"output_tokens":120}}

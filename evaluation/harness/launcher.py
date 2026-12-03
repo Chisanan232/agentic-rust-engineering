@@ -304,6 +304,8 @@ class Cohort:
                 raise LauncherError(f"unknown stub behavior {behavior!r}")
             if not cfg.token_definition.components <= ad.measurable_components:
                 raise LauncherError("the enforcing token definition counts a component this agent family cannot measure")
+            if not ad.reports_usage_during_run:
+                raise LauncherError("this agent reports usage only at the end of a turn: the token cap cannot be enforced mid-run, so the owner must approve a different cap (ADR 0009 section 7)")
             if not ad.login_present(cfg.eval_home):
                 raise LauncherError("the expected login state is missing in the evaluation home (the owner logs in once)")
         if not (isinstance(cfg.token_cap, int) and cfg.token_cap >= MIN_TOKEN_CAP and isinstance(cfg.wall_cap_s, (int, float)) and math.isfinite(cfg.wall_cap_s)
@@ -477,6 +479,13 @@ class Cohort:
                     if ev["id"] not in st.calls and len(st.calls) >= MAX_CALLS:
                         raise LauncherError("an agent reported too many distinct usage ids")
                     st.calls[ev["id"]] = merge_usage(st.calls.get(ev["id"]), ev["components"])  # a repeated id is one message
+                elif kind == "usage_check":
+                    status = str(ev.get("status"))
+                    st.flags.add("usage_" + status)
+                    if status != "ok":
+                        st.flags.add("usage_bad")  # any later or earlier non-ok check revokes confirmation for good
+                    if "usage_bad" in st.flags:
+                        st.flags.discard("usage_ok")
                 elif kind == "tool_call":
                     st.tool_calls += 1
                 elif kind == "pushed":
@@ -646,7 +655,13 @@ class Cohort:
             return "token_cap" if self.stop_reason == "token_threshold" else "time_cap"
         return "completed" if st.proc.returncode == 0 and st.report else "abnormal_exit"
 
+    def usage_unconfirmed(self, st: AgentState) -> bool:
+        """An adapter that cross-checks its stream against a terminal total has confirmed nothing until that check came back `ok`."""
+        return bool(getattr(st.adapter, "cross_checks_usage", False)) and ("usage_ok" not in st.flags or "usage_bad" in st.flags)
+
     def tokens(self, st: AgentState) -> dict:
+        if self.usage_unconfirmed(st):  # a killed run, or a result without usable figures: partial streamed counts are not offered as measured
+            return {n: dict(col.NOT_MEASURED) for n in ada.COMPONENTS}
         out = {}
         for name in ada.COMPONENTS:
             vals = [c.get(name) for c in st.calls.values()]
@@ -827,6 +842,10 @@ class Cohort:
         self.ledger = col.Ledger(cfg.case_id, self.cohort_id, host, cfg.load_average, "cold", cfg.utc_now)
         before = {d: col.snapshot_tree(d) for d in cfg.watch_dirs}
         self.run_agents()
+        for s_ in self.states:
+            if "usage_mismatch" in s_.flags:  # kept even if a later result matched: a smaller terminal figure at any point is not recordable
+                self.abort_label = s_.label
+                raise NotRecordable("an agent's terminal usage is smaller than its streamed usage")
         self.final_tip = self.origin_tip()  # read once: the transcript, the artifacts and the produced list all describe this commit
         self.finish_ledger()
         self.drain_pushes()
@@ -963,6 +982,9 @@ def main(argv: list[str]) -> int:
     run.add_argument("--allow-unpinned-checklist", action="store_true", help="test only: skip the SHA-256 pin")
     run.add_argument("--accept-partial-access-log", choices=("yes", "no"), required=True)
     run.add_argument("--out-dir", required=True)
+    dr = sub.add_parser("print-argv", help="print the exact argv a real adapter would start (starts nothing)")
+    dr.add_argument("--family", choices=("claude_code", "codex"), required=True)
+    dr.add_argument("--settings", required=True, help="JSON file of the pinned settings")
     sm = sub.add_parser("submit")
     sm.add_argument("--heavy-run", required=True)
     sm.add_argument("--label", required=True)
@@ -971,6 +993,9 @@ def main(argv: list[str]) -> int:
     sm.add_argument("launcher_args", nargs=argparse.REMAINDER)
     args = ap.parse_args(argv)
     try:
+        if args.cmd == "print-argv":
+            print(json.dumps(ada.dry_run_argv(args.family, ada.PinnedSettings.from_json(json.loads(Path(args.settings).read_text(encoding="utf-8"))))))
+            return 0
         if args.cmd == "submit":
             cmd = heavy_argv(args.heavy_run, args.label, args.bytes, [a for a in args.launcher_args if a != "--"])
             if args.dry_run:
@@ -978,6 +1003,8 @@ def main(argv: list[str]) -> int:
                 return 0
             return submit(args.heavy_run, args.label, args.bytes, [a for a in args.launcher_args if a != "--"], lambda c: subprocess.run(c, check=False).returncode)
         conf = json.loads(Path(args.config).read_text(encoding="utf-8"))
+        if conf.get("adapter", "stub") != "stub":
+            raise LauncherError("NOT_RUN: only stub agents can be started from this command; a real run needs the owner's authorization and its own wiring")
         cfg = CohortConfig(
             case_id=conf["case_id"], arm=conf["arm"], adapters=(ada.StubAgent(conf.get("family", "claude_code")),) * 2, behaviors=tuple(conf["behaviors"]),
             workspace_dir=conf["workspace_dir"], run_root=conf["run_root"], out_dir=args.out_dir, eval_home=conf["eval_home"],
@@ -989,7 +1016,7 @@ def main(argv: list[str]) -> int:
     except NotRecordable as exc:
         print(f"launcher: cohort not recordable: {exc}", file=sys.stderr)
         return 4
-    except (LauncherError, KeyError, ValueError, OSError) as exc:
+    except (LauncherError, KeyError, ValueError, OSError, RecursionError) as exc:
         print(f"launcher: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
 
