@@ -53,7 +53,9 @@ Scan scope
 
 Output directory precedence
   `ledger.json` and `transcript.json` are written last, after every step that can fail. If a cohort aborts, `abort-record.json` is
-  written and any sealed-looking `ledger.json` / `transcript.json` beside it is removed: an abort record means the cohort is not recorded.
+  written first and any sealed-looking `ledger.json` / `transcript.json` beside it is then removed (best effort): an abort record means the
+  cohort is not recorded, and wins even when a removal fails. Each file is written through a temporary file and a rename, the transcript
+  before the ledger.
 
 Heavy step
   `submit` wraps a cohort as one heavy step for the host's resource-admission queue (`heavy-run --class auto`);
@@ -113,6 +115,7 @@ MAX_ARTIFACT_TOTAL = 64 * 1024 * 1024
 MIN_TOKEN_CAP = 100
 MAX_STDERR_BYTES = MAX_ARTIFACT_BYTES
 MAX_CLONE_FILES = 50_000
+MAX_CLONE_DIRS = 20_000                  # directories met while walking a clone; a tree of empty directories is a walk of unbounded length
 
 
 def fold(name: str) -> str:
@@ -746,11 +749,20 @@ class Cohort:
         if (st.clone_identity is None or stat_mod.S_ISLNK(now.st_mode) or not stat_mod.S_ISDIR(now.st_mode) or os.path.realpath(root) != st.clone_identity[0]
                 or (now.st_dev, now.st_ino) != st.clone_identity[1:]):
             return None  # the clone was swapped or replaced by a link: its files are not the agent's working tree any more
+        try:
+            top_git = os.lstat(os.path.join(root, ".git"))
+        except FileNotFoundError:
+            top_git = None
+        except OSError:
+            return None
+        if top_git is not None and not stat_mod.S_ISDIR(top_git.st_mode):
+            return None  # a `.git` that is a link or a file is skipped by name below, so it would hide whatever it points at: refuse it
         out: list[tuple[str, bytes]] = []
-        count = 0
+        count = dir_count = 0
         unreadable: list[str] = []  # os.walk skips what it cannot list unless told: a `chmod 000` directory would hide its files
         for dirpath, dirs, files in os.walk(root, followlinks=False, onerror=lambda exc: unreadable.append(str(exc.filename))):
-            if unreadable:
+            dir_count += 1
+            if unreadable or dir_count > MAX_CLONE_DIRS:
                 return None
             if dirpath == root:
                 dirs[:] = [d for d in dirs if d != ".git"]
@@ -874,8 +886,8 @@ class Cohort:
         transcript["ledger_sha256"] = col.sha256_hex(ledger_bytes)
         transcript_bytes = col.encode(transcript)
         shutil.rmtree(draft)  # every step that can still fail comes before the sealed files; they are the last thing written
-        (out_dir / "ledger.json").write_bytes(ledger_bytes)
-        (out_dir / "transcript.json").write_bytes(transcript_bytes)
+        write_atomic(out_dir / "transcript.json", transcript_bytes)
+        write_atomic(out_dir / "ledger.json", ledger_bytes)  # last: a ledger beside its transcript is the sign that the cohort was sealed
         return {"ledger": str(out_dir / "ledger.json"), "transcript": str(out_dir / "transcript.json"), "checklist_event_index": index,
                 "result": ev["result"], "reasons": list(ev["reasons"]), "inputs": inputs_paths, "cohort_id": self.cohort_id,
                 "agent_labels": [s.label for s in self.states], "base_commit": self.base}
@@ -888,11 +900,15 @@ class Cohort:
             reason = str(exc)[:300] if isinstance(exc, LauncherError) else type(exc).__name__
             doc = {"kind": type(exc).__name__, "reason": reason, "agent_label": self.abort_label, "cohort_id": getattr(self, "cohort_id", None),
                    "agent_labels": [s.label for s in getattr(self, "states", [])]}
-            for name in ("ledger.json", "transcript.json"):  # an abort record always wins: sealed-looking files beside it are removed
-                (out_dir / name).unlink(missing_ok=True)
-            (out_dir / "abort-record.json").write_text(json.dumps(doc, indent=2), encoding="utf-8")
+            write_atomic(out_dir / "abort-record.json", json.dumps(doc, indent=2).encode("utf-8"))  # first: a failed removal below must not lose it
         except OSError:
             print("launcher: could not write the abort record", file=sys.stderr)
+            return
+        for name in ("ledger.json", "transcript.json"):  # best effort; an abort record always wins even when a sealed-looking file stays
+            try:
+                (out_dir / name).unlink(missing_ok=True)
+            except OSError:
+                print(f"launcher: could not remove {name} beside the abort record; the abort record takes precedence", file=sys.stderr)
 
     def close(self) -> None:
         """Remove the run directory. A failure to clean up is reported on stderr and never replaces the result of the run."""
@@ -918,6 +934,20 @@ def run_cohort(cfg: CohortConfig) -> dict:
 
 
 VERDICT_OF_EXIT = {0: "harness_valid", 1: "harness_invalid", 3: "stop", 4: "unverifiable"}
+
+
+def write_atomic(path: Path, data: bytes) -> None:
+    """Write `data` so a reader sees the old file or the whole new one, never a half-written file: a temporary file in the same directory, then a rename."""
+    tmp = path.with_name(f".{path.name}.tmp")
+    try:
+        with open(tmp, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def file_sha256(path: str) -> str:

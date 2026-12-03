@@ -327,6 +327,37 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(len(c.sha256_hex(data)), 64)
 
 
+class FollowUpTest(unittest.TestCase):
+    def test_not_measured_must_be_the_exact_marker(self) -> None:
+        good = {"samples": 1, "aggregate_peak_rss_bytes": 5, "build_cpu_seconds": NM}
+        c.Ledger("wc-f05-isolated", "k7q2m9", "stub-host", 0.5, "cold", lambda: dt.datetime(2026, 12, 10, tzinfo=dt.timezone.utc)).add("resource_sample_summary", **good)
+        for marker in ({"not_measured": 1}, {"not_measured": 1.0}, {"not_measured": "true"}, {"not_measured": True, "extra": 1}, {"not_measured": False}, {}):
+            led = c.Ledger("wc-f05-isolated", "k7q2m9", "stub-host", 0.5, "cold", lambda: dt.datetime(2026, 12, 10, tzinfo=dt.timezone.utc))
+            for field in ("aggregate_peak_rss_bytes", "build_cpu_seconds"):
+                with self.assertRaises(c.LedgerError, msg=(field, marker)):
+                    led.add("resource_sample_summary", **{**good, field: marker})
+
+    def test_a_naive_clock_is_refused_and_an_offset_clock_is_converted(self) -> None:
+        naive = c.Ledger("wc-f05-isolated", "k7q2m9", "stub-host", 0.5, "cold", lambda: dt.datetime(2026, 12, 10, 9, 0, 0))
+        with self.assertRaises(c.LedgerError):
+            naive.add("owner_stop")
+        plus2 = dt.timezone(dt.timedelta(hours=2))
+        led = c.Ledger("wc-f05-isolated", "k7q2m9", "stub-host", 0.5, "cold", lambda: dt.datetime(2026, 12, 10, 11, 0, 0, tzinfo=plus2))
+        led.add("owner_stop")
+        self.assertEqual(led.doc["events"][0]["at"], "2026-12-10T09:00:00Z")
+
+    def test_rows_are_bounded_before_they_are_multiplied_by_the_covered_agents(self) -> None:
+        old_cap, real, calls = c.MAX_ACCESS_ROWS, c.valid_path, []
+        c.MAX_ACCESS_ROWS = 10
+        c.valid_path = lambda p: calls.append(p) or real(p)
+        try:
+            rows = [{"agent_label": None, "path": f"/run/x/{i}"} for i in range(1000)]
+            self.assertEqual(c.access_log_doc("/run/x", [], rows, ["ag7k2m", "ag9x4p", "ag5k2m"], True), {"collected": False})
+            self.assertLess(len(calls), 40)  # without the early stop every one of the 1000 rows is examined and tripled
+        finally:
+            c.MAX_ACCESS_ROWS, c.valid_path = old_cap, real
+
+
 class CheckerInputsTest(unittest.TestCase):
     def test_access_rows_from_wrapper_logs_and_absent_collector(self) -> None:
         text = "\n".join([SHIM_HEAD, json.dumps({"cwd": "/run/a/clone", "depth": 0}), json.dumps({"cwd": "/run/a/clone", "paths": ["/etc/hosts", "/run/with space/\u00e9", "../x", 5, "/nul\u0000"]})])

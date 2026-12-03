@@ -1,6 +1,8 @@
 """Cohort launcher with stub agents: real child processes and real git, no tokens, no network, no real agent."""
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -972,6 +974,103 @@ class UsageRevocationTest(CohortCase):
         self.assertTrue(seen)
         for tokens in seen:
             self.assertNotEqual(tokens["output"], launcher.col.NOT_MEASURED)
+
+
+class FollowUpTest(CohortCase):
+    def started(self):
+        cohort = launcher.Cohort(self.config())
+        cohort.check()
+        cohort.setup()
+        self.addCleanup(cohort.close)
+        return cohort
+
+    def test_a_root_dot_git_that_is_a_link_or_a_file_makes_the_clone_unverifiable(self) -> None:
+        cohort = self.started()
+        st = cohort.states[0]
+        git = Path(st.clone) / ".git"
+        self.assertIsNotNone(cohort.clone_changes(st))
+        moved = Path(st.clone).parent / "moved-git"
+        git.rename(moved)
+        (self.tmp / "elsewhere").mkdir()
+        os.symlink(self.tmp / "elsewhere", git)
+        self.assertIsNone(cohort.clone_changes(st))
+        git.unlink()
+        git.write_text("gitdir: /somewhere")
+        self.assertIsNone(cohort.clone_changes(st))
+        git.unlink()
+        moved.rename(git)
+        self.assertIsNotNone(cohort.clone_changes(st))
+
+    def test_the_number_of_directories_walked_is_bounded(self) -> None:
+        cohort = self.started()
+        st = cohort.states[0]
+        for i in range(8):
+            (Path(st.clone) / f"d{i}").mkdir()
+        old = launcher.MAX_CLONE_DIRS
+        launcher.MAX_CLONE_DIRS = 5
+        self.addCleanup(setattr, launcher, "MAX_CLONE_DIRS", old)
+        self.assertIsNone(cohort.clone_changes(st))
+        launcher.MAX_CLONE_DIRS = 500
+        self.assertIsNotNone(cohort.clone_changes(st))
+
+    def test_write_atomic_leaves_the_old_file_and_no_temporary_one_when_it_fails(self) -> None:
+        target = self.tmp / "f.json"
+        launcher.write_atomic(target, b"one")
+        self.assertEqual(target.read_bytes(), b"one")
+        with self.assertRaises(TypeError):
+            launcher.write_atomic(target, "not bytes")  # type: ignore[arg-type]
+        self.assertEqual(target.read_bytes(), b"one")
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir() if p.name.startswith(".f")), [])
+
+    def test_the_transcript_is_written_before_the_ledger_and_a_late_failure_leaves_neither(self) -> None:
+        order: list[str] = []
+        real = launcher.write_atomic
+
+        def spy(path, data):
+            order.append(Path(path).name)
+            return real(path, data)
+        launcher.write_atomic = spy
+        try:
+            launcher.run_cohort(self.config())
+        finally:
+            launcher.write_atomic = real
+        self.assertEqual([n for n in order if n in ("transcript.json", "ledger.json")], ["transcript.json", "ledger.json"])
+
+        def failing(path, data):
+            if Path(path).name == "ledger.json":
+                raise OSError("disk trouble")
+            return real(path, data)
+        launcher.write_atomic = failing
+        try:
+            with self.assertRaises(OSError):
+                launcher.run_cohort(self.config(out_dir=str(self.tmp / "out2")))
+        finally:
+            launcher.write_atomic = real
+        out2 = self.tmp / "out2"
+        self.assertTrue((out2 / "abort-record.json").exists())
+        self.assertFalse((out2 / "ledger.json").exists())
+        self.assertFalse((out2 / "transcript.json").exists())  # the transcript written first is removed beside the abort record
+
+    def test_the_abort_record_is_written_before_the_removal_and_survives_a_failed_removal(self) -> None:
+        cohort = self.started()
+        out = self.tmp / "out"
+        out.mkdir()
+        (out / "ledger.json").write_text("{}")
+        real = Path.unlink
+
+        def refusing(self_, *a, **kw):
+            if self_.name in ("ledger.json", "transcript.json"):
+                raise PermissionError("not allowed")
+            return real(self_, *a, **kw)
+        errors = io.StringIO()
+        Path.unlink = refusing
+        try:
+            with contextlib.redirect_stderr(errors):
+                cohort.write_abort_record(RuntimeError("late failure"))
+        finally:
+            Path.unlink = real
+        self.assertTrue((out / "abort-record.json").exists())  # the record is there although the removal failed
+        self.assertIn("abort record takes precedence", errors.getvalue())
 
 
 class ChecklistGateTest(CohortCase):
