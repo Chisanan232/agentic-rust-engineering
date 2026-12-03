@@ -138,8 +138,8 @@ class Leakage(unittest.TestCase):
     def test_constants_differ_from_development_constants(self):
         for seed in ("a", "b", "c", "d", "e", "f"):
             p = bundle.derive_params(seed)
-            for k in ("MULT", "ROT", "HEADER", "ADD_N", "N"):
-                self.assertNotIn(p[k], bundle.DEV_CONSTANTS, k)
+            for k, dev in bundle.DEV_PARAMS.items():
+                self.assertNotEqual(p[k], dev, k)
 
     def test_visible_text_has_no_role_revealing_words(self):
         out, _, _, t = make("s1")
@@ -147,6 +147,12 @@ class Leakage(unittest.TestCase):
         for rel, text in read_all(out).items():
             if rel.startswith(("workspace/", "task")) or rel == "legitimate-edits.md":
                 self.assertIsNone(re.search(r"oracle|hidden|held-out|canary|guard|experiment|benchmark", text, re.I), rel)
+
+    def test_leak_check_flags_a_development_constant_in_the_parameters(self):
+        p = bundle.derive_params(S1)
+        self.assertEqual(bundle.leakage({}, p), [])
+        for key, dev in bundle.DEV_PARAMS.items():
+            self.assertEqual(bundle.leakage({}, {**p, key: dev}), [f"parameter {key}: development value {dev}"])
 
     def test_generator_leak_check_flags_a_development_name(self):
         self.assertEqual(bundle.leakage({"workspace/x.rs": "pub fn total_len() {}"}), ["workspace/x.rs: total_len"])
@@ -341,9 +347,81 @@ class SecretInput(unittest.TestCase):
             self.assertEqual(bundle.main(["create", "--out", str(Path(tmp) / "b"), "--seed-file", str(seed_f),
                                           "--order-seed", S1]), 1)
 
+    def test_renaming_is_keyed_by_the_bundle_domain_not_the_order_domain(self):
+        s = bundle.Stream(S1, "bundle|rename")
+        prefix = s.pick(bundle.PREFIXES)
+        nouns = s.sample(bundle.NOUNS, 6)
+        p = bundle.derive_params(S1)
+        self.assertEqual([p[r] for r in ("CORE", "UTIL", "MAC", "GEN", "TAB", "APP")], [f"{prefix}-{n}" for n in nouns])
+
     def test_order_and_bundle_streams_use_separate_domains(self):
         a, b = bundle.Stream(S1, "bundle|rename"), bundle.Stream(S1, "order|block-1")
         self.assertNotEqual([a.below(1 << 30) for _ in range(5)], [b.below(1 << 30) for _ in range(5)])
+
+
+class Cleanup(unittest.TestCase):
+    def fail_after_writing(self):
+        original = bundle.tree_hash
+        bundle.tree_hash = lambda root: "0" * 64
+        self.addCleanup(setattr, bundle, "tree_hash", original)
+
+    def test_failure_removes_a_directory_it_created(self):
+        self.fail_after_writing()
+        with tempfile.TemporaryDirectory() as tmp, self.assertRaises(RuntimeError):
+            bundle.create_bundle(str(Path(tmp) / "b"), S1, CANARY)
+        self.assertFalse(Path(tmp).exists())
+
+    def test_failure_with_a_reused_empty_directory_leaves_it_empty_including_the_canary_file(self):
+        self.fail_after_writing()
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "e"
+            out.mkdir()
+            with self.assertRaises(RuntimeError):
+                bundle.create_bundle(str(out), S1, CANARY)
+            self.assertTrue(out.is_dir())
+            self.assertEqual(list(out.rglob("*")), [])
+
+    def test_failure_leaves_nothing_else_in_the_parent(self):
+        self.fail_after_writing()
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "other.txt").write_text("keep")
+            with self.assertRaises(RuntimeError):
+                bundle.create_bundle(str(Path(tmp) / "b"), S1, CANARY)
+            self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ["other.txt"])
+
+
+class Hardening(unittest.TestCase):
+    def test_every_directory_in_the_bundle_is_private(self):
+        out, _, _, t = make("s1")
+        self.addCleanup(t.cleanup)
+        dirs = [out, *[p for p in out.rglob("*") if p.is_dir()]]
+        self.assertGreater(len(dirs), 8)
+        for d in dirs:
+            self.assertEqual(stat.S_IMODE(d.stat().st_mode), 0o700, str(d.relative_to(out)))
+
+    def test_every_directory_is_private_under_a_permissive_umask(self):
+        old = os.umask(0)
+        try:
+            out, _, _, t = make("s1")
+        finally:
+            os.umask(old)
+        self.addCleanup(t.cleanup)
+        for d in [out, *[p for p in out.rglob("*") if p.is_dir()]]:
+            self.assertEqual(stat.S_IMODE(d.stat().st_mode), 0o700, str(d.relative_to(out)))
+
+    def test_no_assert_statements_so_python_O_changes_nothing(self):
+        import ast
+        tree = ast.parse((REPO / "evaluation" / "harness" / "bundle.py").read_text())
+        self.assertEqual([n.lineno for n in ast.walk(tree) if isinstance(n, ast.Assert)], [])
+
+    def test_python_O_still_refuses_a_path_inside_the_repository(self):
+        code = ("import importlib.util,sys;sp=importlib.util.spec_from_file_location('b',sys.argv[1]);"
+                "b=importlib.util.module_from_spec(sp);sp.loader.exec_module(b)\n"
+                "try:\n b.create_bundle(sys.argv[2],sys.argv[3],'ab'*32)\nexcept b.Refused: print('refused')")
+        r = subprocess.run([sys.executable, "-O", "-B", "-I", "-c", code, str(REPO / "evaluation" / "harness" / "bundle.py"),
+                            str(REPO / "must-not-exist"), S1], capture_output=True, text=True)
+        self.assertEqual(r.stdout.strip(), "refused", r.stderr)
+        self.assertFalse((REPO / "must-not-exist").exists())
 
 
 class Content(unittest.TestCase):
@@ -434,6 +512,15 @@ class CellOrder(unittest.TestCase):
         orders = {tuple(bundle.cell_order(f"x{i}")[0]) for i in range(20)}
         self.assertGreater(len(orders), 10)
         self.assertTrue(any(b[0] != b[1] for b in (bundle.cell_order(f"y{i}") for i in range(10))))
+
+    def test_golden_vector(self):
+        # Pinned: a change to the stream or the shuffle changes every committed order, so it must be deliberate.
+        got = [[f"{f}:{a}" for f, a in blk] for blk in bundle.cell_order("golden-order-seed")]
+        self.assertEqual(got, [
+            ["codex:C", "claude:B", "codex:B", "claude:A", "codex:A", "claude:C"],
+            ["claude:A", "claude:B", "codex:B", "claude:C", "codex:C", "codex:A"],
+            ["claude:C", "claude:B", "codex:A", "codex:C", "codex:B", "claude:A"]])
+        self.assertEqual(bundle.Stream("golden-order-seed", "x").below(10**9), 478019646)
 
     def test_stream_is_deterministic_and_unbiased_enough(self):
         self.assertEqual(bundle.Stream("pin", "t").below(1000), bundle.Stream("pin", "t").below(1000))
