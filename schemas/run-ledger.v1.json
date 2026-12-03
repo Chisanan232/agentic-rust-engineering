@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "run-ledger.v1.json",
   "title": "ARE run ledger (v1)",
-  "description": "Harness event ledger for one cohort (ADR 0009 sections 5 and 6): ordered events stamped with the harness clock, and a header with the host machine class, the load average at start and the Cargo cache state. A ledger records what the harness observed and does nothing else: it holds no score, no hidden-test result and no claim by an agent. The only verdict in it is the frozen mechanical checklist's `checklist_result`, computed from the ledger and process exit status without access to task scores; the closed `reasons` vocabulary leaves no place for a judgment-based exclusion. There is no free-form field. A stop started by the harness (`stop_started_by_harness`) or by the owner (`owner_stop`) is not a human intervention. Each event type has exactly the fields it needs; any other field is rejected. JSON Schema cannot compare events, so these are reader-side rules and never schema errors: `at` values do not decrease along the array (the array order is the event order and an `at` tie is allowed); every `agent_label` names an agent of the cohort's transcript and every `spawn` precedes its agent's other events; `commit` in a `push_to_origin` event is the commit the origin received; a `checklist_result` is expected once, last or after every `agent_exit`; a `harness_invalid` result needs at least one reason and a `harness_valid` result has none (the schema enforces both); a `human_intervention`, an `agent_exit` with a non-zero `exit_code` and `final_report_seen` false, and a `network_failure_signal` each make the frozen checklist report the matching reason; a `rate_limit_signal` ends the run and follows the stop rule of ADR 0009 section 7; `at` is the harness clock and is never compared with agent-reported time. Calendar validity (for example February 30) is not checked here.",
+  "description": "Harness event ledger for one cohort (ADR 0009 sections 5 and 6): ordered events stamped with the harness clock, and a header with the host machine class, the load average at start and the Cargo cache state. A ledger records what the harness observed and does nothing else: it holds no score, no hidden-test result and no claim by an agent. The only verdict in it is the frozen mechanical checklist's `checklist_result`, computed from the ledger and process exit status without access to task scores; the closed `reasons` vocabulary leaves no place for a judgment-based exclusion. There is no free-form field. The ledger records no queue wait, cache hit rate, disk write volume or lock contention: elapsed time derives from the transcript's `started_at` and `ended_at`, cache hit rate and disk write stay `not_measured` (no collector on this host, ADR 0009 section 6), and queue wait and lock contention are carried by the report's collectors, never inferred from this ledger. A numeric resource measure needs at least one sample (`samples` is at least 1); with none, no event is written and the measure is `not_measured` in the report. A stop started by the harness (`stop_started_by_harness`) or by the owner (`owner_stop`) is not a human intervention. Each event type has exactly the fields it needs; any other field is rejected. JSON Schema cannot compare events, so these are reader-side rules and never schema errors: `at` values do not decrease along the array (the array order is the event order and an `at` tie is allowed); every `agent_label` names an agent of the cohort's transcript and every `spawn` precedes its agent's other events; `commit` in a `push_to_origin` event is the commit the origin received; a `checklist_result` is expected once, last or after every `agent_exit`; a `warm` `cache_state` departs from ADR 0009 section 2 (cold at the start of every run) and a reader reports it; a `harness_invalid` result needs at least one reason and a `harness_valid` result has none (the schema enforces both); a `human_intervention`, an `agent_exit` with a non-zero `exit_code` and `final_report_seen` false, and a `network_failure_signal` each make the frozen checklist report the matching reason; a `rate_limit_signal` ends the run, makes the frozen checklist report the `rate_limit` reason and follows the stop rule of ADR 0009 section 7; `at` is the harness clock and is never compared with agent-reported time. Calendar validity (for example February 30) is not checked here.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -17,10 +17,10 @@
       "const": "are.run-ledger/v1"
     },
     "case_id": {
-      "$ref": "#/$defs/label"
+      "$ref": "#/$defs/identifier"
     },
     "cohort_id": {
-      "$ref": "#/$defs/label"
+      "$ref": "#/$defs/token"
     },
     "header": {
       "$ref": "#/$defs/header"
@@ -50,7 +50,7 @@
           "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
         },
         "agent_label": {
-          "$ref": "#/$defs/label"
+          "$ref": "#/$defs/token"
         },
         "exit_code": {
           "type": "integer",
@@ -77,7 +77,7 @@
           "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
         },
         "checklist_version": {
-          "$ref": "#/$defs/label"
+          "$ref": "#/$defs/identifier"
         },
         "result": {
           "enum": [
@@ -98,7 +98,8 @@
               "secret_in_log",
               "human_intervention",
               "abnormal_exit",
-              "network_failure"
+              "network_failure",
+              "rate_limit"
             ]
           }
         }
@@ -339,7 +340,7 @@
       ],
       "properties": {
         "host_machine_class": {
-          "$ref": "#/$defs/label"
+          "$ref": "#/$defs/identifier"
         },
         "load_average_at_start": {
           "type": "number",
@@ -368,7 +369,7 @@
           "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
         },
         "agent_label": {
-          "$ref": "#/$defs/label"
+          "$ref": "#/$defs/token"
         },
         "kind": {
           "enum": [
@@ -380,11 +381,10 @@
         }
       }
     },
-    "label": {
-      "description": "Non-blank identifier with no control character (so no newline or NUL). Identifiers are opaque keys: a reader never opens one as a path or URL.",
+    "identifier": {
+      "description": "Short identifier from a safe class: letters, digits and `._+-`. No `/`, `:`, `@`, space, `=` or control character, so a path, URL, address or `key=value` text is refused. The class cannot refuse a secret that happens to be made of those characters; credentials must never be written to a record. A reader never opens an identifier as a path or URL.",
       "type": "string",
-      "maxLength": 200,
-      "pattern": "^[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]*$(?![\\s\\S])"
+      "pattern": "^[A-Za-z0-9._+-]{1,100}$(?![\\s\\S])"
     },
     "network_failure_signal_event": {
       "additionalProperties": false,
@@ -399,7 +399,7 @@
           "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
         },
         "agent_label": {
-          "$ref": "#/$defs/label"
+          "$ref": "#/$defs/token"
         }
       }
     },
@@ -428,7 +428,7 @@
           "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
         },
         "agent_label": {
-          "$ref": "#/$defs/label"
+          "$ref": "#/$defs/token"
         },
         "commit": {
           "$ref": "#/$defs/commit"
@@ -448,7 +448,7 @@
           "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
         },
         "agent_label": {
-          "$ref": "#/$defs/label"
+          "$ref": "#/$defs/token"
         }
       }
     },
@@ -468,7 +468,7 @@
         },
         "samples": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 1
         },
         "aggregate_peak_rss_bytes": {
           "$ref": "eval-result.v2.json#/$defs/measure"
@@ -491,7 +491,7 @@
           "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
         },
         "agent_label": {
-          "$ref": "#/$defs/label"
+          "$ref": "#/$defs/token"
         }
       }
     },
@@ -514,6 +514,11 @@
           ]
         }
       }
+    },
+    "token": {
+      "description": "Opaque random lowercase token. It carries no arm, family or run information, so a name such as `arm-c-claude-run-1` is refused. The trailing lookahead rejects a final newline.",
+      "type": "string",
+      "pattern": "^[a-z0-9]{6,32}$(?![\\s\\S])"
     },
     "utc_timestamp": {
       "description": "RFC 3339 date-time in UTC with a `Z` suffix and at most nine fractional digits. The pattern checks shape and field ranges, not calendar validity (for example February 30). The final lookahead rejects a trailing newline, so engines that let `$` match before a final newline agree with those that do not.",

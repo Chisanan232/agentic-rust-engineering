@@ -11,18 +11,18 @@
     {
       "at": "2026-12-10T09:00:00Z",
       "type": "spawn",
-      "agent_label": "agent-1"
+      "agent_label": "ag7k2m"
     },
     {
       "at": "2026-12-10T09:00:01Z",
       "type": "human_intervention",
-      "agent_label": "agent-1",
+      "agent_label": "ag7k2m",
       "kind": "restart"
     },
     {
       "at": "2026-12-10T09:00:02Z",
       "type": "network_failure_signal",
-      "agent_label": "agent-1"
+      "agent_label": "ag7k2m"
     },
     {
       "at": "2026-12-10T09:00:03Z",
@@ -40,13 +40,13 @@
     {
       "at": "2026-12-10T09:00:06Z",
       "type": "push_to_origin",
-      "agent_label": "agent-1",
+      "agent_label": "ag7k2m",
       "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     },
     {
       "at": "2026-12-10T09:00:07Z",
       "type": "agent_exit",
-      "agent_label": "agent-1",
+      "agent_label": "ag7k2m",
       "exit_code": 1,
       "final_report_seen": false
     },

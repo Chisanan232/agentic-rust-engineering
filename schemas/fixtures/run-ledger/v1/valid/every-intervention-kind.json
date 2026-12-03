@@ -11,54 +11,54 @@
     {
       "at": "2026-12-10T09:00:00Z",
       "type": "spawn",
-      "agent_label": "agent-1"
+      "agent_label": "ag7k2m"
     },
     {
       "at": "2026-12-10T09:00:00.5Z",
       "type": "spawn",
-      "agent_label": "agent-2"
+      "agent_label": "ag9x4p"
     },
     {
       "at": "2026-12-10T09:20:00Z",
       "type": "push_to_origin",
-      "agent_label": "agent-1",
+      "agent_label": "ag7k2m",
       "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     },
     {
       "at": "2026-12-10T09:30:00Z",
       "type": "push_to_origin",
-      "agent_label": "agent-2",
+      "agent_label": "ag9x4p",
       "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     },
     {
       "at": "2026-12-10T09:30:00Z",
       "type": "human_intervention",
-      "agent_label": "agent-2",
+      "agent_label": "ag9x4p",
       "kind": "approval"
     },
     {
       "at": "2026-12-10T09:31:00Z",
       "type": "human_intervention",
-      "agent_label": "agent-2",
+      "agent_label": "ag9x4p",
       "kind": "restart"
     },
     {
       "at": "2026-12-10T09:32:00Z",
       "type": "human_intervention",
-      "agent_label": "agent-2",
+      "agent_label": "ag9x4p",
       "kind": "repair"
     },
     {
       "at": "2026-12-10T09:40:00Z",
       "type": "agent_exit",
-      "agent_label": "agent-1",
+      "agent_label": "ag7k2m",
       "exit_code": 0,
       "final_report_seen": true
     },
     {
       "at": "2026-12-10T09:41:00Z",
       "type": "agent_exit",
-      "agent_label": "agent-2",
+      "agent_label": "ag9x4p",
       "exit_code": 0,
       "final_report_seen": true
     },

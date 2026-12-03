@@ -2,11 +2,12 @@
   "schema": "are.eval-team-transcript/v1",
   "case_id": "holdout-pair",
   "arm": "C",
+  "evidence_class": "real_agent_run",
   "family": "claude_code",
   "cohort_id": " ",
   "agents": [
     {
-      "agent_label": "agent-1",
+      "agent_label": "ag7k2m",
       "host_family": "claude_code",
       "cli_version": "2.1.0",
       "model_id": "model-example-1",
@@ -38,7 +39,7 @@
       "exit_reason": "completed"
     },
     {
-      "agent_label": "agent-2",
+      "agent_label": "ag9x4p",
       "host_family": "claude_code",
       "cli_version": "2.1.0",
       "model_id": "model-example-1",
@@ -73,5 +74,5 @@
   "integrated_head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "started_at": "2026-12-10T09:00:00Z",
   "ended_at": "2026-12-10T09:42:00Z",
-  "ledger_sha256": "6f5c2cac5db67c41bdf8a421be132b8e51252e2466fc1759605973da6855441f"
+  "ledger_sha256": "6270feab325cff58f5ffcccbf4d13dbae00bd066be4d9766675180d3bb897bde"
 }
