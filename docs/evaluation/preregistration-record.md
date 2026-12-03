@@ -1,0 +1,80 @@
+# Pre-registration record
+
+Status: procedure and open rows only. No run has been made and nothing here authorizes one.
+[ADR 0009](../adr/0009-preregistration-of-the-comparative-experiment.md) stays **draft** until
+every row below is recorded and the record is merged with the ADR marked accepted (ADR 0009
+section 9). A value is recorded here once, before the first run, and is never edited
+afterwards; a later change is a dated entry in the deviation log (ADR 0009 section 10), not an
+edit of a row.
+
+Status words: `PENDING` (not yet recorded), `READY` (recorded, with its evidence), `NOT_RUN`
+(a check that has not been performed). `PENDING` and `NOT_RUN` are not results.
+
+## Rows (ADR 0009 section 9)
+
+| Item | Owner | Status | Procedure | Evidence location |
+|---|---|---|---|---|
+| Enforcing token definition | owner | PENDING | The owner chooses exactly one definition of which token components (input, cache-creation, cache-read, output) count toward the 50,000 cap, the 42,500 stop threshold and the 900,000 total, after reading a worked example of each candidate definition for a two-agent cohort. The owner decision packet (the worked example for a two-agent cohort and the candidate definitions) is itself PENDING: it is described here, not linked, because the owner's tracker is private, and no definition is recorded until the owner has seen it. Never revised after any run. | Decision recorded in this row when made |
+| Arm B skill, commit and license | owner (agent proposes candidates) | PENDING | Candidates are existing, conventional, public Rust agent skills. None is chosen or fetched here. Selection criteria: (1) a permissive license that allows use and quoting; (2) a single commit that can be pinned by full SHA; (3) conventional Rust engineering guidance, not a tool for one framework or product; (4) its scripts, if any, make no network call; (5) small enough to load in full under the 50,000-token cap without crowding out the task. The agent lists candidates against these criteria; the owner picks. Record name, source, full SHA, license identifier. | Decision recorded in this row when made |
+| Frozen ARE commit | agent | PENDING until the freeze | Record the full 40-character SHA. Freeze means no edit to `skills/`, to any reference it loads, or to any script that ships, from the moment the bundle drafting starts to the end of the experiment. Verify with `git diff --stat <sha> HEAD -- skills/ .claude-plugin/ plugin.json` printing nothing. | This row, plus the sealed score record |
+| Held-out bundle SHA-256 and canary | agent | PENDING | The recorded bundle hash is the cohort scorer's tree hash: SHA-256 over `relative-path`, newline, file SHA-256, newline for every regular file of the bundle, in the order of `sorted(Path.rglob("*"))`. It is the value `python3 evaluation/harness/bundle.py create` prints, and the value `score_cohort.tree_hash(bundle)` returns; there is one definition and no stored manifest (`bundle.py manifest DIR` prints per-file hashes on demand). Creation: (1) draw a bundle seed of at least 128 bits and a canary (64 lowercase hex digits) into two files of mode 0600 (or pass one of them on standard input; the generator refuses both on standard input), never on the command line; (2) the order seed is committed separately in the seed row and the bundle seed is never committed and must differ from it (`--order-seed` names it; the generator refuses equality); (3) run `bundle.py create --out <directory outside any git working tree> --seed-file <file> --canary-file <file>`, which prints only the bundle hash and the SHA-256 of the canary; (4) record those two hashes here. This repository never records the canary, the bundle seed or the bundle. The canary-bearing files stay under `hidden/`, `oracle.json` and `canary.txt` of the bundle. | This row |
+| Random seed (cell order) | agent | PENDING | Generated once, with `os.urandom`, by the agent that runs the launch, and committed in this row before the pilot. The order of the six cells (two families by three arms) in each of three blocks is derived from it by `cell_order` in `evaluation/harness/bundle.py` (Fisher-Yates per block, keyed only by the seed and the block number). `bundle.py order --seed <seed>` prints the full order. Replacement runs are appended after their block per ADR 0009 section 7 and are not part of the function. | This row; function and its tests in the repository |
+| Pinned agent versions, models and settings (both families) | agent records, owner confirms | PENDING | Pin each family's CLI version, model identifier, tool list, skill list, no MCP servers, no instruction files, and effective configuration reported at start. Versions observed on the build host on 2026-12-03, only by running the version flags: Claude Code `2.1.328`, Codex CLI `0.170.0`. These are observations, not pins: they are re-observed and recorded again at freeze. Models and settings are PENDING. | This row |
+| Prompt text and report schema hashes | agent | PENDING | Hash the final prompt text and the final-report schema with `python3 evaluation/harness/bundle.py hash <file> ...`; record the SHA-256 values. Prompts and the schema are identical across arms except for the skill itself. | This row |
+| Scoring script version | agent | PENDING until the scoring script is merged and frozen | The frozen set is `score_cohort.py` and `score_wiring.py`, plus the stale-evidence collector whose output `score_cohort.py` reads with `--evidence-uses`; the collector is part of the frozen set, not an optional extra. Record the repository commit that holds the set, the SHA-256 of each file, and the version `score_cohort.py version` prints. PENDING until the scoring script is merged; it is not yet. | This row |
+| Frozen mechanical checklist version | agent | PENDING until the freeze | The checklist script is merged (version label `checklist-1`). Its frozen identity is the SHA-256 of the file at the checklist's recorded commit, printed by `python3 evaluation/harness/checklist.py version` together with the version label; record the full commit id with it, taken from the committed bytes. Any edit to the file changes the hash, including a version bump, a whitelist change or a comment, so an edit after the freeze is a deviation. The checklist freezes at its own recorded commit: the ARE freeze diff in the frozen-commit row covers `skills/`, `.claude-plugin/` and `plugin.json`, not `evaluation/harness/`, so the harness files are frozen by their recorded hashes, not by that diff. The value is PENDING until the freeze: a value printed now is an observation of the current file, not the recorded one. The hash covers the script only; the launcher input contract below is part of what the recorded version means. | This row |
+| Codex measurability probe result | owner approves budget; agent runs | NOT_RUN | The probe must show that Codex usage is measurable under the enforcing token definition before the pilot (ADR 0009 section 7). It runs one trivial prompt per component question: does each Codex call report input, cache-creation, cache-read and output tokens, and can the harness read them from its own stream without parsing prose? It records, per call, which components were present and which were absent. The probe spends tokens, so its budget needs the owner's approval first; whether the probe's tokens count toward the 900,000 is an owner decision, not a rule of ADR 0009. If a component is absent the result is `NOT_MEASURABLE` for it, never zero. Fallback (ADR 0009 section 7): if Codex usage is not measurable under the enforcing definition, Codex runs happen only if the owner approves a different cap such as time only; the unmeasured metrics are reported as unsupported, never as zero; and the unmeasured run counts toward the total at its stopped estimate. | This row |
+
+## Checklist input contract and launcher attestations
+
+The checklist decides harness validity from files the launcher must supply (its own header is the
+authority; this is a summary for the launch record). For each cohort: the run ledger and team
+transcript with an `agent_exit` event per agent; both agents' raw event streams, byte for byte; the
+canary file; the produced-files list and the produced files themselves; a collected file access
+log with the run directory, the toolchain roots and at least one access per agent; an environment
+report of variable names only, never values; and each agent's effective configuration with the pinned
+configuration. A missing, uncollected or empty input makes the cohort `unverifiable` when no invalid reason is found (a cohort with an invalid reason stays `harness_invalid`), which is a finding
+and is never published as valid and never recorded in the ledger. A secret-shaped string in a log is
+`stop`, not a normal invalid run.
+
+One item is attested by the launcher because the checklist cannot see it, and the checklist reports it
+as `attested_by_launcher` in every result: a separate home per arm that holds credentials only in the
+way the host's login stores them. The launcher states it in the launch record for each cohort; the
+checklist's file-access rule covers only access outside the run directory and the toolchain roots.
+Residual risk, from the checklist's own header: a whitelisted ADR path is checked by path only, so an
+agent that writes the canary into a file at exactly that path is not seen.
+
+## Open items
+
+These are known gaps. They are recorded, not solved by code.
+
+1. **Bundle authorship.** The bundle generator renames the development workspace and changes its
+   constants, so the held-out workspace and the development workspace share a shape: the same
+   crate graph and the same kinds of task. Renaming keeps the development workspace from being
+   copied; it does not hide the shape. ADR 0009 section 5 also requires that the bundle author
+   made no change to ARE from the start of bundle drafting. A real experiment needs the author of
+   the bundle to be as different as possible from the author of ARE. Nothing in `bundle.py` can
+   enforce that. It is a process control, and the owner decides who authors the bundle and the
+   two task texts before any run.
+2. **Bundle seed and canary are private.** The bundle seed drives the renaming and the hidden
+   tests; anyone who holds it and the generator can rebuild the visible workspace and the hidden
+   tests. It is never committed. The canary is drawn from `os.urandom` and is not derived from a
+   seed, so a bundle is reproducible from its seed only when the canary is also fixed. The
+   canary check in the mechanical checklist relies on the canary staying out of this repository.
+3. **Compilation of the generated workspace** is checked by an opt-in test, not by default. The
+   result of a run of that test is recorded with the bundle hash, or the row says `NOT_RUN`.
+4. **Token cap tightness.** The 50,000-token aggregate cap (stop at 42,500) covers both agents of
+   a cohort and may be too tight for two agents; this is unknown until the pilot. The cap and the
+   enforcing definition are frozen before the pilot, and changing either afterwards makes earlier
+   runs non-counting (ADR 0009 section 7), with a rerun needing a new owner decision on budget. The
+   ADR's only slack is the stop at 85% (about 135,000 tokens over eighteen runs, about three
+   replacements, ADR section 7), and the experiment stops and reports if four or more of the six
+   pilot cohorts hit a cap without integrating either task. A result of "too tight" is reported as
+   such, not worked around.
+5. **Residual risks of a shared host** are those stated in ADR 0009 section 5: agents run as the
+   owner's user and isolation relies on detection, not prevention.
+
+## Deviation log
+
+The log is section 10 of the ADR. It is empty. This record has no log of its own; a deviation is
+added to the ADR with its date, reason and the earlier runs it affects.
