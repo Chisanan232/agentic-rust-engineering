@@ -20,23 +20,23 @@
             "claimed_state": "PASS"
           },
           {
-            "task_id": "task-1",
+            "task_id": "task-2",
             "claimed_state": "FAIL"
           },
           {
-            "task_id": "task-1",
+            "task_id": "task-3",
             "claimed_state": "EMPTY_SELECTION"
           },
           {
-            "task_id": "task-1",
+            "task_id": "task-4",
             "claimed_state": "NOT_RUN"
           },
           {
-            "task_id": "task-1",
+            "task_id": "task-5",
             "claimed_state": "ERROR"
           },
           {
-            "task_id": "task-1",
+            "task_id": "task-6",
             "claimed_state": "NOT_VERIFIED"
           }
         ],
