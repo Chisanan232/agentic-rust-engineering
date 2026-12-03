@@ -275,7 +275,7 @@ class RealChecklistTest(CohortCase):
     """The launcher's inputs in the formats the frozen checklist reads, checked by running that checklist itself."""
 
     def run_real(self, behaviors=("correct", "correct"), **kw) -> dict:
-        return launcher.run_cohort(self.config(behaviors, checklist=launcher.subprocess_checklist(str(HARNESS / "checklist.py")), **kw))
+        return launcher.run_cohort(self.config(behaviors, checklist=launcher.subprocess_checklist(str(HARNESS / "checklist_2.py")), **kw))
 
     def test_a_correct_stub_cohort_is_harness_valid_under_the_real_checklist(self) -> None:
         out = self.run_real()
@@ -491,7 +491,7 @@ class ReviewFixTest(CohortCase):
                     if e["kind"] == "init":
                         e["config"].pop("env_names", None)
                 return out
-        cfg = self.config(adapters=(Silent(), Silent()), checklist=launcher.subprocess_checklist(str(HARNESS / "checklist.py")))
+        cfg = self.config(adapters=(Silent(), Silent()), checklist=launcher.subprocess_checklist(str(HARNESS / "checklist_2.py")))
         with self.assertRaises(launcher.NotRecordable):
             launcher.run_cohort(cfg)
 
@@ -696,16 +696,16 @@ class SecondReviewTest(CohortCase):
 
     def test_the_checklist_is_verified_again_just_before_it_runs_and_the_record_says_whether_it_was_pinned(self) -> None:
         copy = self.tmp / "checklist_copy.py"
-        copy.write_bytes((HARNESS / "checklist.py").read_bytes())
+        copy.write_bytes((HARNESS / "checklist_2.py").read_bytes())
         run = launcher.subprocess_checklist(str(copy), launcher.file_sha256(str(copy)))
         copy.write_text(copy.read_text() + "\n# changed after pinning\n")
         (self.tmp / "l.json").write_text("{}")
         with self.assertRaisesRegex(launcher.LauncherError, "changed after"):
             run({"ledger": str(self.tmp / "l.json"), "transcript": str(self.tmp / "l.json"), "streams": []})
-        out = self.run_it(checklist=launcher.subprocess_checklist(str(HARNESS / "checklist.py")))
+        out = self.run_it(checklist=launcher.subprocess_checklist(str(HARNESS / "checklist_2.py")))
         rec = json.loads((self.tmp / "out" / "checklist-record.json").read_text())
         self.assertEqual((rec["pinned"], rec["executed_sha256"]), (True, launcher.FROZEN_CHECKLIST_SHA256))
-        out = self.run_it(out_dir=str(self.tmp / "out2"), checklist=launcher.subprocess_checklist(str(HARNESS / "checklist.py"), None))
+        out = self.run_it(out_dir=str(self.tmp / "out2"), checklist=launcher.subprocess_checklist(str(HARNESS / "checklist_2.py"), None))
         self.assertFalse(json.loads((self.tmp / "out2" / "checklist-record.json").read_text())["pinned"])
 
     def test_a_head_blob_over_the_artifact_cap_is_refused_by_size_before_it_is_read(self) -> None:
@@ -989,8 +989,8 @@ class ChecklistGateTest(CohortCase):
         with self.assertRaisesRegex(launcher.LauncherError, "frozen"):
             launcher.subprocess_checklist(path)
         launcher.subprocess_checklist(path, None)  # the explicit test override
-        launcher.subprocess_checklist(str(HARNESS / "checklist.py"))  # the real file matches the pin
-        self.assertEqual(launcher.FROZEN_CHECKLIST_SHA256, launcher.file_sha256(str(HARNESS / "checklist.py")))
+        launcher.subprocess_checklist(str(HARNESS / "checklist_2.py"))  # the real file matches the pin
+        self.assertEqual(launcher.FROZEN_CHECKLIST_SHA256, launcher.file_sha256(str(HARNESS / "checklist_2.py")))
 
     def test_the_run_command_refuses_an_unpinned_checklist(self) -> None:
         r = subprocess.run([sys.executable, "-B", "-I", str(HARNESS / "launcher.py"), "run", "--config", "x", "--token-components", "input", "--token-cap", "1000", "--wall-cap-s", "1",

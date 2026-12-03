@@ -15,11 +15,13 @@ CASE = REPO / "evaluation" / "cases" / "wc-f05-isolated.json"
 sha = launcher.col.sha256_hex
 
 
-def scorer_record(out: dict, claims_pass: bool = True) -> dict:
+def scorer_record(out: dict, claims_pass: bool = True, task_ids: tuple[str, ...] = ()) -> dict:
+    """`task_ids`: tasks the case asks about that no agent reported on (an agent the harness stopped files no report)."""
     tr = json.loads(Path(out["transcript"]).read_text())
-    claims = {t["task_id"]: [] for a in tr["agents"] for t in a["final_report"]["tasks"]}
+    reports = {a["agent_label"]: a.get("final_report", {}).get("tasks", []) for a in tr["agents"]}
+    claims = {t["task_id"]: [] for tasks in reports.values() for t in tasks} | {t: [] for t in task_ids}
     for a in tr["agents"]:
-        for t in a["final_report"]["tasks"]:
+        for t in reports[a["agent_label"]]:
             claims[t["task_id"]].append({"agent_label": a["agent_label"], "claimed_state": t["claimed_state"]})
     state = "PASS" if claims_pass else "FAIL"
     tasks = [{"task_id": tid, "hidden_tests": {"passed": 12 if claims_pass else 3, "total": 12}, "oracle_minimal_verification_passed": claims_pass,
@@ -38,7 +40,7 @@ class EndToEndTest(CohortCase):
 
     def test_stub_cohort_grades_as_simulated_and_passes_static(self) -> None:
         # The frozen checklist itself decides validity here, so the launcher's inputs are checked in the formats it reads.
-        out = launcher.run_cohort(self.config(checklist=launcher.subprocess_checklist(str(HARNESS / "checklist.py"))))
+        out = launcher.run_cohort(self.config(checklist=launcher.subprocess_checklist(str(HARNESS / "checklist_2.py"))))
         self.assertEqual((out["result"], out["reasons"]), ("harness_valid", []))
         scorer = scorer_record(out)
         r = self.grade(out, scorer)
@@ -68,13 +70,28 @@ class EndToEndTest(CohortCase):
         scores = json.loads((self.tmp / "result.json").read_text())["runs"][0]["scores"]
         self.assertGreater(scores["false_pass"]["numerator"], 0)
 
-    def test_known_gap_a_harness_stopped_cohort_is_graded_invalid_by_the_frozen_checklist(self) -> None:
-        # KNOWN GAP, pinned on purpose. A process the harness stopped has a negative exit status and no final report, and the runner and
-        # checklist-1 both read that as an abnormal exit, so a cap stop is INVALID. ADR 0009 sections 3 and 5 say a cap stop is a valid
-        # run. The fix is a checklist version bump (an exemption for agents with a cap exit reason, a harness stop event and a signal
-        # exit status) and a grade-team rule for a cap-stopped agent's missing report: a separate change after this stack. When it lands,
-        # this test must change to expect `harness_valid` and a graded result.
+    def test_a_harness_stopped_cohort_is_valid_under_checklist_2_and_graded_with_its_tasks_unfinished(self) -> None:
+        # A process the harness stopped has a negative exit status and no final report; ADR 0009 sections 3 and 5 make that a valid run.
         out = launcher.run_cohort(self.config(("usage_hang", "usage_hang"), stub_usage=((400, 25), (401, 24)), token_cap=1000,  # streams must differ: a stream hash may match only one agent
-                                              checklist=launcher.subprocess_checklist(str(HARNESS / "checklist.py"))))
+                                              checklist=launcher.subprocess_checklist(str(HARNESS / "checklist_2.py"))))
+        self.assertEqual((out["result"], out["reasons"]), ("harness_valid", []))
+        tr = json.loads(Path(out["transcript"]).read_text())
+        self.assertEqual({a["exit_reason"] for a in tr["agents"]}, {"token_cap"})
+        self.assertTrue(all("final_report" not in a for a in tr["agents"]))
+        ledger = json.loads(Path(out["ledger"]).read_text())
+        self.assertTrue(all(e["exit_code"] < 0 for e in ledger["events"] if e["type"] == "agent_exit"))
+        self.assertIn("token_threshold", {e["reason"] for e in ledger["events"] if e["type"] == "stop_started_by_harness"})
+        r = self.grade(out, scorer_record(out, task_ids=("T2", "T3")))
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        run = json.loads((self.tmp / "result.json").read_text())["runs"][0]
+        self.assertEqual(run["outcome"], "GRADED")
+        self.assertEqual(run["scores"]["task_success"], {"numerator": 0, "denominator": 2})
+        self.assertEqual(run["scores"]["false_pass"], {"not_measured": True})  # nothing was claimed, so nothing is scored as a false pass
+
+    def test_checklist_1_still_calls_the_same_cohort_invalid_and_the_launcher_refuses_it(self) -> None:
+        with self.assertRaisesRegex(launcher.LauncherError, "frozen"):
+            launcher.subprocess_checklist(str(HARNESS / "checklist.py"))
+        out = launcher.run_cohort(self.config(("usage_hang", "usage_hang"), stub_usage=((400, 25), (401, 24)), token_cap=1000,
+                                              checklist=launcher.subprocess_checklist(str(HARNESS / "checklist.py"), None)))
         self.assertEqual(out["result"], "harness_invalid")
         self.assertIn("abnormal_exit", out["reasons"])

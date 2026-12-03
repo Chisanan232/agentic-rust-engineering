@@ -127,7 +127,7 @@ def reserved(rel: str) -> bool:
 JOIN_S = 5.0  # how long a stream reader thread is waited for after its agent's process group is gone
 HOOK_WAIT_TRIES = 200
 HOOK_WAIT_S = 0.05
-FROZEN_CHECKLIST_SHA256 = "db458819c0063f76eff96b317afe9671f33b806e56608ca9ae32ba1f1c37e5d2"  # checklist-1, ADR 0009 section 9
+FROZEN_CHECKLIST_SHA256 = "8bd1528e23c7ef20ce183b66a6d659109967121fb2cc3973798ce8f404437312"  # checklist-2 (`checklist_2.py`), ADR 0009 section 9; checklist-1 stays frozen but is no longer accepted
 # Names the macOS runtime adds to every process at exec, outside the launcher's control; they carry a locale code, not a credential.
 OS_INJECTED_NAMES = ("__CF_USER_TEXT_ENCODING",)
 
@@ -924,7 +924,7 @@ def file_sha256(path: str) -> str:
 def subprocess_checklist(checklist_py: str, expected_sha256: str | None = FROZEN_CHECKLIST_SHA256) -> Callable[[dict], dict]:
     """Run the frozen checklist as a separate process.
 
-    The script's SHA-256 must equal `expected_sha256` (the frozen checklist-1), else nothing runs; passing `None` is an explicit
+    The script's SHA-256 must equal `expected_sha256` (the frozen checklist-2), else nothing runs; passing `None` is an explicit
     test-only override. The verdict is cross-checked against the exit status (0, 1, 3, 4 mean valid, invalid, stop, unverifiable):
     a disagreement or a malformed answer is reported as `unverifiable`, never as a pass.
     """
