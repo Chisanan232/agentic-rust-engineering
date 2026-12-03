@@ -1,0 +1,59 @@
+# Integrated acceptance report
+
+Verdict: **NOT_VERIFIED, not release-ready.** The engineering parts that can be built and
+checked without running an agent are in place and verified. No agent has run on any case,
+so no claim that ARE improves agent work is supported, and several planned capabilities
+(ADR 0007 section 2) are not shipped. Release, tag and publication need separate
+owner approval and are not requested here.
+
+Evidence base: `main` at `190448f613b96736b18d60dbac81ba43ee163e8c` (merge of the staged-receipts
+change). Its tree equals the tree tested at `188adfeaa602097ba3c1a76e4897ac74402dbac2`
+(`git diff 188adfe 190448f` is empty). This report's own commit changes docs and one test
+and is checked by the commands in the last section.
+
+Status words follow the repository convention: PASS, FAIL, BLOCKED, NOT_RUN, DEFERRED,
+NOT_VERIFIED. A local run is never reported as hosted CI.
+
+## Checklist
+
+| # | Criterion | Status | Evidence | Gap |
+|---|---|---|---|---|
+| 1 | ADR 0007 merged; capability map has owners | PARTIAL: ADR PASS; owners named PASS; four owners NOT shipped | `docs/adr/0007-agentic-performance-engineering.md` section 2 | Not shipped: discovery utility, `rust-performance` entrypoint and its compiler/runtime references, adaptive verification planning, trade-off framework. The table marks each. |
+| 2 | Evidence and handoff schemas and applicability checks merged and tested | PASS | 14 schemas under `schemas/` (build and verification receipt, task claim, handoff, checkpoint, invalidation, benchmark, review findings, eval case and result v1/v2, workspace case, common) each with valid and invalid fixtures; `evidence_applicability.py` with its test module; full suite 580 tests OK | Schemas are checked by a keyword-subset validator in this repository, not a full JSON Schema implementation. |
+| 3 | Multi-agent build patterns merged, shared target not assumed safe | PASS (content), NOT_RUN (effect) | Six patterns under `skills/rust-engineering/references/patterns/`: reuse another agent's result, deduplicate a build, restore cached artifacts, keep queue order, admit a heavy build, choose target sharing from measurement; `check_patterns.py` PASS | No measurement shows an agent behaves better with them. |
+| 4 | Synthetic multi-crate workspace vertical slice with an A/B/C runbook; each result labelled; real-agent result only if executed | PASS (slice), NOT_RUN (agents) | `evaluation/workspaces/multi-crate` (6 crates, oracle, staged receipts); `docs/evaluation/arms-runbook.md`; cargo test of the workspace passed once through the resource queue (no agent involved); every matrix result is NOT_RUN | No `real_agent_run` exists: `evaluation/results` and `evaluation/transcripts` are empty. Needs an owner-authorized run. |
+| 5 | Stale, incomplete and invalid cross-agent evidence cases scored; an unsupported PASS never accepted | PARTIAL | Oracle entries E1-E7 replayed through the applicability tool (APPLICABLE, STALE, INCOMPLETE derived); tool tests show it never prints APPLICABLE without a read verification receipt and rejects an empty test selection; cases `wc-f07-*`, `wc-f08-*`, `wc-f09-neg` | "Scored" means graded agent output: NOT_RUN. No oracle entry yields INVALID (covered only by tool unit tests). Family 9 is one agent judging staged receipts, not a live two-agent sequence. |
+| 6 | System-level metrics reported with measured or unsupported marking; no-change decision cases present | PARTIAL | `docs/evaluation/system-metrics.md`; `eval-result.v2` records 13 metrics with a `not_measured` marker and allows `measured` only for a real run; `wc-f13-pos` (no-change judgment) | Every metric is unmeasured. Only one no-change case exists and its oracle is a reviewed judgment, not derived. |
+| 7 | Utilities optional, work without tracker, scheduler, provider or framework; local fallbacks tested | PASS (static), NOT_VERIFIED (behavior without tools) | `scripts/tests/test_utilities_are_optional.py` (every shipped script imports only the standard library and no network module); runner test that it never uses the network; `SKILL.md` section "Without optional tools" | No test exercises the skill with Python or cargo missing; that guidance is unverified text. |
+
+## Case families
+
+Thirteen families are tracked in [coverage-matrix.md](coverage-matrix.md). Cases with an oracle
+exist for 11 (1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 13). Families 3 (generic code bloat) and 12
+(hardware-aware decisions) are planned and have no oracle: their correct answer is a measured
+trade-off. Every family's result is NOT_RUN; the highest evidence class reached is `static`.
+Cargo-behavior answers (families 1 negative, 2 negative, 6) are labelled `cargo_assumption`
+or NOT_VERIFIED and never PASS statically.
+
+## What would change the verdict
+
+1. An owner-authorized `real_agent_run` per arm, graded with at least the case's minimum
+   repetitions, through the runbook, with the transcript stored. Until then, items 4 to 6
+   cannot exceed NOT_RUN.
+2. Shipping or explicitly deferring the unshipped owners in item 1, with the ADR table updated.
+3. A decision on the publication items (licence, history content, repository visibility)
+   that belong to the owner and are not engineering checks.
+
+## Reproduction
+
+From a clean checkout at the evidence commit:
+
+```
+python3 -B -I -m unittest discover -s scripts/tests      # 580 tests at 188adfe, OK
+python3 -B -I evaluation/runner/are_eval.py static        # PASS
+python3 -B -I scripts/check_schemas.py                    # PASS
+python3 -B -I scripts/check_hygiene.py                    # PASS
+```
+
+Hosted CI for this repository is a single hygiene workflow; it passed on the change that
+produced the evidence commit. It covers hygiene only and is not test coverage.
