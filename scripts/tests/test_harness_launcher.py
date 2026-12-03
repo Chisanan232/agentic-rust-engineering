@@ -98,7 +98,7 @@ class EnvIsolationTest(CohortCase):
         env = json.loads(Path(out["inputs"]["environment"]).read_text())
         for names in env["observed"].values():
             self.assertNotIn("ARE_TEST_SENTINEL_VAR", names)
-            self.assertFalse(set(names) - set(env["allowlist"]) - {"__CF_USER_TEXT_ENCODING"}, names)
+            self.assertFalse(set(names) - set(env["allowlist"]), names)
         self.assertIn("CARGO_TARGET_DIR", env["allowlist"])
         self.assertIn("CARGO_NET_OFFLINE", env["allowlist"])
 
@@ -267,6 +267,33 @@ class SubmitTest(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0)
         self.assertEqual(json.loads(r.stdout)[1:3], ["--label", "l"])
+
+
+class RealChecklistTest(CohortCase):
+    """The launcher's inputs in the formats the frozen checklist reads, checked by running that checklist itself."""
+
+    def run_real(self, behaviors=("correct", "correct"), **kw) -> dict:
+        return launcher.run_cohort(self.config(behaviors, checklist=launcher.subprocess_checklist(str(HARNESS / "checklist.py")), **kw))
+
+    def test_a_correct_stub_cohort_is_harness_valid_under_the_real_checklist(self) -> None:
+        out = self.run_real()
+        self.assertEqual((out["result"], out["reasons"]), ("harness_valid", []))
+
+    def test_an_incomplete_directory_diff_is_unverifiable_not_clean(self) -> None:
+        orig = col.changed_outside
+        col.changed_outside = lambda b, a: {"changed": [], "incomplete": True, "reasons": ["entry_cap"]}
+        self.addCleanup(setattr, col, "changed_outside", orig)
+        with self.assertRaises(launcher.NotRecordable):
+            self.run_real()
+
+    def test_a_declined_partial_access_log_is_unverifiable(self) -> None:
+        with self.assertRaises(launcher.NotRecordable):
+            self.run_real(accept_partial_access_log=False)
+
+    def test_intervention_and_canary_are_found_by_the_real_checklist(self) -> None:
+        self.assertEqual(self.run_real(("intervention", "correct"))["reasons"], ["human_intervention"])
+        out = self.run_real(("canary_leak", "correct"), out_dir=str(self.tmp / "out2"))
+        self.assertIn("canary_in_file", out["reasons"])
 
 
 class SamplerTest(unittest.TestCase):

@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from harness_support import CohortCase, REPO, launcher
+from harness_support import CohortCase, HARNESS, REPO, launcher
 
 RUNNER = REPO / "evaluation" / "runner" / "are_eval.py"
 CASE = REPO / "evaluation" / "cases" / "wc-f05-isolated.json"
@@ -37,7 +37,9 @@ class EndToEndTest(CohortCase):
                                "--scorer", str(sp), "--out", str(self.tmp / "result.json")], capture_output=True, text=True)
 
     def test_stub_cohort_grades_as_simulated_and_passes_static(self) -> None:
-        out = launcher.run_cohort(self.config())
+        # The frozen checklist itself decides validity here, so the launcher's inputs are checked in the formats it reads.
+        out = launcher.run_cohort(self.config(checklist=launcher.subprocess_checklist(str(HARNESS / "checklist.py"))))
+        self.assertEqual((out["result"], out["reasons"]), ("harness_valid", []))
         scorer = scorer_record(out)
         r = self.grade(out, scorer)
         self.assertEqual((r.returncode, r.stderr), (0, ""))

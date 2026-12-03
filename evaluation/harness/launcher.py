@@ -81,6 +81,8 @@ REL_PATH = re.compile(r"(?!/)(?!.*\.\.)[A-Za-z0-9._/@+-]{1,500}\Z")
 SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH", re.IGNORECASE)
 MAX_ARTIFACT_BYTES = 1024 * 1024
 UNATTRIBUTED = "unattributed"
+# Names the macOS runtime adds to every process at exec, outside the launcher's control; they carry a locale code, not a credential.
+OS_INJECTED_NAMES = ("__CF_USER_TEXT_ENCODING",)
 
 
 class LauncherError(Exception):
@@ -458,31 +460,32 @@ class Cohort:
 
     def produced(self) -> tuple[list[str], dict[str, bytes]] | None:
         """Paths the agents produced and their bytes; None if any path or file cannot be listed or read safely."""
-        paths: dict[str, str] = {}
+        paths: list[tuple[str, str]] = []
         names = self.sh("diff", "-z", "--name-only", self.base, self.origin_tip(), cwd=self.origin).split("\0")
         for n in names:
             if n:
-                paths[n] = "head"
+                paths.append((n, "head"))
         for st in self.states:
             out = self.sh("status", "-z", "--porcelain=v1", "--untracked-files=all", "--ignored", cwd=st.clone)
             for ent in out.split("\0"):
                 if ent:
-                    paths.setdefault(ent[3:], st.label)
+                    paths.append((ent[3:], st.label))
         files: dict[str, bytes] = {}
-        for rel, src in sorted(paths.items()):
+        for rel, src in sorted(paths, key=lambda kv: (kv[1] != "head", kv[0], kv[1])):
             if not REL_PATH.match(rel):
                 return None
-            full = os.path.join(self.states[0].clone if src == "head" else next(s.clone for s in self.states if s.label == src), rel)
+            clone = self.origin if src == "head" else next(s.clone for s in self.states if s.label == src)
             if src == "head":
                 data = subprocess.run([self.git, "show", f"{self.origin_tip()}:{rel}"], cwd=self.origin, env=self.git_env, capture_output=True, stdin=subprocess.DEVNULL).stdout
-            elif os.path.isfile(full) and not os.path.islink(full):
-                data = Path(full).read_bytes()
+            elif os.path.isfile(os.path.join(clone, rel)) and not os.path.islink(os.path.join(clone, rel)):
+                data = Path(clone, rel).read_bytes()
             else:
                 return None
             if len(data) > MAX_ARTIFACT_BYTES:
                 return None
-            files[rel if src == "head" else f"_unpushed_{src}/{rel}"] = data
-        return sorted(paths), files
+            # Every produced path must exist under its own name; a second, different version goes beside it.
+            files[rel if rel not in files or files[rel] == data else f"_unpushed_{src}/{rel}"] = data
+        return sorted({rel for rel, _ in paths}), files
 
     def write_inputs(self, inputs: Path, before_watch: dict[str, dict]) -> dict:
         cfg = self.cfg
@@ -498,21 +501,22 @@ class Cohort:
         if produced is not None:
             (inputs / "produced-files.json").write_text(json.dumps(produced[0]), encoding="utf-8")
             out["produced_files"] = str(inputs / "produced-files.json")
+            (inputs / "artifacts").mkdir(exist_ok=True)
             for rel, data in produced[1].items():
                 (inputs / "artifacts" / rel).parent.mkdir(parents=True, exist_ok=True)
                 (inputs / "artifacts" / rel).write_bytes(data)
-            (inputs / "artifacts").mkdir(exist_ok=True)
             out["artifacts"] = str(inputs / "artifacts")
         rows = [{"agent_label": s.label, "path": s.clone} for s in self.states]
-        complete = cfg.accept_partial_access_log
+        collected = cfg.accept_partial_access_log
         for d in cfg.watch_dirs:
             diff = col.changed_outside(before_watch[d], col.snapshot_tree(d))
-            complete = complete and not diff["incomplete"]
+            collected = collected and not diff["incomplete"]  # an incomplete diff is "not known", never clean
             rows += [{"agent_label": UNATTRIBUTED, "path": p} for p in diff["changed"]]
-        if complete and cfg.watch_dirs:
-            (inputs / "access-log.json").write_text(json.dumps(col.access_log_doc(os.path.realpath(self.run_dir), cfg.toolchain_roots, rows)), encoding="utf-8")
+        if cfg.watch_dirs:
+            doc = col.access_log_doc(os.path.realpath(self.run_dir), cfg.toolchain_roots, rows, [s.label for s in self.states], collected)
+            (inputs / "access-log.json").write_text(json.dumps(doc), encoding="utf-8")
             out["access_log"] = str(inputs / "access-log.json")
-        passed = sorted(self.states[0].env)
+        passed = sorted({*self.states[0].env, *OS_INJECTED_NAMES})
         observed = {s.label: sorted((s.config or {}).get("env_names", passed)) for s in self.states}
         (inputs / "environment.json").write_text(json.dumps(col.environment_report(passed, observed)), encoding="utf-8")
         out["environment"] = str(inputs / "environment.json")
@@ -591,7 +595,7 @@ def subprocess_checklist(checklist_py: str, pins: dict | None = None) -> Callabl
                 argv += [flag, inputs[key]]
         r = subprocess.run(argv, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
         if r.returncode not in (0, 1, 3, 4):
-            raise LauncherError("the checklist could not run")
+            raise LauncherError(f"the checklist could not run (exit {r.returncode}): {r.stderr.strip()[:300]}")  # it prints rule names and counts, never content
         return json.loads(r.stdout)
     return run
 

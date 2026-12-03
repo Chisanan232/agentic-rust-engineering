@@ -34,6 +34,8 @@ def fake_checklist(inputs: dict) -> dict:
         if e["type"] == "agent_exit" and e["exit_code"] != 0 and not e["final_report_seen"]:
             reasons.add("abnormal_exit")
     missing = [k for k in ("access_log", "environment", "effective_config", "produced_files", "artifacts", "canary_file") if k not in inputs]
+    if "access_log" in inputs and not json.loads(Path(inputs["access_log"]).read_text())["collected"]:
+        missing.append("access_log_not_collected")
     if missing and not reasons:
         return {"result": "unverifiable", "not_checkable": missing, "ledger_event": None}
     result = "harness_invalid" if reasons else "harness_valid"
@@ -60,7 +62,7 @@ class CohortCase(unittest.TestCase):
             case_id="wc-f05-isolated", arm="C", adapters=(launcher.ada.StubAgent(), launcher.ada.StubAgent()), behaviors=behaviors,
             workspace_dir=str(WORKSPACE), run_root=str(self.tmp / "runs"), out_dir=str(self.tmp / "out"), eval_home=str(self.tmp / "home"),
             token_definition=launcher.TokenDefinition(["input", "output"]), token_cap=50000, wall_cap_s=60, checklist=fake_checklist,
-            pinned_config={"model_id": "stub-model", "tools": ["Bash", "Edit"], "skills": []}, toolchain_roots=["/usr"],
+            pinned_config={"model_id": "stub-model", "tools": ["Bash", "Edit"], "skills": []}, toolchain_roots=["/usr/bin"],
             accept_partial_access_log=True, canary_file=str(self.tmp / "canary.txt"), watch_dirs=[str(self.tmp / "watch")],
             host_machine_class="stub-host", grace_s=2.0, sample_s=0.05, sampler=fake_sampler)
         values.update(kw)
