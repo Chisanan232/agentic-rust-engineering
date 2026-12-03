@@ -47,7 +47,9 @@ Machine-checked line shapes:
   kinds. A line may end with `{fields: a, b}` declaring the field names it makes
   available to Verification conditions.
 - Verification: `- <condition> -> <STATE>` using the vocabulary below. A
-  condition is built from comparisons (`field = n`, `field > n`, `field != n`),
+  condition is built from comparisons (`field = n`, `field != n`, `field > n`,
+  `field < n`, `field >= n`, `field <= n`; the checker `scripts/check_patterns.py` accepts
+  exactly these six, and an absent field makes any comparison false),
   `and`, `or`, parentheses, the phrase `tool or parser error`, and `otherwise`;
   fields must be declared by a `{fields: ...}` suffix in the pattern's Required
   evidence. The list is
