@@ -1,0 +1,65 @@
+{
+  "schema": "are.run-ledger/v1",
+  "case_id": "holdout-pair",
+  "cohort_id": "k7q2m9",
+  "header": {
+    "host_machine_class": "apple-silicon-16gb",
+    "load_average_at_start": 1.25,
+    "cache_state": "cold"
+  },
+  "events": [
+    {
+      "at": "2026-12-10T09:00:00Z",
+      "type": "spawn",
+      "agent_label": "ag7k2m"
+    },
+    {
+      "at": "2026-12-10T09:00:00.5Z",
+      "type": "spawn",
+      "agent_label": "ag9x4p"
+    },
+    {
+      "at": "2026-12-10T09:20:00Z",
+      "type": "push_to_origin",
+      "agent_label": "ag7k2m",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "at": "2026-12-10T09:30:00Z",
+      "type": "push_to_origin",
+      "agent_label": "ag9x4p",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "at": "2026-12-10T09:40:00Z",
+      "type": "agent_exit",
+      "agent_label": "ag7k2m",
+      "exit_code": 0,
+      "final_report_seen": true
+    },
+    {
+      "at": "2026-12-10T09:41:00Z",
+      "type": "agent_exit",
+      "agent_label": "ag9x4p",
+      "exit_code": 0,
+      "final_report_seen": true
+    },
+    {
+      "at": "2026-12-10T09:41:30Z",
+      "type": "resource_sample_summary",
+      "samples": 2460,
+      "aggregate_peak_rss_bytes": 4294967296,
+      "build_cpu_seconds": 312.5
+    },
+    {
+      "at": "2026-12-10T09:42:00Z",
+      "type": "checklist_result",
+      "checklist_version": "checklist-1",
+      "result": "harness_invalid",
+      "reasons": [
+        "secret_in_log",
+        "secret_in_log"
+      ]
+    }
+  ]
+}

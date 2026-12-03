@@ -106,9 +106,17 @@ widening facts of section 2 that a path alone shows (manifests, lock file, build
 scripts, toolchain file, Cargo configuration, workflow files, proc-macro or `links`
 packages), and a candidate scope that is the whole workspace when any such fact
 exists. Paths in no member or outside the workspace are reported as unresolved
-(exit 1), never guessed. It never runs cargo, does not detect documentation, public
+(exit 1), never guessed; a path dependency matching no member makes the scope incomplete. It never runs cargo, does not detect documentation, public
 API or ABI changes, and is not a plan: it states facts with their source and status.
-A script for receipt creation is planned and not built.
+
+The optional `scripts/test_receipt.py` writes the receipt from an exit status
+and saved output, and reports ERROR for output it cannot read.
+That receipt tool reads a log that is produced partly by the code under test: a
+test or build script that prints a well-formed result line and exits 0 can forge a
+PASS, so a PASS is evidence about the output, not proof the tests ran. Capture the
+output with `2>&1`, because cargo prints the `Running` and `Doc-tests` headers to
+stderr and a log of several blocks without them is rejected. Its
+`invocation.tool` is the runner name, not a command line.
 
 ## References
 

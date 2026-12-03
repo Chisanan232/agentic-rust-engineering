@@ -1,0 +1,7 @@
+    Starting 2 tests across 1 binary
+        PASS [   0.004s] core good
+        FAIL [   0.005s] core bad
+------------
+     Summary [   0.010s] 2 tests run: 1 passed, 1 failed, 0 skipped
+        FAIL [   0.005s] core bad
+error: test run failed
