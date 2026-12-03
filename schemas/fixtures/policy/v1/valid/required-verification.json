@@ -1,0 +1,26 @@
+{
+  "schema": "are.policy/v1",
+  "scope": {
+    "level": "repository",
+    "label": "demo-repo"
+  },
+  "invariants_ack": {
+    "does_not_loosen_invariants": true,
+    "does_not_grant_permissions": true,
+    "does_not_replace_final_verification": true
+  },
+  "required_verification": [
+    {
+      "id": "v1",
+      "name": "ci-test",
+      "authoritative": true
+    },
+    {
+      "id": "v2",
+      "name": "audit",
+      "authoritative": true,
+      "defined_in": ".github/workflows/ci.yml",
+      "description": "Dependency audit run by the repository."
+    }
+  ]
+}

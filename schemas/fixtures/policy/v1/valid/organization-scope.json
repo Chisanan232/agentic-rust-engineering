@@ -1,0 +1,16 @@
+{
+  "schema": "are.policy/v1",
+  "scope": {
+    "level": "organization",
+    "label": "acme",
+    "repositories": [
+      "svc-a",
+      "svc-b"
+    ]
+  },
+  "invariants_ack": {
+    "does_not_loosen_invariants": true,
+    "does_not_grant_permissions": true,
+    "does_not_replace_final_verification": true
+  }
+}

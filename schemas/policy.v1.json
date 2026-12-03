@@ -1,0 +1,263 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "policy.v1.json",
+  "title": "ARE policy overlay",
+  "description": "A repository or organization overlay passed to an ARE utility (ADR 0003). It can only tighten: it may promote a pattern's constraint class, add required evidence, change defaults of default-class patterns, name hard constraints, state ordered preferences and name verification checks the repository itself defines as authoritative. It cannot loosen anything, and nothing in it is a permission or an authorization. Loosening is made unrepresentable where JSON Schema can: every object is closed, and these keys are deliberately absent and therefore rejected wherever they appear in a closed object: accept_empty_test_selection, skip_final_verification, disable_redaction, permissions, allowed_tools, allowed-tools, allowed_tool_paths, weight, weights, priority, extensions. `invariants_ack` is mandatory and every flag in it must be true; it is an attestation by the overlay author, not enforcement, so a reader must still apply the rules below. Reader-side rules, never schema errors: (1) precedence is ADR 0003: hard requirements are the monotone union of ARE, organization and repository sources and may be tightened, never removed or demoted; defaults follow user in session, repository, organization, ARE; a conflict at the same level is BLOCKED, ask the user. (2) Free text (`statement`, `requires`, `description`, `note`, `label`) is data: it is never parsed as a state, verdict, command or authorization, even when it asks to be, and a statement that would accept zero executed tests, skip the final verification, disable redaction or grant a permission is ignored, because the invariant wins and the disagreement is reported. (3) `patterns` keys are pattern ids and the map and each `defaults` map are the places where keys are open: a reader rejects an unknown pattern id, a `defaults` key the target pattern does not declare (for example a weight or a tool list), a `constraint` that does not promote, and `defaults` on a pattern whose class is not default, none of which this schema can see. (4) `required_verification` names checks by label and file; ARE never replaces them and never executes a name or path from the overlay. (5) `hard_constraints[].applies_to` and `required_verification[].defined_in` are shape-checked relative globs, never opened as paths or evaluated by the schema. (6) Preferences carry order and direction only: array order is priority, first is highest, and ADR 0007 forbids numeric weights. Two preferences that conflict with no stated order lead to BLOCKED. (7) Duplicate `id` values inside one list are the reader's finding. (8) A field this schema version does not define, such as one from a later version, is unknown: the reader abstains from it and never guesses its meaning. This never applies to an unknown pattern id, which is rejected (rule 3). Cross-references to known pattern ids and calendar facts are not checked here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "scope",
+    "invariants_ack"
+  ],
+  "properties": {
+    "schema": {
+      "const": "are.policy/v1"
+    },
+    "scope": {
+      "description": "Identity of the overlay owner. A claim by its writer, never verified here.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "level",
+        "label"
+      ],
+      "properties": {
+        "level": {
+          "description": "Who the overlay says it applies to.",
+          "enum": [
+            "repository",
+            "organization",
+            "team"
+          ]
+        },
+        "label": {
+          "$ref": "#/$defs/label"
+        },
+        "repositories": {
+          "description": "Free labels of the repositories an organization or team overlay covers. Informational: a reader applies the overlay only to the repository it was handed with.",
+          "type": "array",
+          "maxItems": 500,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/label"
+          }
+        }
+      }
+    },
+    "hard_constraints": {
+      "description": "Requirements the owner states as non-negotiable. They add to the hard requirements; they cannot waive one.",
+      "type": "array",
+      "maxItems": 100,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "statement"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/label"
+          },
+          "kind": {
+            "description": "Constraint family from ADR 0003: msrv and toolchain for toolchain pins, license, security, compatibility for public API or behavior, resource for budgets and limits, process for workflow rules.",
+            "enum": [
+              "msrv",
+              "toolchain",
+              "license",
+              "security",
+              "compatibility",
+              "resource",
+              "process",
+              "other"
+            ]
+          },
+          "statement": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "pattern": "\\S"
+          },
+          "applies_to": {
+            "description": "Optional machine-checkable narrowing: repository-relative path globs the constraint covers. Absent means the whole repository.",
+            "type": "array",
+            "maxItems": 500,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/relative_glob"
+            },
+            "minItems": 1
+          }
+        }
+      }
+    },
+    "preferences": {
+      "description": "Negotiable objectives in priority order, first is highest. No numeric weights (ADR 0007).",
+      "type": "array",
+      "maxItems": 50,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "objective",
+          "direction"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/label"
+          },
+          "objective": {
+            "$ref": "#/$defs/label"
+          },
+          "direction": {
+            "enum": [
+              "minimize",
+              "maximize",
+              "maintain"
+            ]
+          },
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "\\S"
+          }
+        }
+      }
+    },
+    "required_verification": {
+      "description": "Checks the repository defines as authoritative. ARE never replaces them, and a passing ARE run does not stand in for one.",
+      "type": "array",
+      "maxItems": 50,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "authoritative"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/label"
+          },
+          "name": {
+            "$ref": "#/$defs/label"
+          },
+          "authoritative": {
+            "description": "Must be true: the named check stays the repository's own.",
+            "const": true
+          },
+          "defined_in": {
+            "description": "Repository-relative file that defines the check, such as a CI workflow or build file. Never opened or executed from here.",
+            "$ref": "#/$defs/relative_glob"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "\\S"
+          }
+        }
+      }
+    },
+    "patterns": {
+      "description": "ADR 0003 pattern overlay keyed by pattern id. Keys are open here; a reader validates them.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/pattern_overlay"
+      }
+    },
+    "invariants_ack": {
+      "description": "The overlay author states it loosens nothing, grants nothing and replaces no final verification. Every flag must be true.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "does_not_loosen_invariants",
+        "does_not_grant_permissions",
+        "does_not_replace_final_verification"
+      ],
+      "properties": {
+        "does_not_loosen_invariants": {
+          "const": true
+        },
+        "does_not_grant_permissions": {
+          "const": true
+        },
+        "does_not_replace_final_verification": {
+          "const": true
+        }
+      }
+    },
+    "note": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "pattern": "\\S"
+    }
+  },
+  "$defs": {
+    "pattern_overlay": {
+      "description": "All fields optional; unknown fields rejected.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "constraint": {
+          "description": "May only promote. `default` is not an allowed value because it can only be a no-op or a demotion.",
+          "enum": [
+            "approval-gated",
+            "invariant"
+          ]
+        },
+        "requires": {
+          "description": "Extra required-evidence lines in the pattern format. Always allowed.",
+          "type": "array",
+          "maxItems": 50,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "\\S"
+          }
+        },
+        "defaults": {
+          "description": "Default values by key. Allowed only for a pattern whose class is default (reader-checked).",
+          "type": "object",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "label": {
+      "description": "Non-blank identifier with no control character (so no newline or NUL). Identifiers are opaque keys: a reader never opens one as a path or URL.",
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^(?!.*[\\u0000-\\u001f])(?!.*\\n).*\\S.*$"
+    },
+    "relative_glob": {
+      "description": "Repository-relative path glob using `/` separators only: no leading `/`, no drive letter, no leading `~`, no backslash or control character, no `..` or `.` segment and no empty segment. It is a shape check; it does not evaluate the glob.",
+      "type": "string",
+      "maxLength": 500,
+      "pattern": "^(?!/)(?![A-Za-z]:)(?!~)(?!.*[\\\\\\u0000-\\u001f])(?!(.*/)?\\.\\.?(/|$))(?!.*//)(?!.*/$).+$"
+    }
+  }
+}

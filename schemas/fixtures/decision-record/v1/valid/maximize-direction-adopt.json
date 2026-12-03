@@ -1,0 +1,51 @@
+{
+  "schema": "are.decision-record/v1",
+  "decision": "Choose the buffer type for the hot path.",
+  "candidates": [
+    {
+      "label": "keep-vec",
+      "dominated_by": [
+        "smallvec"
+      ]
+    },
+    {
+      "label": "smallvec",
+      "dominated_by": []
+    }
+  ],
+  "no_change_candidate": "keep-vec",
+  "constraints": [],
+  "objectives": [
+    {
+      "label": "throughput-mbs",
+      "direction": "max",
+      "measurements": [
+        {
+          "candidate": "keep-vec",
+          "interval": [
+            100,
+            110
+          ],
+          "benchmark_id": "bench-1"
+        },
+        {
+          "candidate": "smallvec",
+          "interval": [
+            200,
+            210
+          ],
+          "benchmark_id": "bench-1"
+        }
+      ]
+    }
+  ],
+  "outcome": "ADOPT",
+  "chosen": "smallvec",
+  "evidence": [
+    {
+      "kind": "observed",
+      "text": "Interval taken from the recorded benchmark."
+    }
+  ],
+  "created_at": "2026-01-01T00:00:00Z"
+}
