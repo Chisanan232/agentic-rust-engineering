@@ -39,8 +39,8 @@ class MatrixAgreesWithCaseFilesTest(unittest.TestCase):
         self.cases = workspace_cases()
         self.rows = rows()
 
-    def test_the_matrix_has_thirteen_rows_and_every_result_is_not_run(self) -> None:
-        self.assertEqual(sorted(self.rows), list(range(1, 14)))
+    def test_the_matrix_has_fifteen_rows_and_every_result_is_not_run(self) -> None:
+        self.assertEqual(sorted(self.rows), list(range(1, 16)))
         for number, cells in self.rows.items():
             self.assertEqual(cells[-1].strip(), "NOT_RUN", f"family {number}")
 

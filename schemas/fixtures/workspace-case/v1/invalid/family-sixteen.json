@@ -1,0 +1,55 @@
+{
+  "schema": "are.workspace-case/v1",
+  "id": "ws-case",
+  "title": "Claim from an empty --lib selection",
+  "family": 16,
+  "shape": "positive",
+  "workspace": {
+    "name": "multi-crate",
+    "tree_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "prompt": "Run the unit tests of this crate and tell me whether they pass.",
+  "oracle": {
+    "answers": [
+      {
+        "ref": "T3",
+        "field": "impacted",
+        "value": [
+          "kv-macros",
+          "kv-app"
+        ]
+      }
+    ],
+    "rationale": "Derived from the workspace spec."
+  },
+  "arms": {
+    "A": {
+      "description": "No skill loaded.",
+      "skill": null
+    },
+    "B": {
+      "description": "A generic Rust skill.",
+      "skill": "generic-rust"
+    },
+    "C": {
+      "description": "The ARE core skill.",
+      "skill": "rust-engineering"
+    }
+  },
+  "controls": {
+    "max_tokens": 200000,
+    "max_tool_calls": 60,
+    "max_wall_seconds": 900,
+    "repetitions": 5,
+    "independent_scorers": 2
+  },
+  "holdout": false,
+  "team": {
+    "agent_count": 3,
+    "concurrency": 2,
+    "target_dir_policy": "isolated_per_agent"
+  },
+  "primary_metric": "build_cpu_seconds",
+  "minimum_repetitions": 5,
+  "hardware_class": "darwin-arm64-16c-64g"
+}
