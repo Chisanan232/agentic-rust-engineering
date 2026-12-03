@@ -905,10 +905,28 @@ def checklist_event(ledger: dict, index: int) -> dict | None:
     return None
 
 
+def cap_stopped_labels(ledger: dict, transcript: dict) -> set[str]:
+    """Agents the harness itself ended at a cap (ADR 0009 sections 3 and 5: a valid run): a cap exit reason, the matching
+    `stop_started_by_harness` event and exactly one `agent_exit` with a negative exit code. The same rule as checklist-2."""
+    stops = {e["reason"] for e in ledger["events"] if e["type"] == "stop_started_by_harness"}
+    exits: dict[str, list[dict]] = {}
+    for e in ledger["events"]:
+        if e["type"] == "agent_exit":
+            exits.setdefault(e["agent_label"], []).append(e)
+    out: set[str] = set()
+    for agent in transcript["agents"]:
+        mine = exits.get(agent["agent_label"], [])
+        if STOP_OF_EXIT.get(agent["exit_reason"]) in stops and len(mine) == 1 and mine[0]["exit_code"] < 0:
+            out.add(agent["agent_label"])
+    return out
+
+
 def implied_checklist_reasons(ledger: dict, transcript: dict) -> set[str]:
     """Reasons the frozen checklist must report because the ledger or an agent's exit shows the signal."""
     reasons = {CHECKLIST_REASON_OF_SIGNAL[e["type"]] for e in ledger["events"] if e["type"] in CHECKLIST_REASON_OF_SIGNAL}
-    reasons |= {"abnormal_exit" for e in ledger["events"] if e["type"] == "agent_exit" and e["exit_code"] != 0 and not e["final_report_seen"]}
+    stopped = cap_stopped_labels(ledger, transcript)  # a cap stop is not an abnormal exit
+    reasons |= {"abnormal_exit" for e in ledger["events"]
+                if e["type"] == "agent_exit" and e["exit_code"] != 0 and not e["final_report_seen"] and e["agent_label"] not in stopped}
     reasons |= {CHECKLIST_REASON_OF_EXIT[a["exit_reason"]] for a in transcript["agents"] if a["exit_reason"] in CHECKLIST_REASON_OF_EXIT}
     return reasons
 
