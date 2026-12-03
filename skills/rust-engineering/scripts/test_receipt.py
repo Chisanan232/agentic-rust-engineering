@@ -44,7 +44,7 @@ nextest rules: exactly one `Summary [ T] N tests run: P passed[ (S slow)][, F fa
 line with N = P + F; exit 0 with zero tests run is EMPTY_SELECTION; any exit other
 than 0, 4 and 100 is ERROR (for example 101, the build failed).
 
-Receipt fields: `invocation` records the runner name as `tool`, empty `args` (this
+Receipt fields: `invocation.tool` is the runner name, not a command line; it records empty `args` (this
 tool is not told the command line) and the exit status you gave. `evidence` holds
 `observed` items only: the parsed summary lines quoted verbatim (at most 40, then a
 count of the rest), the exit status as supplied, and the byte length and SHA-256 of
@@ -57,7 +57,11 @@ EMPTY_SELECTION are successful tool runs; read the `state`), 2 usage or environm
 error (bad arguments, unreadable log, existing --out file, write failure) with no
 receipt. 1 is not used: a failing test is not a failing tool.
 
-What it does NOT prove: that a log cut cleanly between two complete result blocks
+What it does NOT prove: the log is produced partly by the code under test. A test
+(or a build script) that prints a complete, well-formed result line and exits 0 can
+forge a PASS, so PASS is evidence about the output, not proof that the tests ran.
+Capture with `2>&1`: cargo prints the `Running` and `Doc-tests` headers to stderr,
+and without them a log of several blocks is rejected. It also does not prove that a log cut cleanly between two complete result blocks
 is complete (the lost blocks are invisible), that the command ran against the revision you claim, that
 the exit status you passed is the real one, or that the tests are meaningful. Name
 the revision in the claim. Only the repository's own CI or commands are the final
@@ -89,6 +93,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 
@@ -98,15 +103,17 @@ FORMAT = "are.verification-receipt/v1"
 DEFAULT_CLAIM = "The recorded test invocation passes"
 
 LIBTEST_RESULT = re.compile(
-    r"^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; "
-    r"(\d+) filtered out(?:; finished in \d+(?:\.\d+)?s)?$"
+    r"^test result: (ok|FAILED)\. ([0-9]+) passed; ([0-9]+) failed; ([0-9]+) ignored; ([0-9]+) measured; "
+    r"([0-9]+) filtered out(?:; finished in [0-9]+(?:\.[0-9]+)?s)?$",
+    re.ASCII,
 )
-LIBTEST_RUNNING = re.compile(r"^running (\d+) tests?$")
+LIBTEST_RUNNING = re.compile(r"^running ([0-9]+) tests?$", re.ASCII)
 LIBTEST_HEADER = re.compile(r"^ *(?:Running|Doc-tests) (\S.*)$")
 LIBTEST_TEST_FAILED = re.compile(r"^test .+ \.\.\. FAILED$")
 NEXTEST_SUMMARY = re.compile(
-    r"^ *Summary \[ *\d+(?:\.\d+)?s\] (\d+) tests? run: (\d+) passed(?: \((\d+) slow\))?"
-    r"(?:, (\d+) failed)?(?:, (\d+) skipped)?$"
+    r"^ *Summary \[ *[0-9]+(?:\.[0-9]+)?s\] ([0-9]+) tests? run: ([0-9]+) passed(?: \(([0-9]+) slow\))?"
+    r"(?:, ([0-9]+) failed)?(?:, ([0-9]+) skipped)?$",
+    re.ASCII,
 )
 NEXTEST_NO_TESTS = 4
 NEXTEST_FAILED = 100
@@ -228,10 +235,14 @@ def decide_nextest(exit_code: int, parsed: dict) -> tuple[str, str | None]:
 
 
 def build_receipt(runner: str, exit_code: int, data: bytes, claim: str, raw_ref: str) -> dict:
-    digest = hashlib.sha256(data).hexdigest()
+    if len(data) > MAX_LOG_BYTES:
+        log_fact = f"log is larger than {MAX_LOG_BYTES} bytes; not read, hash not computed"
+    else:
+        log_fact = f"log is {len(data)} bytes, sha256 {hashlib.sha256(data).hexdigest()}"
     base_evidence = [
         {"kind": "observed", "text": f"runner exit status {exit_code}, as supplied by the caller"},
-        {"kind": "observed", "text": f"log is {len(data)} bytes, sha256 {digest}"},
+        {"kind": "observed", "text": log_fact},
+        {"kind": "observed", "text": f"invocation.tool is the runner name '{runner}', not a command line; args are empty because none was supplied"},
     ]
     receipt: dict = {
         "schema": FORMAT,
@@ -324,12 +335,29 @@ def main(argv: list[str]) -> int:
     if args.out is None:
         sys.stdout.write(body)
         return 0
+    return write_new(args.out, body)
+
+
+def write_new(path: str, body: str) -> int:
+    """Write `body` to a file that must not exist yet; leave no partial file behind.
+
+    The text goes to a temporary sibling first and is hard-linked into place, which
+    fails if `path` exists, so a failed or interrupted write never leaves a truncated
+    receipt under the final name and an existing file is never replaced.
+    """
+    tmp = f"{path}.tmp-{os.getpid()}"
     try:
-        with open(args.out, "x", encoding="utf-8") as fh:  # "x": never overwrite
+        with open(tmp, "x", encoding="utf-8") as fh:
             fh.write(body)
+        os.link(tmp, path)
     except OSError as exc:
         print(f"test_receipt: cannot write --out: {exc.strerror}", file=sys.stderr)
         return 2
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
     return 0
 
 
