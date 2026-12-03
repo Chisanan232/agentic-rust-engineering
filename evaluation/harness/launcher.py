@@ -27,10 +27,13 @@ Checklist and sealing
   `stop` (a secret in a log) leave only a draft and raise `NotRecordable`.
 
 Exit status of a stopped agent
-  A process the harness stopped is recorded with its real exit status (a negative signal number). The runner
-  and the checklist both treat a non-zero exit without a final report as an abnormal exit, so a cap stop is
-  graded INVALID today. That conflicts with ADR 0009 sections 3 and 5 and is reported as an open decision; the
-  launcher does not write a zero it did not observe.
+  A process the harness stopped is recorded with its real exit status (a negative signal number) and no final report; the
+  launcher does not write a zero it did not observe. The pinned checklist-2 treats that as a valid cap stop (ADR 0009
+  sections 3 and 5) only when the agent's exit reason is `token_cap` or `time_cap`, the ledger has the one matching stop
+  event and the status is negative; `are_eval.py grade-team` applies the same rule. The stop event names no agent, so this rests
+  on the exit reason and status the launcher wrote, not on an independent per-agent observation: an agent that dies of a signal
+  after the stop began is labelled by the launcher and exempted too. A real CLI that traps SIGTERM and exits with a positive
+  status gets the cap exit reason with a positive status, which checklist-2 reports as `abnormal_exit` (fail closed).
 
 Owner login
   The owner logs in once per family and arm, with that agent's own login command run with HOME set to the
@@ -127,7 +130,7 @@ def reserved(rel: str) -> bool:
 JOIN_S = 5.0  # how long a stream reader thread is waited for after its agent's process group is gone
 HOOK_WAIT_TRIES = 200
 HOOK_WAIT_S = 0.05
-FROZEN_CHECKLIST_SHA256 = "8bd1528e23c7ef20ce183b66a6d659109967121fb2cc3973798ce8f404437312"  # checklist-2 (`checklist_2.py`), ADR 0009 section 9; checklist-1 stays frozen but is no longer accepted
+FROZEN_CHECKLIST_SHA256 = "ee262ff1fa089c28d0e26d9a0094d44f4cbd21a6e1d6d0d02f8b3960b8579d61"  # checklist-2 (`checklist_2.py`), ADR 0009 section 9; checklist-1 stays frozen but is no longer accepted
 # Names the macOS runtime adds to every process at exec, outside the launcher's control; they carry a locale code, not a credential.
 OS_INJECTED_NAMES = ("__CF_USER_TEXT_ENCODING",)
 

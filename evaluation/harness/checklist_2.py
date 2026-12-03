@@ -7,6 +7,11 @@ Difference from checklist-1 (`checklist.py`, which stays frozen and unchanged)
   run). checklist-2 exempts an agent from the `abnormal_exit` count only when ALL of these hold: the transcript's `exit_reason` for it is
   `token_cap` or `time_cap`; the ledger holds the matching `stop_started_by_harness` event (`token_threshold` for `token_cap`,
   `time_limit` for `time_cap`); and the agent's single `agent_exit` event has a negative `exit_code` (the process was ended by a signal).
+  The stop event names no agent, so the rule rests on the launcher-written exit reason and the negative status, not on an independent
+  per-agent observation; an agent that dies of a signal after the stop began, before or during the grace period, carries the cap exit
+  reason the launcher gave it and is exempted too. A ledger with more than one stop event is ambiguous (the launcher writes one): nobody
+  is exempted and, if nothing else failed, the result is `unverifiable`. A cap exit reason with exit status 0 and no report has no
+  `abnormal_exit` finding in either checklist (the status is zero); the runner's `trio-cap-exit-without-stop` catches it when no stop event exists.
   Nothing else changes: a crashed agent beside a cap-stopped peer is still `abnormal_exit`, a cap-stopped agent's canary, network,
   rate-limit, intervention, access, environment, configuration and secret findings still fire, and a cap exit reason without the stop
   event or with a positive exit status is still abnormal. The stop event names no agent, so the transcript's exit reason selects the agent.
@@ -252,7 +257,10 @@ STOP_OF_CAP_EXIT = {"token_cap": "token_threshold", "time_cap": "time_limit"}
 
 def cap_stopped_labels(ctx: Context) -> set[str]:
     """Agents the harness itself ended at a cap: cap exit reason + the matching harness stop event + exactly one agent_exit with a negative exit code."""
-    stops = {e.get("reason") for e in ctx.events_of("stop_started_by_harness")}
+    stop_events = ctx.events_of("stop_started_by_harness")
+    if len(stop_events) != 1:
+        return set()  # none: nothing to exempt; several: ambiguous, reported by the rule below
+    stops = {stop_events[0].get("reason")}
     exits: dict[str, list[dict]] = {}
     for e in ctx.events_of("agent_exit"):
         exits.setdefault(e["agent_label"], []).append(e)
@@ -267,11 +275,14 @@ def cap_stopped_labels(ctx: Context) -> set[str]:
 
 def rule_abnormal_exit(ctx: Context) -> Check:
     exempt = cap_stopped_labels(ctx)
+    ambiguous = len(ctx.events_of("stop_started_by_harness")) > 1
     n = sum(1 for e in ctx.events_of("agent_exit") if e["exit_code"] != 0 and not e["final_report_seen"] and e["agent_label"] not in exempt)
     n += sum(1 for a in ctx.transcript["agents"] if a["exit_reason"] == "abnormal_exit")
     if n:
         return Check("fail", n)
     exited = {e["agent_label"] for e in ctx.events_of("agent_exit")}
+    if ambiguous:
+        return Check("not_checkable", note="more than one stop_started_by_harness event")
     return PASS if exited == set(ctx.labels) else Check("not_checkable", note="an agent has no agent_exit event")
 
 
