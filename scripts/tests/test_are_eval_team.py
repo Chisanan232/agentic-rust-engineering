@@ -363,6 +363,10 @@ class EvidenceClassTest(Harness):
         self.assertIn(("manifest-hash-mismatch", "manifest"), self.grade(files, manifest=wrong)[0])
         bad_time = self.manifest(files) | {"timestamp": "yesterday"}
         self.assertIn(("manifest-invalid", "manifest"), self.grade(files, manifest=bad_time)[0])
+        impossible_date = self.manifest(files) | {"timestamp": "2026-02-30T09:10:00Z"}  # right shape, not a calendar date
+        self.assertIn(("manifest-invalid", "manifest"), self.grade(files, manifest=impossible_date)[0])
+        incomplete = {k: v for k, v in self.manifest(files).items() if k != "agent"}
+        self.assertIn(("manifest-invalid", "manifest"), self.grade(files, manifest=incomplete)[0])
 
     def test_a_real_class_cohort_with_a_manifest_reports_nothing_as_measured_by_a_collector(self) -> None:
         files = seal(trio(evidence_class="real_agent_run"))
@@ -589,6 +593,7 @@ class CaseBindingTest(Harness):
     def test_a_case_that_is_not_a_concurrent_isolated_pair_is_refused(self) -> None:
         for team in ({"agent_count": 1, "concurrency": 1, "target_dir_policy": "isolated_per_agent"},
                      {"agent_count": 2, "concurrency": 1, "target_dir_policy": "isolated_per_agent"},
+                     {"agent_count": 3, "concurrency": 2, "target_dir_policy": "isolated_per_agent"},
                      {"agent_count": 2, "concurrency": 2, "target_dir_policy": "shared_unmanaged"}):
             with self.subTest(team=team):
                 case = copy.deepcopy(self.case)
