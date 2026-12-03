@@ -1,0 +1,24 @@
+{
+  "agents": {
+    "ag7k2m": {
+      "model_id": "model-x.1",
+      "tools": [
+        "Bash",
+        "Read"
+      ],
+      "skills": [],
+      "mcp_servers": [],
+      "instruction_files": []
+    },
+    "ag9x4p": {
+      "model_id": "model-x.1",
+      "tools": [
+        "Bash",
+        "Read"
+      ],
+      "skills": [],
+      "mcp_servers": [],
+      "instruction_files": []
+    }
+  }
+}
