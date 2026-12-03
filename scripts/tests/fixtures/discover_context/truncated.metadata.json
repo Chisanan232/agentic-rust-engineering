@@ -1,0 +1,39 @@
+{
+ "packages": [
+  {
+   "name": "demo-lib",
+   "version": "0.1.0",
+   "id": "path+file://./.#demo-lib@0.1.0",
+   "license": "MIT",
+   "license_file": null,
+   "description": "A demo library.",
+   "source": null,
+   "dependencies": [
+    {
+     "name": "serde",
+     "source": "registry+https://github.com/rust-lang/crates.io-index",
+     "req": "^1",
+     "kind": null,
+     "rename": null,
+     "optional": false,
+     "uses_default_features": true,
+     "features": [],
+     "target": null,
+     "registry": null
+    },
+    {
+     "name": "tempfile",
+     "source": "registry+https://github.com/rust-lang/crates.io-index",
+     "req": "^1",
+     "kind": "dev",
+     "rename": null,
+     "optional": false,
+     "uses_default_features": true,
+     "features": [],
+     "target": null,
+     "registry": null
+    }
+   ],
+   "targets": [
+    {
+     "kin
