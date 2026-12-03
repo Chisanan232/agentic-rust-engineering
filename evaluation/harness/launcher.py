@@ -876,7 +876,7 @@ def main(argv: list[str]) -> int:
     except NotRecordable as exc:
         print(f"launcher: cohort not recordable: {exc}", file=sys.stderr)
         return 4
-    except (LauncherError, KeyError, ValueError, OSError) as exc:
+    except (LauncherError, KeyError, ValueError, OSError, RecursionError) as exc:
         print(f"launcher: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
 

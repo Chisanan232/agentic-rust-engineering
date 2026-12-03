@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -171,8 +172,12 @@ class PinnedSettings:
 
 # Flags the owner may add per arm (the skill-loading mechanism), per family. Anything else is refused: an argument that widens the
 # permission model, adds directories or MCP servers, or replaces the pinned settings would change what the cohort measures.
-EXTRA_ARG_ALLOWLIST = {"claude_code": {"--plugin-dir": 1, "--append-system-prompt": 1, "--append-system-prompt-file": 1},
+# `--plugin-dir` takes a path the owner supplies and Claude Code loads its contents; `--append-system-prompt` takes text. The file variant of the
+# latter is left out: `claude --help` lists it only inside the `--bare` description, so it is unconfirmed as a flag of its own.
+EXTRA_ARG_ALLOWLIST = {"claude_code": {"--plugin-dir": 1, "--append-system-prompt": 1},
                        "codex": {"--enable": 1}}
+TOOL_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,60}\Z")
+ALLOWED_TOOL_RE = re.compile(r"([A-Za-z][A-Za-z0-9_]{0,60})(?:\(([^,()\x00\r\n]{1,200})\))?\Z")
 PERMISSION_MODES = ("", "default", "acceptEdits", "dontAsk")
 
 
@@ -191,9 +196,20 @@ def validate_settings(family: str, s: "PinnedSettings") -> None:
         if any(a.startswith("-") or "\0" in a for a in args[i + 1:i + 1 + n]):
             raise ValueError("pinned settings: extra argument value")
         i += 1 + n
-    for item in (*s.tools, *s.allowed_tools):
-        if item.startswith("-") or "\0" in item:
-            raise ValueError("pinned settings: tool entry")
+    for name in ("cli_path", "cli_version", "model", "effort", "prompt", "schema_json", "schema_path"):
+        value = getattr(s, name)
+        if value.startswith("-") or "\0" in value:  # a scalar that starts with a dash would be read as a flag by the CLI
+            raise ValueError(f"pinned settings: {name} may not start with a dash or hold NUL")
+    for item in s.tools:
+        if not TOOL_NAME_RE.match(item):
+            raise ValueError("pinned settings: a tool name is letters, digits and underscores only")
+    for item in s.allowed_tools:
+        m = ALLOWED_TOOL_RE.match(item)
+        if not m:
+            raise ValueError("pinned settings: an allowed-tool entry is Name or Name(specifier) with no comma")
+        name, spec = m.groups()
+        if name == "Bash" and spec is None or (spec is not None and not spec.strip(" *:")):
+            raise ValueError("pinned settings: an allowed-tool entry may not widen to every command")
 
 
 def _tool_name(item: object) -> str | None:
@@ -225,6 +241,8 @@ class ClaudeCodeAgent(Adapter):
         self.settings = settings
         self.cli_version, self.model_id, self.reasoning_effort = settings.cli_version, settings.model, settings.effort
         self._tools: set[str] = set()
+        self._usage: dict[str, dict] = {}
+        self.usage_mismatch = False  # the terminal result reported less than the stream did: flagged, never silently resolved
 
     def argv(self, ctx: AgentContext) -> list[str]:
         s = self.settings
@@ -239,6 +257,24 @@ class ClaudeCodeAgent(Adapter):
         if s.schema_json:
             out += ["--json-schema", s.schema_json]
         return out + list(s.extra_args)
+
+    def _result_remainder(self, total: object) -> list[dict]:
+        """Cross-check the stream against the terminal `result` usage: a streamed `output_tokens` can be partial, so where the result total is
+        larger the difference is added as one more usage entry (the maximum per component); where it is smaller the mismatch is flagged."""
+        if not isinstance(total, dict):
+            return []
+        res = _ints(total, {"input": "input_tokens", "cache_creation": "cache_creation_input_tokens", "cache_read": "cache_read_input_tokens", "output": "output_tokens"})
+        rest: dict = {}
+        for name, value in res.items():
+            parts = [u.get(name) for u in self._usage.values()]
+            if value is None or None in parts:
+                rest[name] = None
+                continue
+            rest[name] = max(0, value - sum(parts))
+            self.usage_mismatch = self.usage_mismatch or value < sum(parts)
+        if not any(v for v in rest.values()):
+            return []
+        return [{"kind": "usage", "id": "result-remainder", "components": rest}]
 
     def parse(self, line: bytes) -> list[dict]:
         try:
@@ -268,6 +304,8 @@ class ClaudeCodeAgent(Adapter):
             msg, out = doc["message"], []
             usage = msg.get("usage")
             if isinstance(msg.get("id"), str) and isinstance(usage, dict):
+                self._usage[msg["id"]] = _ints(usage, {"input": "input_tokens", "cache_creation": "cache_creation_input_tokens",
+                                                       "cache_read": "cache_read_input_tokens", "output": "output_tokens"})
                 out.append({"kind": "usage", "id": msg["id"], "components": _ints(usage, {"input": "input_tokens", "cache_creation": "cache_creation_input_tokens",
                                                                                            "cache_read": "cache_read_input_tokens", "output": "output_tokens"})})
             for block in msg.get("content") if isinstance(msg.get("content"), list) else []:
@@ -276,13 +314,14 @@ class ClaudeCodeAgent(Adapter):
                     out.append({"kind": "tool_call"})
             return out
         if kind == "result":
+            extra = self._result_remainder(doc.get("usage"))
             if doc.get("is_error") is True:
                 text = " ".join(str(doc.get(k, "")) for k in ("subtype", "error", "result")).lower()  # classified, never stored
-                if "rate limit" in text or "rate_limit" in text or "429" in text:
-                    return [{"kind": "rate_limit"}]
-                return []
+                if any(w in text for w in ("rate limit", "rate_limit", "usage limit", "overloaded", "429", "529")):
+                    return extra + [{"kind": "rate_limit"}]
+                return extra
             report = _report(doc.get("structured_output"))
-            return [{"kind": "final_report", "report": report}] if report else []
+            return extra + ([{"kind": "final_report", "report": report}] if report else [])
         return []
 
 
