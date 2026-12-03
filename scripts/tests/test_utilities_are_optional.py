@@ -24,6 +24,8 @@ UTILITIES = (
     "evaluation/harness/launcher.py",
     "evaluation/harness/adapters.py",
     "evaluation/harness/collectors.py",
+    "evaluation/harness/score_cohort.py",
+    "evaluation/harness/score_wiring.py",
     "scripts/check_schemas.py",
     "scripts/check_hygiene.py",
     "scripts/check_patterns.py",
