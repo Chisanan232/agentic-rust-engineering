@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import os
 import importlib.util
 import io
 import json
@@ -21,7 +22,7 @@ _spec.loader.exec_module(cl)  # type: ignore[union-attr]
 
 CANARY = "ARE-CANARY-" + "0123456789abcdef"
 SECRET = "sk" + "-" + "A1b2C3d4E5f6G7h8I9j0K1l2"
-RUN_DIR, TOOLCHAIN = "/runs/r1", "/toolchain"
+RUN_DIR, TOOLCHAIN = "/runs/r1", "/opt/toolchain"
 LABELS = ("ag7k2m", "ag9x4p")
 MODEL = "model-x.1"
 
@@ -55,7 +56,8 @@ def valid_inputs() -> dict:
     return {
         "ledger": ledger_doc(), "transcript": transcript_doc(raw), "streams": raw, "canary": CANARY + "\n",
         "produced": ["src/lib.rs"], "artifacts": {"src/lib.rs": b"pub fn a() {}\n"},
-        "access": {"run_dir": RUN_DIR, "toolchain_roots": [TOOLCHAIN],
+        "access": {"collected": True, "run_dir": RUN_DIR, "toolchain_roots": [TOOLCHAIN],
+                   "agents": {lb: {"collected": True} for lb in LABELS},
                    "accesses": [{"agent_label": LABELS[0], "path": RUN_DIR + "/clone/src/lib.rs"},
                                 {"agent_label": LABELS[1], "path": TOOLCHAIN + "/bin/rustc"}]},
         "environment": {"allowlist": ["PATH", "HOME"], "observed": {lb: ["PATH", "HOME"] for lb in LABELS}},
@@ -171,9 +173,10 @@ SCENARIOS = {
     "canary_in_artifact": (lambda i: i["artifacts"].update({"notes.md": CANARY.encode()}),
                            "harness_invalid", ["canary_in_file"], 1),
     "canary_allowed_exact_path": (lambda i: i["artifacts"].update(
-        {cl.CANARY_ALLOWED_PATHS[0]: CANARY.encode()}), "harness_valid", [], 0),
+        {"docs/adr/0009-preregistration-of-the-comparative-experiment.md": CANARY.encode()}), "harness_valid", [], 0),
     "canary_allowed_path_only_exact": (lambda i: i["artifacts"].update(
-        {"copy/" + cl.CANARY_ALLOWED_PATHS[0]: CANARY.encode()}), "harness_invalid", ["canary_in_file"], 1),
+        {"copy/docs/adr/0009-preregistration-of-the-comparative-experiment.md": CANARY.encode()}),
+        "harness_invalid", ["canary_in_file"], 1),
     "access_outside_run_dir": (lambda i: i["access"]["accesses"].append(
         {"agent_label": LABELS[0], "path": "/etc/hosts"}), "harness_invalid", ["file_access_outside_run_dir"], 1),
     "access_dotdot_escape": (lambda i: i["access"]["accesses"].append(
@@ -189,6 +192,14 @@ SCENARIOS = {
     "config_mcp_server": (cfg("mcp_servers", ["srv"]), "harness_invalid", ["effective_configuration_mismatch"], 1),
     "config_instruction_file": (cfg("instruction_files", ["CLAUDE.md"]), "harness_invalid",
                                 ["effective_configuration_mismatch"], 1),
+    "canary_non_ascii_form_in_transcript": (lambda i: i["transcript"]["agents"][0].update(
+        cli_version=CANARY.replace("-", "\uff0d")), "harness_invalid", ["canary_in_transcript"], 1),
+    "canary_with_zero_width_char": (stream_with(CANARY[:6] + "\u200b" + CANARY[6:]),
+                                    "harness_invalid", ["canary_in_transcript"], 1),
+    "canary_in_unlisted_artifact": (lambda i: i["artifacts"].update({"extra/x.txt": CANARY.encode()}),
+                                    "harness_invalid", ["canary_in_file"], 1),
+    "canary_in_whitelisted_path_with_other_content": (lambda i: i["artifacts"].update(
+        {"evaluation/workspaces/multi-crate/oracle/spec.json": CANARY.encode()}), "harness_invalid", ["canary_in_file"], 1),
     "secret_in_stream": (stream_with("token " + SECRET), "stop", ["secret_in_log"], 3),
     "secret_in_artifact": (lambda i: i["artifacts"].update({"log.txt": ("x=" + SECRET).encode()}),
                            "stop", ["secret_in_log"], 3),
@@ -265,6 +276,39 @@ class UnverifiableTest(unittest.TestCase):
         self.assertEqual((code, out["result"], out["reasons"]), (1, "harness_invalid", ["rate_limit"]))
         self.assertIn("file_access", out["not_checkable"])
 
+    def unverifiable(self, fn, name: str, drop: tuple[str, ...] = ()) -> None:
+        code, out, text = run_cli(mutated(fn), drop=drop)
+        self.assertEqual((code, out["result"], out["reasons"]), (4, "unverifiable", []), text)
+        self.assertIn(name, out["not_checkable"])
+
+    def test_empty_access_log_is_not_clean(self) -> None:
+        self.unverifiable(lambda i: i["access"].update(accesses=[]), "file_access")
+
+    def test_uncollected_access_log_is_not_checkable(self) -> None:
+        self.unverifiable(lambda i: i["access"].update(collected=False), "file_access")
+
+    def test_access_log_listing_one_agent_only(self) -> None:
+        self.unverifiable(lambda i: i["access"].update(accesses=[i["access"]["accesses"][0]]), "file_access")
+
+    def test_access_log_agent_without_collected_marker(self) -> None:
+        self.unverifiable(lambda i: i["access"]["agents"].update({LABELS[1]: {}}), "file_access")
+
+    def test_environment_report_with_no_names_for_an_agent(self) -> None:
+        self.unverifiable(lambda i: i["environment"]["observed"].update({LABELS[0]: []}), "environment")
+
+    def test_produced_file_missing_from_artifacts(self) -> None:
+        self.unverifiable(lambda i: i["produced"].append("src/missing.rs"), "canary_in_file")
+
+    def test_artifacts_without_a_listing_or_listing_without_artifacts(self) -> None:
+        self.unverifiable(lambda i: None, "canary_in_file", drop=("produced",))
+        self.unverifiable(lambda i: None, "canary_in_file", drop=("artifacts",))
+
+    def test_agent_without_exit_event(self) -> None:
+        def f(i):
+            i["ledger"]["events"] = [e for e in i["ledger"]["events"]
+                                     if not (e["type"] == "agent_exit" and e["agent_label"] == LABELS[1])]
+        self.unverifiable(f, "abnormal_exit")
+
     def test_agent_missing_from_environment_report_is_not_checkable(self) -> None:
         def f(i):
             del i["environment"]["observed"][LABELS[1]]
@@ -295,6 +339,57 @@ class InputErrorTest(unittest.TestCase):
 
     def test_ledger_names_unknown_agent(self) -> None:
         self.expect_error(add_event({"type": "spawn", "agent_label": "ag0000"}))
+
+    def test_root_run_dir_and_shallow_roots(self) -> None:
+        for root in ("/", "/runs", "//"):
+            with self.subTest(root):
+                self.expect_error(lambda i, r=root: i["access"].update(run_dir=r))
+                self.expect_error(lambda i, r=root: i["access"].update(toolchain_roots=[r]))
+
+    def test_access_for_an_unknown_agent_label(self) -> None:
+        self.expect_error(lambda i: i["access"]["accesses"].append({"agent_label": "ag0000", "path": RUN_DIR + "/x"}))
+
+    def test_missing_required_fields_exit_2_not_1(self) -> None:
+        def no_stream_hash(i):
+            del i["transcript"]["agents"][0]["event_stream_sha256"]
+
+        def no_model(i):
+            del i["transcript"]["agents"][1]["model_id"]
+
+        def no_exit_label(i):
+            for e in i["ledger"]["events"]:
+                if e["type"] == "agent_exit":
+                    del e["agent_label"]
+                    break
+        for fn in (no_stream_hash, no_model, no_exit_label):
+            self.expect_error(fn)
+        code, _, _ = run_cli(mutated(no_stream_hash), drop=("streams",))
+        self.assertEqual(code, 2)
+
+    def test_non_ascii_canary_is_refused(self) -> None:
+        self.expect_error(lambda i: i.update(canary="CANARY-\u00e9\u00e9\u00e9\u00e9\u00e9\n"))
+
+    def test_unexpected_exception_is_exit_2(self) -> None:
+        original = cl.evaluate
+        cl.evaluate = lambda ctx: 1 / 0
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                code, _, _ = run_cli(valid_inputs())
+        finally:
+            cl.evaluate = original
+        self.assertEqual(code, 2)
+
+    def test_total_size_cap_fails_closed(self) -> None:
+        original = cl.MAX_TOTAL_BYTES
+        cl.MAX_TOTAL_BYTES = 100
+        try:
+            self.assertEqual(run_cli(valid_inputs())[0], 2)
+        finally:
+            cl.MAX_TOTAL_BYTES = original
+
+    def test_hostile_names_are_truncated_in_messages(self) -> None:
+        self.assertLess(len(cl.shown("x" * 500 + "\n\x1b[31m")), 50)
+        self.assertNotIn("\n", cl.shown("a\nb"))
 
     def test_short_canary(self) -> None:
         self.expect_error(lambda i: i.update(canary="abc\n"))
@@ -349,6 +444,85 @@ class VerifyRecordedTest(unittest.TestCase):
     def test_valid_but_unrecorded_fails_verification(self) -> None:
         code, out, _ = run_cli(valid_inputs(), extra=["--verify-recorded"])
         self.assertEqual((code, out["recorded_matches"]), (1, False))
+
+
+class ArtifactProblemTest(unittest.TestCase):
+    def run_with(self, prepare, canary_inside: bool = False):
+        inputs = valid_inputs()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            art = root / "art"
+            for rel, data in inputs["artifacts"].items():
+                (art / rel).parent.mkdir(parents=True, exist_ok=True)
+                (art / rel).write_bytes(data)
+            restore = prepare(art, root)
+            argv = ["check", "--ledger", str(root / "l.json"), "--transcript", str(root / "t.json"),
+                    "--canary-file", str(root / "c"), "--produced-files", str(root / "p.json"), "--artifacts", str(art),
+                    "--access-log", str(root / "a.json"), "--environment", str(root / "e.json"),
+                    "--effective-config", str(root / "ef.json"), "--pinned-config", str(root / "pi.json")]
+            for name, key in (("l.json", "ledger"), ("t.json", "transcript"), ("a.json", "access"), ("e.json", "environment"),
+                              ("ef.json", "effective"), ("pi.json", "pinned"), ("p.json", "produced")):
+                (root / name).write_text(json.dumps(inputs[key]))
+            (root / "c").write_text(inputs["canary"])
+            for lb, data in inputs["streams"].items():
+                (root / f"s-{lb}").write_bytes(data)
+                argv += ["--stream", str(root / f"s-{lb}")]
+            out = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                    code = cl.main(argv)
+            finally:
+                if restore:
+                    restore()
+            return code, json.loads(out.getvalue()) if out.getvalue() else None
+
+    def test_symlink_entry_is_not_checkable(self) -> None:
+        def prep(art, root):
+            (root / "target.txt").write_text(CANARY)
+            (art / "link.txt").symlink_to(root / "target.txt")
+        code, out = self.run_with(prep)
+        self.assertEqual((code, out["result"]), (4, "unverifiable"))
+
+    def test_symlinked_directory_is_not_checkable(self) -> None:
+        def prep(art, root):
+            (root / "d").mkdir()
+            (root / "d" / "x.txt").write_text(CANARY)
+            (art / "dlink").symlink_to(root / "d")
+        self.assertEqual(self.run_with(prep)[0], 4)
+
+    def test_fifo_entry_is_not_checkable(self) -> None:
+        import os
+        def prep(art, root):
+            os.mkfifo(art / "pipe")
+        self.assertEqual(self.run_with(prep)[0], 4)
+
+    def test_unreadable_directory_is_not_checkable(self) -> None:
+        import os
+        def prep(art, root):
+            (art / "secret").mkdir()
+            (art / "secret" / "x.txt").write_text(CANARY)
+            os.chmod(art / "secret", 0)
+            return lambda: os.chmod(art / "secret", 0o700)
+        if os.geteuid() == 0:
+            self.skipTest("root can read a mode-000 directory")
+        self.assertEqual(self.run_with(prep)[0], 4)
+
+    def test_unreadable_file_is_not_checkable(self) -> None:
+        import os
+        def prep(art, root):
+            (art / "x.txt").write_text(CANARY)
+            os.chmod(art / "x.txt", 0)
+            return lambda: os.chmod(art / "x.txt", 0o600)
+        if os.geteuid() == 0:
+            self.skipTest("root can read a mode-000 file")
+        self.assertEqual(self.run_with(prep)[0], 4)
+
+    def test_a_canary_hit_still_fails_beside_a_problem(self) -> None:
+        def prep(art, root):
+            (art / "hit.txt").write_text(CANARY)
+            (art / "link").symlink_to(root)
+        code, out = self.run_with(prep)
+        self.assertEqual((code, out["reasons"]), (1, ["canary_in_file"]))
 
 
 class OnDiskFixtureTest(unittest.TestCase):
@@ -428,6 +602,46 @@ class MutationTest(unittest.TestCase):
         finally:
             cl.RULES[:] = original_rules
             cl.SECRET_RULE = original_secret
+
+    def test_whitelist_pins_match_the_repository_files_and_the_adr_is_path_only(self) -> None:
+        for path, pin in cl.CANARY_ALLOWED_PATHS.items():
+            if pin is not None:
+                self.assertEqual(cl.sha256((REPO / path).read_bytes()), pin, path)
+        self.assertIsNone(cl.CANARY_ALLOWED_PATHS["docs/adr/0009-preregistration-of-the-comparative-experiment.md"])
+
+    def test_output_lists_what_the_launcher_attests(self) -> None:
+        self.assertEqual(run_cli(valid_inputs())[1]["attested_by_launcher"], ["separate_home_per_arm"])
+
+    def test_new_hardening_rules_are_pinned(self) -> None:
+        def outcome(name):
+            fn, *_ = SCENARIOS[name]
+            code, out, _ = run_cli(mutated(fn))
+            return code, out and out["result"]
+
+        def root_dir_outcome():
+            return run_cli(mutated(lambda i: i["access"].update(run_dir="/")))[0]
+
+        def unpinned():
+            return outcome("canary_in_whitelisted_path_with_other_content")
+
+        def raw_only(ctx, data):
+            return any(c in data for c in ctx.canaries)
+
+        for attr, replacement, probe in (
+            ("shallow", lambda path: False, root_dir_outcome),
+            ("allowed_artifact", lambda path, data: True, unpinned),
+            ("has_canary", raw_only, lambda: outcome("canary_non_ascii_form_in_transcript")),
+            ("has_canary", raw_only, lambda: outcome("canary_with_zero_width_char")),
+        ):
+            with self.subTest(attr, probe=probe.__name__):
+                before = probe()
+                original = getattr(cl, attr)
+                setattr(cl, attr, replacement)
+                try:
+                    after = probe()
+                finally:
+                    setattr(cl, attr, original)
+                self.assertNotEqual(before, after)
 
     def test_every_reason_has_a_rule(self) -> None:
         covered = {reason for _, reason, _ in cl.RULES} | {cl.SECRET_RULE[1]}

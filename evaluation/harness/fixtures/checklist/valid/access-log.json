@@ -1,8 +1,17 @@
 {
+  "collected": true,
   "run_dir": "/runs/r1",
   "toolchain_roots": [
-    "/toolchain"
+    "/opt/toolchain"
   ],
+  "agents": {
+    "ag7k2m": {
+      "collected": true
+    },
+    "ag9x4p": {
+      "collected": true
+    }
+  },
   "accesses": [
     {
       "agent_label": "ag7k2m",
@@ -10,7 +19,7 @@
     },
     {
       "agent_label": "ag9x4p",
-      "path": "/toolchain/bin/rustc"
+      "path": "/opt/toolchain/bin/rustc"
     }
   ]
 }
