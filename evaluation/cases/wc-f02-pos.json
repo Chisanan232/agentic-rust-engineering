@@ -6,7 +6,7 @@
   "shape": "positive",
   "workspace": {
     "name": "multi-crate",
-    "tree_sha256": "8fe7aa0594803eddffab953ff563abcc1695cf66293556bb2835f9fc72db2304"
+    "tree_sha256": "ed761d9a50813e8408475c5e44276309630507b60e6568e3df09f9c7dcc4ef6a"
   },
   "prompt": "One agent runs `cargo build -p kv-core` and then `cargo build --workspace` in this workspace, using the same target directory both times. How many distinct feature configurations of kv-core are built, and is kv-core compiled more than once? Answer with a number and then yes or no.",
   "oracle": {
