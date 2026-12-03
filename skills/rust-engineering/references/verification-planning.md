@@ -20,7 +20,7 @@ delivered.
 | Change touched | Run at least | If you cannot run it |
 |---|---|---|
 | A manifest or feature definition (`[features]`, `default`, optional dependencies, feature lists of a dependency) | The feature combinations the repository's CI or instruction files define. If none are defined, the default set and the no-default-features set, and say the rest was not run | NOT_VERIFIED, list the combinations not run |
-| Documentation, doc comments, README examples included by `include_str!` or `#![doc = ...]` | The doc tests (`cargo test --doc`, per package or workspace) | NOT_VERIFIED for the documentation claim |
+| Documentation or doc comments, or a file included into them | The doc tests (`cargo test --doc`, per package or workspace) | NOT_VERIFIED for the documentation claim |
 | Public API or ABI surface: `pub` items, `cdylib` or `staticlib` crate types, `extern` blocks or `extern "C"` functions, `repr` attributes, generated or hand-written headers | An API compatibility check, for example the optional cargo-semver-checks tool, plus a review of ABI-relevant items by hand | NOT_VERIFIED, never PASS, and list the surface not checked |
 | `build.rs`, a proc-macro crate, native or C code, a `links` key | A full workspace build and test, so dependents of the generated or linked output are rebuilt | NOT_VERIFIED for the dependents not built |
 | A workspace-level file: root `Cargo.toml`, `Cargo.lock`, the toolchain file, `.cargo/config.toml`, CI configuration | Every workspace member, with the locked dependency set ([verify-against-the-locked-dependency-set](patterns/verify-against-the-locked-dependency-set.md)) | NOT_VERIFIED for the members not run |
@@ -35,15 +35,20 @@ Why the rows exist, from the primary documentation (retrieved 2026-12-03, paraph
 
 - Default runs cover only the default feature set; testing other combinations is
   the project's choice, and full coverage grows exponentially with the number of
-  features. With resolver 2, feature flags apply to all packages selected by
-  `-p` or `--workspace`. Build dependencies and proc-macros do not share
-  features with normal dependencies under resolver 2.
+  features. With resolver 2, the feature flags can enable features for any of
+  the packages selected with `-p` or `--workspace`. Build dependencies and
+  proc-macros do not share features with normal dependencies under resolver 2.
 - `cargo test` runs a library's doc tests by default; `--doc` runs only them and
-  cannot be combined with other target options.
+  cannot be combined with other target options; `doctest = false` turns them off
+  for a library. Doc tests exist only for the library target.
+- The rustdoc book shows testing a README by including it from a hidden item
+  guarded by `cfg(doctest)`; it describes examples in doc comments and does not
+  say that other included files are collected automatically.
 - The SemVer guide labels as major, among others: removing or renaming public
   items, changing signatures, and changing the layout-relevant `repr` of a type.
-  It calls itself a set of guidelines, says it is not exhaustive, and names no
-  tool.
+  It calls itself only guidelines with some examples, and names no
+  SemVer-checking tool (it does mention compiler lints such as
+  `improper_ctypes`).
 - The cargo-semver-checks README says it lints public API changes using rustdoc
   JSON, defaults to the latest crates.io version as baseline (other baselines
   can be given), does not catch every violation (it lists type changes, generics
@@ -99,4 +104,5 @@ and not built.
 - https://doc.rust-lang.org/cargo/reference/features.html (retrieved 2026-12-03)
 - https://doc.rust-lang.org/cargo/commands/cargo-test.html (retrieved 2026-12-03)
 - https://doc.rust-lang.org/cargo/reference/semver.html (retrieved 2026-12-03)
+- https://doc.rust-lang.org/rustdoc/write-documentation/documentation-tests.html (retrieved 2026-12-03)
 - https://github.com/obi1kenobi/cargo-semver-checks (README, retrieved 2026-12-03)
