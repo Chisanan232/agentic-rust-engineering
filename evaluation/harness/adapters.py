@@ -63,6 +63,7 @@ class Adapter:
     reasoning_effort = "none"
     measurable_components: frozenset[str] = frozenset(COMPONENTS)
     login_markers: tuple[str, ...] = ()
+    reports_usage_during_run = True  # False: the token cap cannot be enforced mid-run from this agent's stream
 
     def argv(self, ctx: AgentContext) -> list[str]:
         raise NotImplementedError
@@ -112,6 +113,206 @@ class StubAgent(Adapter):
         if ev in ("tool_call", "pushed", "rate_limit", "network_failure"):
             return [{"kind": ev}]
         return []
+
+
+# --- real CLI adapters (written, never executed in this repository) --------------------------------------------------------
+#
+# Sources, retrieved 2026-12-03 (paraphrased, no text copied):
+#   Claude Code CLI reference   https://code.claude.com/docs/en/cli-reference
+#   Claude Code headless mode   https://code.claude.com/docs/en/headless  (stream-json, `system/init`, `system/api_retry`, SIGTERM exit code 143)
+#   Claude Agent SDK reference  https://code.claude.com/docs/en/agent-sdk/typescript  (usage field names)
+#   Codex non-interactive mode  https://learn.chatgpt.com/docs/non-interactive-mode  (redirected from developers.openai.com/codex/noninteractive)
+# Every flag below was also confirmed to exist with `claude --help`, `codex exec --help` and `codex features list` (offline, no model call).
+# Where the pages are silent the code says so and records the value as not measured instead of guessing.
+
+SETTINGS_KEYS = ("cli_path", "cli_version", "model", "effort", "tools", "prompt", "permission_mode", "allowed_tools", "schema_json", "schema_path", "extra_args")
+
+
+@dataclass(frozen=True)
+class PinnedSettings:
+    """Every launch parameter, pinned in advance and printed by `--dry-run`. Required fields have no default on purpose."""
+    cli_path: str
+    cli_version: str
+    model: str
+    effort: str
+    prompt: str
+    tools: tuple[str, ...] = ()
+    permission_mode: str = ""
+    allowed_tools: tuple[str, ...] = ()
+    schema_json: str = ""
+    schema_path: str = ""
+    extra_args: tuple[str, ...] = ()  # the arm's skill-loading flags, reviewed by the owner
+
+    @staticmethod
+    def from_json(doc: object) -> "PinnedSettings":
+        if not isinstance(doc, dict) or set(doc) - set(SETTINGS_KEYS):
+            raise ValueError("pinned settings: unknown or malformed keys")
+        out = {}
+        for key, value in doc.items():
+            if key in ("tools", "allowed_tools", "extra_args"):
+                if not isinstance(value, list) or not all(isinstance(v, str) and v for v in value):
+                    raise ValueError(f"pinned settings: {key}")
+                value = tuple(value)
+            elif not isinstance(value, str):
+                raise ValueError(f"pinned settings: {key}")
+            out[key] = value
+        missing = {"cli_path", "cli_version", "model", "effort", "prompt"} - set(out)
+        if missing or not all(out.get(k) for k in ("cli_path", "model", "effort", "prompt")):
+            raise ValueError("pinned settings: cli_path, cli_version, model, effort and prompt are required")
+        return PinnedSettings(**out)
+
+
+def _tool_name(item: object) -> str | None:
+    if isinstance(item, str):
+        return item
+    return item.get("name") if isinstance(item, dict) and isinstance(item.get("name"), str) else None
+
+
+def _names(items: object) -> list[str] | None:
+    if not isinstance(items, list):
+        return None
+    names = [_tool_name(i) for i in items[:500]]
+    return None if None in names else names  # type: ignore[return-value]
+
+
+def _report(doc: object) -> dict | None:
+    return {"tasks": doc["tasks"], "files_changed": doc["files_changed"]} if isinstance(doc, dict) and {"tasks", "files_changed"} <= set(doc) else None
+
+
+class ClaudeCodeAgent(Adapter):
+    """`claude -p --output-format stream-json`. Per message id, usage is counted once (an id may repeat across events)."""
+
+    host_family = "claude_code"
+    evidence_class = "real_agent_run"
+    login_markers = (".claude.json",)  # existence only; where a given host keeps its login is unverified (see docs)
+
+    def __init__(self, settings: PinnedSettings) -> None:
+        self.settings = settings
+        self.cli_version, self.model_id, self.reasoning_effort = settings.cli_version, settings.model, settings.effort
+        self._tools: set[str] = set()
+
+    def argv(self, ctx: AgentContext) -> list[str]:
+        s = self.settings
+        out = [s.cli_path, "-p", s.prompt, "--output-format", "stream-json", "--verbose", "--model", s.model, "--effort", s.effort,
+               "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--no-session-persistence", "--disallowedTools", "WebFetch,WebSearch,Task"]
+        if s.tools:
+            out += ["--tools", ",".join(s.tools)]
+        if s.allowed_tools:
+            out += ["--allowedTools", ",".join(s.allowed_tools)]
+        if s.permission_mode:
+            out += ["--permission-mode", s.permission_mode]
+        if s.schema_json:
+            out += ["--json-schema", s.schema_json]
+        return out + list(s.extra_args)
+
+    def parse(self, line: bytes) -> list[dict]:
+        try:
+            doc = json.loads(line)
+        except ValueError:
+            return []
+        if not isinstance(doc, dict):
+            return []
+        kind, sub = doc.get("type"), doc.get("subtype")
+        if kind == "system" and sub == "init":
+            cfg: dict = {}
+            if isinstance(doc.get("model"), str):
+                cfg["model_id"] = doc["model"]
+            for ours, theirs in (("tools", "tools"), ("skills", "skills"), ("mcp_servers", "mcp_servers")):
+                names = _names(doc.get(theirs))
+                if names is not None:
+                    cfg[ours] = names
+            # The init event does not report instruction files, so that key is absent: the configuration check stays not checkable.
+            return [{"kind": "init", "config": cfg}]
+        if kind == "system" and sub == "api_retry":
+            if doc.get("error") == "rate_limit":
+                return [{"kind": "rate_limit"}]  # conservative: a retried rate limit is still recorded, as the stop rule treats it as a failure
+            if isinstance(doc.get("no_response"), dict):
+                return [{"kind": "network_failure"}]
+            return []
+        if kind == "assistant" and isinstance(doc.get("message"), dict):
+            msg, out = doc["message"], []
+            usage = msg.get("usage")
+            if isinstance(msg.get("id"), str) and isinstance(usage, dict):
+                out.append({"kind": "usage", "id": msg["id"], "components": _ints(usage, {"input": "input_tokens", "cache_creation": "cache_creation_input_tokens",
+                                                                                           "cache_read": "cache_read_input_tokens", "output": "output_tokens"})})
+            for block in msg.get("content") if isinstance(msg.get("content"), list) else []:
+                if isinstance(block, dict) and block.get("type") == "tool_use" and isinstance(block.get("id"), str) and block["id"] not in self._tools and len(self._tools) < 100_000:
+                    self._tools.add(block["id"])
+                    out.append({"kind": "tool_call"})
+            return out
+        if kind == "result":
+            report = _report(doc.get("structured_output"))
+            return [{"kind": "final_report", "report": report}] if report else []
+        return []
+
+
+class CodexAgent(Adapter):
+    """`codex exec --json`. Usage arrives only in `turn.completed`; per-call counts mid-run would come from session files (not read here)."""
+
+    host_family = "codex"
+    evidence_class = "real_agent_run"
+    measurable_components = frozenset({"input", "cache_read", "output"})  # no cache-creation figure is reported
+    reports_usage_during_run = False
+    login_markers = (".codex/auth.json",)  # existence only; unverified
+
+    def __init__(self, settings: PinnedSettings) -> None:
+        self.settings = settings
+        self.cli_version, self.model_id, self.reasoning_effort = settings.cli_version, settings.model, settings.effort
+        self._turns = 0
+        self._items: set[str] = set()
+
+    def argv(self, ctx: AgentContext) -> list[str]:
+        s = self.settings
+        out = [s.cli_path, "exec", "--json", "-s", "workspace-write", "-C", ctx.clone, "-m", s.model, "-c", f"model_reasoning_effort={s.effort}",
+               "--ignore-rules", "--skip-git-repo-check"]
+        for feature in ("plugins", "apps", "hooks", "multi_agent"):
+            out += ["--disable", feature]
+        if s.schema_path:
+            out += ["--output-schema", s.schema_path]
+        out += ["-o", os.path.join(os.path.dirname(ctx.clone), "last-message.json")]
+        return out + list(s.extra_args) + [s.prompt]
+
+    def parse(self, line: bytes) -> list[dict]:
+        try:
+            doc = json.loads(line)
+        except ValueError:
+            return []
+        if not isinstance(doc, dict):
+            return []
+        kind = doc.get("type")
+        if kind == "turn.completed" and isinstance(doc.get("usage"), dict):
+            self._turns += 1
+            comps = _ints(doc["usage"], {"input": "input_tokens", "cache_read": "cached_input_tokens", "output": "output_tokens"})
+            comps["cache_creation"] = None  # not reported by this host
+            return [{"kind": "usage", "id": f"turn-{self._turns}", "components": comps}]
+        if kind in ("item.started", "item.completed") and isinstance(doc.get("item"), dict):
+            item = doc["item"]
+            out = []
+            if kind == "item.completed" and item.get("type") in ("command_execution", "file_change", "mcp_tool_call") and isinstance(item.get("id"), str) \
+                    and item["id"] not in self._items and len(self._items) < 100_000:
+                self._items.add(item["id"])
+                out.append({"kind": "tool_call"})
+            if kind == "item.completed" and item.get("type") == "agent_message" and isinstance(item.get("text"), str):
+                try:
+                    report = _report(json.loads(item["text"]))
+                except ValueError:
+                    report = None
+                if report:
+                    out.append({"kind": "final_report", "report": report})
+            return out
+        if kind in ("error", "turn.failed"):
+            text = json.dumps(doc).lower()  # classified, never stored
+            if "rate limit" in text or "rate_limit" in text:
+                return [{"kind": "rate_limit"}]
+            if any(w in text for w in ("network", "connection", "timed out", "dns")):
+                return [{"kind": "network_failure"}]
+        return []
+
+
+def dry_run_argv(family: str, settings: PinnedSettings) -> list[str]:
+    """The exact argv with placeholders for the per-run paths; prints what would start and starts nothing."""
+    cls = {"claude_code": ClaudeCodeAgent, "codex": CodexAgent}[family]
+    return cls(settings).argv(AgentContext("label", 0, "<run-dir>/agents/<label>/clone", "<base>", "peer"))
 
 
 # --- the stub's own program (runs in the child process) -------------------------------------------------------------

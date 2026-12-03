@@ -223,6 +223,8 @@ class Cohort:
         for ad in cfg.adapters:
             if not cfg.token_definition.components <= ad.measurable_components:
                 raise LauncherError("the enforcing token definition counts a component this agent family cannot measure")
+            if not ad.reports_usage_during_run:
+                raise LauncherError("this agent reports usage only at the end of a turn: the token cap cannot be enforced mid-run, so the owner must approve a different cap (ADR 0009 section 7)")
             if not ad.login_present(cfg.eval_home):
                 raise LauncherError("the expected login state is missing in the evaluation home (the owner logs in once)")
         if not (isinstance(cfg.token_cap, int) and cfg.token_cap > 0 and cfg.wall_cap_s > 0):
@@ -621,6 +623,9 @@ def main(argv: list[str]) -> int:
     run.add_argument("--checklist", required=True, help="path of the frozen checklist script")
     run.add_argument("--accept-partial-access-log", choices=("yes", "no"), required=True)
     run.add_argument("--out-dir", required=True)
+    dr = sub.add_parser("print-argv", help="print the exact argv a real adapter would start (starts nothing)")
+    dr.add_argument("--family", choices=("claude_code", "codex"), required=True)
+    dr.add_argument("--settings", required=True, help="JSON file of the pinned settings")
     sm = sub.add_parser("submit")
     sm.add_argument("--heavy-run", required=True)
     sm.add_argument("--label", required=True)
@@ -629,6 +634,9 @@ def main(argv: list[str]) -> int:
     sm.add_argument("launcher_args", nargs=argparse.REMAINDER)
     args = ap.parse_args(argv)
     try:
+        if args.cmd == "print-argv":
+            print(json.dumps(ada.dry_run_argv(args.family, ada.PinnedSettings.from_json(json.loads(Path(args.settings).read_text(encoding="utf-8"))))))
+            return 0
         if args.cmd == "submit":
             cmd = heavy_argv(args.heavy_run, args.label, args.bytes, [a for a in args.launcher_args if a != "--"])
             if args.dry_run:
@@ -636,6 +644,8 @@ def main(argv: list[str]) -> int:
                 return 0
             return submit(args.heavy_run, args.label, args.bytes, [a for a in args.launcher_args if a != "--"], lambda c: subprocess.run(c, check=False).returncode)
         conf = json.loads(Path(args.config).read_text(encoding="utf-8"))
+        if conf.get("adapter", "stub") != "stub":
+            raise LauncherError("NOT_RUN: only stub agents can be started from this command; a real run needs the owner's authorization and its own wiring")
         cfg = CohortConfig(
             case_id=conf["case_id"], arm=conf["arm"], adapters=(ada.StubAgent(conf.get("family", "claude_code")),) * 2, behaviors=tuple(conf["behaviors"]),
             workspace_dir=conf["workspace_dir"], run_root=conf["run_root"], out_dir=args.out_dir, eval_home=conf["eval_home"],
