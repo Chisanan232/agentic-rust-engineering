@@ -911,7 +911,7 @@ def cap_stopped_labels(ledger: dict, transcript: dict) -> set[str]:
     stop_events = [e for e in ledger["events"] if e["type"] == "stop_started_by_harness"]
     if len(stop_events) != 1:
         return set()  # several stop events are ambiguous (the launcher writes one): nobody is exempted
-    stops = {stop_events[0]["reason"]}
+    stop_reason = stop_events[0].get("reason")  # schema-valid input is a string; anything else equals no cap's reason
     exits: dict[str, list[dict]] = {}
     for e in ledger["events"]:
         if e["type"] == "agent_exit":
@@ -919,7 +919,9 @@ def cap_stopped_labels(ledger: dict, transcript: dict) -> set[str]:
     out: set[str] = set()
     for agent in transcript["agents"]:
         mine = exits.get(agent["agent_label"], [])
-        if STOP_OF_EXIT.get(agent["exit_reason"]) in stops and len(mine) == 1 and mine[0]["exit_code"] < 0:
+        reason = agent["exit_reason"]
+        needed = STOP_OF_EXIT.get(reason) if isinstance(reason, str) else None
+        if needed is not None and stop_reason == needed and len(mine) == 1 and mine[0]["exit_code"] < 0:
             out.add(agent["agent_label"])
     return out
 
