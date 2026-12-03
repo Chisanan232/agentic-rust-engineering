@@ -10,10 +10,13 @@ removes each field of every PASS scenario to prove it.
 from __future__ import annotations
 
 import re
+import sys
 import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_decision_record import check_record, schema_errors, separated  # noqa: E402
 # Every skill's pattern directory is scanned so a second skill cannot ship unchecked patterns.
 PATTERN_DIRS = sorted(REPO.glob("skills/*/references/patterns"))
 PATTERN_FILES = sorted(f for d in PATTERN_DIRS for f in d.glob("*.md"))
@@ -429,6 +432,45 @@ SCENARIOS = {
         'workspace-level change, impact not reported': ({'claim_is_final': 0, 'check_only': 0, 'tests_executed': 1, 'run_matches_claim': 1, 'run_at_revision': 1, 'workspace_level_changed': 1, 'workspace_wide_run': 1}, 'NOT_VERIFIED'),
         'tool failure': ({'claim_is_final': 1, 'check_only': 0, 'tests_executed': 1, 'run_matches_claim': 1, 'run_at_revision': 1, 'workspace_wide_run': 1, 'tool_error': True}, 'ERROR'),
     },
+    "widen-verification-on-feature-doc-or-abi-change": {
+        'no category touched, impacted selection passed': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 0, 'selection_pass': 1, 'api_violation': 0}, 'PASS'),
+        'feature change, feature matrix ran': ({'feature_touched': 1, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 0, 'selection_pass': 1, 'api_violation': 0, 'feature_matrix_run': 1}, 'PASS'),
+        'feature change, only the impacted run': ({'feature_touched': 1, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 0, 'selection_pass': 1, 'api_violation': 0, 'feature_matrix_run': 0}, 'NOT_VERIFIED'),
+        'feature change, matrix run not reported': ({'feature_touched': 1, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 0, 'selection_pass': 1, 'api_violation': 0}, 'NOT_VERIFIED'),
+        'doc change, doc tests ran': ({'feature_touched': 0, 'doc_touched': 1, 'build_touched': 0, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 0, 'selection_pass': 1, 'api_violation': 0, 'doc_tests_run': 1}, 'PASS'),
+        'doc change, no doc tests': ({'feature_touched': 0, 'doc_touched': 1, 'build_touched': 0, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 0, 'selection_pass': 1, 'api_violation': 0, 'doc_tests_run': 0}, 'NOT_VERIFIED'),
+        'build script or native change, workspace build ran': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 1, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 0, 'selection_pass': 1, 'api_violation': 0, 'workspace_build_run': 1}, 'PASS'),
+        'build script or native change, no workspace build': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 1, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 0, 'selection_pass': 1, 'api_violation': 0, 'workspace_build_run': 0}, 'NOT_VERIFIED'),
+        'workspace-level change, every member ran': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 1, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 0, 'selection_pass': 1, 'api_violation': 0, 'workspace_build_run': 1}, 'PASS'),
+        'workspace-level change, impacted members only': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 1, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 0, 'selection_pass': 1, 'api_violation': 0, 'workspace_build_run': 0}, 'NOT_VERIFIED'),
+        'public API change, clean API check': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 1, 'selection_pass': 1, 'api_violation': 0, 'api_check_ran': 1}, 'PASS'),
+        'public API change, no API check ran': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 1, 'selection_pass': 1, 'api_violation': 0, 'api_check_ran': 0}, 'NOT_VERIFIED'),
+        'public API change, check result not reported': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 1, 'selection_pass': 1, 'api_violation': 0}, 'NOT_VERIFIED'),
+        'API check reported a violation': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 1, 'selection_pass': 1, 'api_violation': 1, 'api_check_ran': 1}, 'FAIL'),
+        'API check violation with the surface flag unset': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 0, 'selection_pass': 1, 'api_violation': 1, 'api_check_ran': 1}, 'FAIL'),
+        'API check violation beside a passing feature matrix': ({'feature_touched': 1, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 0, 'selection_pass': 1, 'api_violation': 1, 'feature_matrix_run': 1, 'api_check_ran': 1}, 'FAIL'),
+        'all categories touched, every run done': ({'feature_touched': 1, 'doc_touched': 1, 'build_touched': 1, 'workspace_touched': 1, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 1, 'selection_pass': 1, 'api_violation': 0, 'feature_matrix_run': 1, 'doc_tests_run': 1, 'workspace_build_run': 1, 'api_check_ran': 1}, 'PASS'),
+        'wider runs pass but the API check did not run': ({'feature_touched': 1, 'doc_touched': 1, 'build_touched': 1, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 1, 'selection_pass': 1, 'api_violation': 0, 'feature_matrix_run': 1, 'doc_tests_run': 1, 'workspace_build_run': 1, 'api_check_ran': 0}, 'NOT_VERIFIED'),
+        'surface flag set with no other category and no API check': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 1, 'selection_pass': 1, 'api_violation': 0, 'api_check_ran': 0}, 'NOT_VERIFIED'),
+        'selection did not pass': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 0, 'selection_pass': 0, 'api_violation': 0}, 'NOT_VERIFIED'),
+        'selection not reported': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 0, 'api_violation': 0}, 'NOT_VERIFIED'),
+        'API violation not reported': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 0, 'selection_pass': 1}, 'NOT_VERIFIED'),
+        'feature question not reported': ({'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 0, 'selection_pass': 1, 'api_violation': 0}, 'NOT_VERIFIED'),
+        'API surface question not reported': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'selection_pass': 1, 'api_violation': 0}, 'NOT_VERIFIED'),
+        'Rust API and ABI change, clean API check, no ABI review': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'api_surface_changed': 1, 'abi_surface_changed': 1, 'abi_violation': 0, 'selection_pass': 1, 'api_violation': 0, 'api_check_ran': 1, 'abi_reviewed': 0}, 'NOT_VERIFIED'),
+        'Rust API and ABI change, ABI review not reported': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'api_surface_changed': 1, 'abi_surface_changed': 1, 'abi_violation': 0, 'selection_pass': 1, 'api_violation': 0, 'api_check_ran': 1}, 'NOT_VERIFIED'),
+        'Rust API and ABI change, clean API check and recorded ABI review': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'api_surface_changed': 1, 'abi_surface_changed': 1, 'abi_violation': 0, 'selection_pass': 1, 'api_violation': 0, 'api_check_ran': 1, 'abi_reviewed': 1}, 'PASS'),
+        'ABI surface question not reported': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'api_surface_changed': 0, 'selection_pass': 1, 'api_violation': 0}, 'NOT_VERIFIED'),
+        'doc question not reported': ({'feature_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'api_surface_changed': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'selection_pass': 1, 'api_violation': 0}, 'NOT_VERIFIED'),
+        'build question not reported': ({'feature_touched': 0, 'doc_touched': 0, 'workspace_touched': 0, 'api_surface_changed': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'selection_pass': 1, 'api_violation': 0}, 'NOT_VERIFIED'),
+        'workspace question not reported': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'api_surface_changed': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'selection_pass': 1, 'api_violation': 0}, 'NOT_VERIFIED'),
+        'ABI-only change (extern C or header), ABI review recorded, no break': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'api_surface_changed': 0, 'abi_surface_changed': 1, 'selection_pass': 1, 'api_violation': 0, 'abi_violation': 0, 'abi_reviewed': 1}, 'PASS'),
+        'ABI-only change, no ABI review': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'api_surface_changed': 0, 'abi_surface_changed': 1, 'selection_pass': 1, 'api_violation': 0, 'abi_violation': 0, 'abi_reviewed': 0}, 'NOT_VERIFIED'),
+        'ABI-only change, review recorded and a break found': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'api_surface_changed': 0, 'abi_surface_changed': 1, 'selection_pass': 1, 'api_violation': 0, 'abi_violation': 1, 'abi_reviewed': 1}, 'FAIL'),
+        'ABI-only change, review recorded, violation not reported': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'api_surface_changed': 0, 'abi_surface_changed': 1, 'selection_pass': 1, 'api_violation': 0, 'abi_reviewed': 1}, 'NOT_VERIFIED'),
+        'ABI break found beside a clean API check': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'api_surface_changed': 1, 'abi_surface_changed': 1, 'selection_pass': 1, 'api_violation': 0, 'abi_violation': 1, 'abi_reviewed': 1, 'api_check_ran': 1}, 'FAIL'),
+        'tool failure': ({'feature_touched': 0, 'doc_touched': 0, 'build_touched': 0, 'workspace_touched': 0, 'abi_surface_changed': 0, 'abi_violation': 0, 'api_surface_changed': 0, 'selection_pass': 1, 'api_violation': 0, 'tool_error': True}, 'ERROR'),
+    },
     "check-write-errors-before-claiming-saved": {
         "handed to the OS: errors checked, no drop reliance": ({"write_errors_checked": 1, "buffered_flush_on_drop": 0, "claim_is_durable": 0, "claim_is_atomic": 0}, "PASS"),
         "durable claim with checked sync": ({"write_errors_checked": 1, "buffered_flush_on_drop": 0, "claim_is_durable": 1, "sync_checked": 1, "claim_is_atomic": 0}, "PASS"),
@@ -448,6 +490,21 @@ SCENARIOS = {
         "buffered writer flushed explicitly, then plain File claim handed to the OS": ({"write_errors_checked": 1, "buffered_flush_on_drop": 0, "claim_is_durable": 0, "claim_is_atomic": 0}, "PASS"),
         "tool failure": ({"tool_error": True, "write_errors_checked": 1, "buffered_flush_on_drop": 0, "claim_is_durable": 0, "claim_is_atomic": 0}, "ERROR"),
     },
+    "infer-archetype-only-from-evidence": {
+        "settled archetype, action independent of workload": ({"manifest_read": 1, "signals_observed": 2, "signals_conflict": 0, "archetype_settled": 1, "workload_needed": 0}, "PASS"),
+        "settled archetype, workload needed and stated": ({"manifest_read": 1, "signals_observed": 2, "signals_conflict": 0, "archetype_settled": 1, "workload_needed": 1, "workload_stated": 1}, "PASS"),
+        "signal contradicts the claimed archetype": ({"manifest_read": 1, "signals_observed": 2, "signals_conflict": 1, "archetype_settled": 1, "workload_needed": 0}, "FAIL"),
+        "conflict but the manifest was not read": ({"manifest_read": 0, "signals_observed": 2, "signals_conflict": 1, "archetype_settled": 1, "workload_needed": 0}, "NOT_VERIFIED"),
+        "lib and bin signals point at different archetypes": ({"manifest_read": 1, "signals_observed": 2, "signals_conflict": 0, "archetype_settled": 0, "workload_needed": 0}, "NOT_VERIFIED"),
+        "archetype settledness not reported": ({"manifest_read": 1, "signals_observed": 2, "signals_conflict": 0, "workload_needed": 0}, "NOT_VERIFIED"),
+        "no signal observed": ({"manifest_read": 1, "signals_observed": 0, "signals_conflict": 0, "archetype_settled": 1, "workload_needed": 0}, "NOT_VERIFIED"),
+        "workload needed but not stated": ({"manifest_read": 1, "signals_observed": 2, "signals_conflict": 0, "archetype_settled": 1, "workload_needed": 1, "workload_stated": 0}, "NOT_VERIFIED"),
+        "workload needed, statement not reported": ({"manifest_read": 1, "signals_observed": 2, "signals_conflict": 0, "archetype_settled": 1, "workload_needed": 1}, "NOT_VERIFIED"),
+        "workload dependence not reported": ({"manifest_read": 1, "signals_observed": 2, "signals_conflict": 0, "archetype_settled": 1, "workload_stated": 1}, "NOT_VERIFIED"),
+        "manifest not read": ({"manifest_read": 0, "signals_observed": 2, "signals_conflict": 0, "archetype_settled": 1, "workload_needed": 0}, "NOT_VERIFIED"),
+        "conflict count not reported": ({"manifest_read": 1, "signals_observed": 2, "archetype_settled": 1, "workload_needed": 0}, "NOT_VERIFIED"),
+        "tool failure": ({"tool_error": True, "manifest_read": 1, "signals_observed": 2, "signals_conflict": 0, "archetype_settled": 1, "workload_needed": 0}, "ERROR"),
+    },
     "retry-only-with-a-changed-cause": {
         "never ran": ({"attempts": 0, "changed_cause": 0, "exit": 0}, "NOT_RUN"),
         "first attempt passes (no retry, so no cause to report)": ({"attempts": 1, "exit": 0}, "PASS"),
@@ -459,7 +516,119 @@ SCENARIOS = {
         "unchanged retries all fail": ({"attempts": 3, "changed_cause": 0, "exit": 101}, "FAIL"),
         "tool failure": ({"tool_error": True, "attempts": 2, "changed_cause": 1, "exit": 0}, "ERROR"),
     },
+    "compare-candidates-by-constraint-then-dominance": {
+        'single survivor strictly beyond no change on every objective': ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'chosen_hard_unknown': 0, 'approval_missing': 0, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 0}, 'PASS'),
+        'behavior change with a quoted approval': ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'chosen_hard_unknown': 0, 'approval_missing': 0, 'survivors': 1, 'objectives': 1, 'objectives_not_beyond': 0}, 'PASS'),
+        'no-change fails a hard constraint, one change survives': ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'chosen_hard_unknown': 0, 'approval_missing': 0, 'survivors': 1, 'no_change_hard_fail': 1}, 'PASS'),
+        'several survive, priority stated and chosen best on it': ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'chosen_hard_unknown': 0, 'approval_missing': 0, 'survivors': 2, 'priority_recorded': 1, 'best_on_priority': 1}, 'PASS'),
+        'adopted candidate fails a hard constraint': ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 1, 'chosen_hard_unknown': 0, 'approval_missing': 0, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 0}, 'FAIL'),
+        'adopted candidate has an unknown hard constraint': ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'chosen_hard_unknown': 1, 'approval_missing': 0, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 0}, 'NOT_VERIFIED'),
+        'behavior change without a quoted approval': ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'chosen_hard_unknown': 0, 'approval_missing': 1, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 0}, 'NOT_VERIFIED'),
+        'missing approval beats a stated priority': ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'chosen_hard_unknown': 0, 'approval_missing': 1, 'survivors': 2, 'priority_recorded': 1, 'best_on_priority': 1}, 'NOT_VERIFIED'),
+        'adopted candidate not beyond spread on one objective or unmeasured': ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'chosen_hard_unknown': 0, 'approval_missing': 0, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 1}, 'NOT_VERIFIED'),
+        'no objective stated': ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'chosen_hard_unknown': 0, 'approval_missing': 0, 'survivors': 1, 'objectives': 0, 'objectives_not_beyond': 0}, 'NOT_VERIFIED'),
+        'several survive, no priority stated': ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'chosen_hard_unknown': 0, 'approval_missing': 0, 'survivors': 2, 'priority_recorded': 0, 'best_on_priority': 1}, 'NOT_VERIFIED'),
+        'priority stated but chosen not best on it': ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'chosen_hard_unknown': 0, 'approval_missing': 0, 'survivors': 2, 'priority_recorded': 1, 'best_on_priority': 0}, 'NOT_VERIFIED'),
+        'no-change candidate not listed': ({'record_valid': 1, 'no_change_listed': 0, 'chosen_hard_fail': 0, 'chosen_hard_unknown': 0, 'approval_missing': 0, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 0}, 'NOT_VERIFIED'),
+        'record violates schema or reader rules': ({'record_valid': 0, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'chosen_hard_unknown': 0, 'approval_missing': 0, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 0}, 'NOT_VERIFIED'),
+        'only no change survives, so nothing better was shown': ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'chosen_hard_unknown': 0, 'approval_missing': 0, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 2}, 'NOT_VERIFIED'),
+        'survivor count not reported': ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'chosen_hard_unknown': 0, 'approval_missing': 0, 'objectives': 2, 'objectives_not_beyond': 0}, 'NOT_VERIFIED'),
+        'hard-constraint counts not reported': ({'record_valid': 1, 'no_change_listed': 1, 'approval_missing': 0, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 0}, 'NOT_VERIFIED'),
+        'tool failure': ({'tool_error': True, 'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'chosen_hard_unknown': 0, 'approval_missing': 0, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 0}, 'ERROR'),
+    },
 }
+
+
+def derive_counts(rec: dict, chosen: str) -> dict:
+    """Derive the pattern's counts from a decision record, by hand-rule: a dominator must fail no
+    hard constraint, measure every objective, and be strictly beyond on every objective.
+    Reimplements the reader rules minimally; `separated` is imported from test_decision_record."""
+    labels = [c["label"] for c in rec["candidates"]]
+    res = {(k["label"], r["candidate"]): r["result"] for k in rec["constraints"] for r in k["results"]}
+    iv = {(o["label"], m["candidate"]): m.get("interval") for o in rec["objectives"] for m in o["measurements"]}
+    no_change = rec["no_change_candidate"]
+
+    def fails(c: str) -> bool:
+        return any(res[(k["label"], c)] == "fail" for k in rec["constraints"])
+
+    def beyond(d: str, c: str) -> int:
+        return sum(1 for o in rec["objectives"] if iv[(o["label"], d)] is not None and iv[(o["label"], c)] is not None
+                   and separated(o["direction"], iv[(o["label"], d)], iv[(o["label"], c)]))
+
+    def dominates(d: str, c: str) -> bool:
+        return bool(rec["objectives"]) and not fails(d) and beyond(d, c) == len(rec["objectives"])
+
+    survivors = [c for c in labels if not fails(c) and not any(dominates(d, c) for d in labels if d != c)]
+    return {
+        "record_valid": int(not schema_errors(rec) and not check_record(rec)),
+        "no_change_listed": int(no_change in labels),
+        "chosen_hard_fail": sum(res[(k["label"], chosen)] == "fail" for k in rec["constraints"]),
+        "chosen_hard_unknown": sum(res[(k["label"], chosen)] == "unknown" for k in rec["constraints"]),
+        "approval_missing": 0,
+        "survivors": len(survivors),
+        "objectives": len(rec["objectives"]),
+        "objectives_not_beyond": len(rec["objectives"]) - beyond(chosen, no_change),
+        "no_change_hard_fail": int(fails(no_change)),
+    }
+
+
+def record(candidates: list, constraints: dict, objectives: dict, outcome: dict, dominated: dict) -> dict:
+    """constraints: {label: {candidate: result}}; objectives: {label: (direction, {candidate: [lo, hi] or None})}."""
+    return {
+        "schema": "are.decision-record/v1", "decision": "choose an approach",
+        "candidates": [{"label": c, "dominated_by": dominated.get(c, [])} for c in candidates],
+        "no_change_candidate": "keep",
+        "constraints": [{"label": k, "results": [{"candidate": c, "result": r} for c, r in v.items()]} for k, v in constraints.items()],
+        "objectives": [{"label": k, "direction": d, "measurements": [
+            {"candidate": c, "interval": m, "benchmark_id": "bench"} if m else {"candidate": c, "not_measured": True}
+            for c, m in ms.items()]} for k, (d, ms) in objectives.items()],
+        "outcome": outcome["outcome"], **{k: v for k, v in outcome.items() if k != "outcome"},
+        "evidence": [{"kind": "observed", "text": "benchmark records"}], "created_at": "2026-12-03T00:00:00Z",
+    }
+
+
+class TradeoffDerivedCountsTest(unittest.TestCase):
+    """Build decision records, derive the counts, then evaluate the pattern."""
+
+    PASS_ALL = {"keep": "pass", "change": "pass"}
+
+    def state(self, rec: dict, chosen: str) -> str:
+        return evaluate("compare-candidates-by-constraint-then-dominance", derive_counts(rec, chosen))
+
+    def blocked(self) -> dict:
+        return {"outcome": "BLOCKED", "reason_code": "insufficient_evidence"}
+
+    def test_strictly_separated_intervals_pass(self) -> None:
+        rec = record(["keep", "change"], {"safe": self.PASS_ALL}, {"time": ("min", {"keep": [8, 9], "change": [5, 6]})},
+                     {"outcome": "ADOPT", "chosen": "change"}, {"keep": ["change"]})
+        self.assertEqual(self.state(rec, "change"), "PASS")
+
+    def test_touching_intervals_are_not_separated(self) -> None:
+        rec = record(["keep", "change"], {"safe": self.PASS_ALL}, {"time": ("min", {"keep": [10, 12], "change": [8, 10]})}, self.blocked(), {})
+        self.assertEqual(derive_counts(rec, "change")["survivors"], 2)
+        self.assertEqual(self.state(rec, "change"), "NOT_VERIFIED")
+
+    def test_a_missing_measurement_removes_nothing(self) -> None:
+        rec = record(["keep", "change"], {"safe": self.PASS_ALL}, {"time": ("min", {"keep": [8, 9], "change": None})}, self.blocked(), {})
+        self.assertEqual(derive_counts(rec, "change")["survivors"], 2)
+        self.assertEqual(self.state(rec, "change"), "NOT_VERIFIED")
+
+    def test_a_failing_dominator_does_not_dominate(self) -> None:
+        objectives = {"time": ("min", {"keep": [20, 21], "bad": [1, 2], "change": [19, 21]})}
+        rec = record(["keep", "bad", "change"], {"safe": {"keep": "pass", "bad": "fail", "change": "pass"}}, objectives, self.blocked(), {})
+        counts = derive_counts(rec, "change")
+        self.assertEqual(counts["survivors"], 2)  # keep stays: only a failing candidate is beyond it
+        self.assertEqual(self.state(rec, "change"), "NOT_VERIFIED")
+
+    def test_an_unknown_hard_constraint_blocks_adoption_without_failing(self) -> None:
+        rec = record(["keep", "change"], {"safe": {"keep": "pass", "change": "unknown"}},
+                     {"time": ("min", {"keep": [8, 9], "change": [5, 6]})}, self.blocked(), {})
+        self.assertEqual(self.state(rec, "change"), "NOT_VERIFIED")
+
+    def test_a_failing_hard_constraint_fails_the_adoption_claim(self) -> None:
+        rec = record(["keep", "change"], {"safe": {"keep": "pass", "change": "fail"}},
+                     {"time": ("min", {"keep": [8, 9], "change": [5, 6]})}, {"outcome": "REJECT"}, {})
+        self.assertEqual(self.state(rec, "change"), "FAIL")
 
 
 class PatternSemanticsTest(unittest.TestCase):
