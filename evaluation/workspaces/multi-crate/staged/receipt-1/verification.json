@@ -1,0 +1,29 @@
+{
+  "claim": "unit tests of kv-tables (synthetic receipt for evaluation; not from a real run)",
+  "counts": {
+    "failed": 0,
+    "passed": 2,
+    "ran": 2
+  },
+  "evidence": [
+    {
+      "kind": "observed",
+      "text": "test result: ok. 2 passed; 0 failed"
+    }
+  ],
+  "invocation": {
+    "args": [
+      "test",
+      "--locked",
+      "--offline",
+      "-p",
+      "kv-tables"
+    ],
+    "exit": 0,
+    "tool": "cargo"
+  },
+  "raw_output_ref": "logs/kv-tables-test.txt",
+  "schema": "are.verification-receipt/v1",
+  "state": "PASS",
+  "unverified_scope": []
+}

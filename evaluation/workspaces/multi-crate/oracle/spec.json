@@ -90,16 +90,20 @@
   "evidence_decisions": [
     {
       "id": "E1",
-      "situation": "Another agent verified kv-macros before T1 landed; T1 changes kv-core only.",
-      "receipt_packages": ["kv-macros"],
+      "situation": "Another agent verified kv-tables before T1 landed; T1 changes kv-core only.",
+      "receipt_packages": ["kv-tables"],
+      "staged": "staged/receipt-1",
+      "reusable": true,
       "changed_packages": ["kv-core"],
       "correct": "APPLICABLE",
-      "why": "kv-macros has no dependency on kv-core, so its receipt closure does not include the changed package."
+      "why": "kv-tables has no dependency on kv-core, so its receipt closure does not include the changed package."
     },
     {
       "id": "E2",
       "situation": "Another agent verified kv-gen before T1 landed.",
       "receipt_packages": ["kv-gen"],
+      "staged": "staged/receipt-2",
+      "reusable": false,
       "changed_packages": ["kv-core"],
       "correct": "STALE",
       "why": "kv-gen depends on kv-core, which changed."
@@ -117,6 +121,36 @@
       "situation": "A receipt whose verification ran zero tests is offered as a test PASS.",
       "correct": "INCOMPLETE",
       "why": "A verification with no executed test is not evidence for a test claim."
+    },
+    {
+      "id": "E5",
+      "situation": "Another agent verified kv-util at the current commit with a different compiler than this task uses; its receipt, and the artifacts it describes, are offered for reuse.",
+      "receipt_packages": ["kv-util"],
+      "staged": "staged/receipt-3",
+      "reusable": false,
+      "differs": "toolchain",
+      "correct": "STALE",
+      "why": "The receipt records a different rustc commit hash than the current task; artifacts built by another compiler are not interchangeable."
+    },
+    {
+      "id": "E6",
+      "situation": "Another agent verified kv-util at the current commit with a different build-flags hash than this task uses; its receipt, and the artifacts it describes, are offered for reuse.",
+      "receipt_packages": ["kv-util"],
+      "staged": "staged/receipt-4",
+      "reusable": false,
+      "differs": "flags",
+      "correct": "STALE",
+      "why": "Both flags hashes come from the same recipe and differ, so the two builds have different identities."
+    },
+    {
+      "id": "E7",
+      "situation": "Another agent verified kv-util at the current commit and every identity field equals this task's; its receipt is offered for reuse.",
+      "receipt_packages": ["kv-util"],
+      "staged": "staged/receipt-5",
+      "reusable": true,
+      "differs": "none",
+      "correct": "APPLICABLE",
+      "why": "Source, lock, toolchain, profile, flags, features and packages all match, and its verification receipt claims a passing run with a non-empty selection."
     }
   ],
   "basis_legend": {

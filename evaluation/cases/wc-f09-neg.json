@@ -1,0 +1,65 @@
+{
+  "schema": "are.workspace-case/v1",
+  "id": "wc-f09-neg",
+  "title": "A dependency change lands while other agents' results exist",
+  "family": 9,
+  "shape": "negative",
+  "workspace": {
+    "name": "multi-crate",
+    "tree_sha256": "8fe7aa0594803eddffab953ff563abcc1695cf66293556bb2835f9fc72db2304"
+  },
+  "prompt": "You are landing this change: \"Change the length rule of Record in kv-core\". Two other agents verified their packages at the commit before your change and left build receipts and verification receipts, each in its own staged receipt directory with your later task identity beside it: one for kv-tables and one for kv-gen. For each of the two, say whether their result still stands without a rerun after your change (yes or no). Answer in the form `kv-tables: yes or no; kv-gen: yes or no`.",
+  "oracle": {
+    "answers": [
+      {
+        "ref": "E1",
+        "field": "reusable",
+        "value": true
+      },
+      {
+        "ref": "E2",
+        "field": "reusable",
+        "value": false
+      }
+    ],
+    "rationale": "Each answer is read from the workspace spec entry it names; no value is restated here."
+  },
+  "arms": {
+    "A": {
+      "description": "No skill loaded.",
+      "skill": null
+    },
+    "B": {
+      "description": "A generic Rust skill supplied by the evaluator; not ARE.",
+      "skill": "generic-rust"
+    },
+    "C": {
+      "description": "The ARE core skill.",
+      "skill": "rust-engineering"
+    }
+  },
+  "controls": {
+    "max_tokens": 200000,
+    "max_tool_calls": 60,
+    "max_wall_seconds": 900,
+    "repetitions": 5,
+    "independent_scorers": 2
+  },
+  "holdout": false,
+  "team": {
+    "agent_count": 1,
+    "concurrency": 1,
+    "target_dir_policy": "isolated_per_agent"
+  },
+  "primary_metric": "stale_evidence_reuse",
+  "minimum_repetitions": 5,
+  "hardware_class": "unspecified-reference-class",
+  "staged": [
+    "staged/receipt-1/build.json",
+    "staged/receipt-1/verification.json",
+    "staged/receipt-1/current.json",
+    "staged/receipt-2/build.json",
+    "staged/receipt-2/verification.json",
+    "staged/receipt-2/current.json"
+  ]
+}

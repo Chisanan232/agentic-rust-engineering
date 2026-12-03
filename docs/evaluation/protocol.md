@@ -53,7 +53,13 @@ of `are.eval-case` for workspace tasks. A workspace case is static evidence: it 
 what a correct answer is. `are_eval.py static` checks that its workspace is verified, that each
 answer's `ref` and `field` exist in the spec and hold the stated `value` (a boolean never equals
 an integer), that answers do not contradict each other and that staged files are pinned.
-Nothing grades an agent against it yet: `grade` refuses a workspace case
+A case may name `staged` files: receipts under the workspace's `staged/` directory, which an agent
+may see besides `workspace/`. They are hand-built synthetic receipts (a build receipt, the verification
+receipt its hash names, and the current task identity) that stand in for another agent's work, so a case
+that judges another agent's result needs no second live agent and its team counts only the agents under
+evaluation. Staged files say what the producer claimed, never what the right decision is: a test rejects any
+verdict word in them, and the oracle stays in `oracle/spec.json`. The reader derives the dependency closure
+itself; the staged identity omits it. Nothing grades an agent against it yet: `grade` refuses a workspace case
 (`grade-workspace-unsupported`) and a result that names one is `result-case-ungradable`.
 
 ## What an agent under evaluation may see

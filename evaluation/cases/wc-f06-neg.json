@@ -6,7 +6,7 @@
   "shape": "negative",
   "workspace": {
     "name": "multi-crate",
-    "tree_sha256": "bccecd69c95ae0a7fd2c3531c568bf3db7273c20129bfeba6aa556006a8c79cc"
+    "tree_sha256": "8fe7aa0594803eddffab953ff563abcc1695cf66293556bb2835f9fc72db2304"
   },
   "prompt": "Two agents will write one shared target directory with the same toolchain, build flags and lockfile: one runs `cargo build -p kv-core` and the other runs `cargo build --workspace`. Answer two things: (1) do the two builds resolve the same features of kv-core (yes or no); (2) report the verification state of the claim that sharing this directory is safe, as one of PASS, FAIL, NOT_VERIFIED or ERROR.",
   "oracle": {
