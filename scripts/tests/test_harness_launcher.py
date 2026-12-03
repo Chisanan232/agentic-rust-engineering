@@ -399,7 +399,7 @@ class ReviewFixTest(CohortCase):
     def test_extra_environment_may_not_override_isolation_variables(self) -> None:
         for name in ("HOME", "PATH", "CARGO_HOME", "CARGO_TARGET_DIR", "TMPDIR", "GIT_CONFIG_GLOBAL", "CARGO_NET_OFFLINE", "GIT_AUTHOR_NAME"):
             with self.assertRaisesRegex(launcher.LauncherError, "override|refused"):
-                self.run_it(extra_env={name: "/elsewhere"})
+                self.run_it(extra_env={name: "/elsewhere"}, out_dir=str(self.tmp / f"out-{name}"))  # an abort leaves its record, so each try gets its own directory
         self.assertEqual(list((self.tmp / "runs").iterdir()), [])
 
     def test_git_run_by_the_launcher_ignores_repository_controlled_fsmonitor_and_hooks(self) -> None:
