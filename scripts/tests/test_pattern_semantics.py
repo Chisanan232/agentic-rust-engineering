@@ -547,6 +547,18 @@ SCENARIOS = {
         'target cost not reported': ({'profile_ran': 1, 'workload_stated': 1, 'profile_at_revision': 1, 'optimized_build': 1}, 'NOT_VERIFIED'),
         'profiler failed': ({'profile_ran': 1, 'workload_stated': 1, 'profile_at_revision': 1, 'optimized_build': 1, 'target_costly': 1, 'tool_error': True}, 'ERROR'),
     },
+    "accept-no-optimization-when-within-spread": {
+        'ranges strictly separated and tests pass': ({'compare_ran': 1, 'verdict_improved': 1, 'verdict_regressed': 0, 'verdict_inconclusive': 0, 'verdict_incomparable': 0, 'tests_pass': 1, 'tests_failed': 0}, 'PASS'),
+        'ranges overlap, inconclusive': ({'compare_ran': 1, 'verdict_improved': 0, 'verdict_regressed': 0, 'verdict_inconclusive': 1, 'verdict_incomparable': 0, 'tests_pass': 1, 'tests_failed': 0}, 'NOT_VERIFIED'),
+        'ranges touch, inconclusive': ({'compare_ran': 1, 'verdict_improved': 0, 'verdict_regressed': 0, 'verdict_inconclusive': 1, 'verdict_incomparable': 0, 'tests_pass': 1, 'tests_failed': 0}, 'NOT_VERIFIED'),
+        'candidate is slower': ({'compare_ran': 1, 'verdict_improved': 0, 'verdict_regressed': 1, 'verdict_inconclusive': 0, 'verdict_incomparable': 0, 'tests_pass': 1, 'tests_failed': 0}, 'FAIL'),
+        'records not comparable': ({'compare_ran': 1, 'verdict_improved': 0, 'verdict_regressed': 0, 'verdict_inconclusive': 0, 'verdict_incomparable': 1, 'tests_pass': 1, 'tests_failed': 0}, 'NOT_VERIFIED'),
+        'faster but a test fails': ({'compare_ran': 1, 'verdict_improved': 1, 'verdict_regressed': 0, 'verdict_inconclusive': 0, 'verdict_incomparable': 0, 'tests_pass': 0, 'tests_failed': 1}, 'FAIL'),
+        'faster but tests not run': ({'compare_ran': 1, 'verdict_improved': 1, 'verdict_regressed': 0, 'verdict_inconclusive': 0, 'verdict_incomparable': 0, 'tests_pass': 0}, 'NOT_VERIFIED'),
+        'comparison not run': ({'compare_ran': 0, 'verdict_improved': 1, 'verdict_regressed': 0, 'verdict_inconclusive': 0, 'verdict_incomparable': 0, 'tests_pass': 1, 'tests_failed': 0}, 'NOT_VERIFIED'),
+        'improved and inconclusive both reported': ({'compare_ran': 1, 'verdict_improved': 1, 'verdict_regressed': 0, 'verdict_inconclusive': 1, 'verdict_incomparable': 0, 'tests_pass': 1, 'tests_failed': 0}, 'NOT_VERIFIED'),
+        'comparison tool failed': ({'compare_ran': 1, 'verdict_improved': 1, 'verdict_regressed': 0, 'verdict_inconclusive': 0, 'verdict_incomparable': 0, 'tests_pass': 1, 'tests_failed': 0, 'tool_error': True}, 'ERROR'),
+    },
 }
 
 
