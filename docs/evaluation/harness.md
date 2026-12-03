@@ -1,0 +1,82 @@
+# Cohort launcher, collectors and adapters
+
+Status: built and tested against stub agents that spend no tokens. **No real agent has been run.** Every
+real-agent result is `NOT_RUN` ([coverage-matrix.md](coverage-matrix.md)); nothing here authorizes a run. A run
+needs the owner's explicit authorization ([protocol.md](protocol.md)) and the open items in
+[preregistration-record.md](preregistration-record.md).
+
+The harness is two separate pieces ([ADR 0009](../adr/0009-preregistration-of-the-comparative-experiment.md)): the launcher
+and collectors under `evaluation/harness/` start agents and record what they saw; the offline runner
+`evaluation/runner/are_eval.py` validates and grades. The launcher never scores. Scoring is a separate step by a
+session that did not launch the runs.
+
+## What the launcher does
+
+`launcher.py` runs one cohort: two concurrent agents of one family on one arm.
+
+1. Creates a unique directory under the run root (outside the user's home and this repository), a fresh repository from the
+   case's `workspace/` tree only, one bare origin, and per agent a clone, a Cargo target directory, a Cargo home and a temp
+   directory. It deletes only that directory when it is done.
+2. Starts each agent from an argv list (no shell) in its own session with an environment built from named values only
+   (`PATH`, `HOME` set to the per-arm evaluation home, Cargo and git variables, `CARGO_NET_OFFLINE=true`). Nothing is inherited.
+3. Reads each raw event stream, counts tokens under the **enforcing definition**, stops both agents at 85% of the cap or at the
+   wall cap (SIGTERM, then SIGKILL after a grace period), and records a harness stop as `stop_started_by_harness`, not as an
+   intervention.
+4. Writes the transcript, the ledger and the inputs of the frozen checklist, then asks the checklist for the verdict and seals
+   only `harness_valid` or `harness_invalid`. An input it could not supply makes the checklist answer `unverifiable`, and the
+   launcher refuses to record the cohort.
+5. Wrapping for the host's queue: `launcher.py submit --heavy-run PATH --label L --bytes N -- run ...` builds one
+   `heavy-run --class auto` step (`--dry-run` prints it). The wrapper path is an argument; it is not hard-coded.
+
+The enforcing token definition is a **required argument** (`--token-components`) with no default; the owner has not recorded it
+yet, and a run cannot start without it. D1, D2 and D3 totals are written beside the run for information only.
+
+## Owner login (once per family and arm)
+
+The launcher never copies, reads or prints a credential. It checks that the adapter's expected login files exist in the
+per-arm evaluation home, by existence only. The owner creates that login once, on the machine that will run the cohort, by running
+the agent's own login command with `HOME` set to that evaluation home (one directory per family and arm, outside the run root). Where each
+CLI keeps its login (a file in that home, or the host's keychain) is **unverified here**; the expected paths in the adapters are
+assumptions to check at the first authorized probe. The statement that an arm's home holds credentials only the way the host's login
+stores them is attested by the launcher operator in the launch record.
+
+## Collectors
+
+`collectors.py` turns raw collector logs into ledger fields. The wrapper, cargo shim and sampler executables are **planned, not built**:
+only their log formats are defined and parsed, so build CPU, duplicate compilations and lock contention are `not_measured` until they exist.
+Cache hit rate and disk write volume have no collector on this host and are always `not_measured`. A collector that is absent is
+`not_measured`, never 0.
+
+The file-access input is partial: paths that cargo and rustc were handed, plus a post-run directory diff that sees writes, not reads.
+It is offered as `collected` only when the caller passes the explicit `accept_partial_access_log`. The diff compares mode, inode, size,
+mtime, ctime and a content hash, and treats any cap, unreadable entry, swapped entry or unhashed large file as incomplete, which leaves
+the isolation check not checkable instead of clean.
+
+## Adapters
+
+| Adapter | Started with | Usage | Notes |
+|---|---|---|---|
+| `StubAgent` | a scripted child process doing real git work | scripted | always `simulated`; behaviors: correct, false PASS, zero-test claim, stale reuse, unnecessary change, crash, token-hungry, rate limit, canary leak, intervention, hang |
+| `ClaudeCodeAgent` | `claude -p ... --output-format stream-json --verbose` and the pinned flags | per assistant message, counted once per message id | `real_agent_run`; NOT_RUN |
+| `CodexAgent` | `codex exec --json ...` and the pinned flags | `turn.completed` only, so no mid-run count | `real_agent_run`; NOT_RUN; no cache-creation figure |
+
+`launcher.py print-argv --family claude_code|codex --settings FILE` prints the exact argv for a pinned-settings file and starts nothing.
+`launcher.py run` accepts only stub agents and refuses a real adapter as `NOT_RUN`.
+
+Sources (retrieved 2026-12-03): the Claude Code CLI reference (code.claude.com/docs/en/cli-reference), its headless mode page
+(code.claude.com/docs/en/headless: stream-json, `system/init`, `system/api_retry`, SIGTERM exit status 143) and Agent SDK reference
+(code.claude.com/docs/en/agent-sdk/typescript: usage field names), and the Codex non-interactive mode page
+(learn.chatgpt.com/docs/non-interactive-mode: `--json` event types, `turn.completed` usage fields, `--output-schema`, `-o`,
+`--ephemeral`). Flag names were also checked with `claude --help`, `codex exec --help` and `codex features list`, offline.
+The sample streams in the tests are written by hand from those pages; they are not captured output.
+
+What the pages leave unsaid is recorded as `not_measured`, not guessed: whether the Codex `input_tokens` figure includes the cached
+tokens, whether reasoning tokens are inside `output_tokens`, the item schema, and instruction files in the Claude `init` event
+(absent, so the effective-configuration check stays open).
+
+## Known conflict (open decision)
+
+A process the harness stopped is recorded with its real exit status and no final report. `are_eval.py` and the checklist both read a
+non-zero exit without a report as an abnormal exit, so a cohort stopped at a cap grades `INVALID`, which contradicts ADR 0009
+sections 3 and 5. The fix is a rule change in the runner and the checklist, keyed on `stop_started_by_harness` with a `token_cap` or
+`time_cap` exit reason; the launcher does not record a zero it did not observe.
