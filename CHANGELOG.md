@@ -40,6 +40,9 @@ is NOT_RUN and unsupported; the highest evidence class reached is static.
 
 ### Changed
 
+- `eval-result` v2 gained the outcome `INVALID` (a cohort the harness checklist excluded; it carries a
+  reason and no scores). A reader written before this change must handle it. The runner gained
+  `grade-team`, which grades a simulated or real two-agent cohort; no real cohort exists.
 - The license is Apache-2.0 only.
 - Evaluation result and case schemas gained a second version with team and
   primary-metric support and system metrics; every system metric is currently

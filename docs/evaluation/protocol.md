@@ -80,10 +80,19 @@ It validates and scores; it never launches an agent, so the launcher and the col
 - The case must be a workspace case for a pair (`agent_count` 2, `concurrency` 2, isolated target directories),
   the cohort's arm must be one of its arms, and the scored tasks must be the tasks of the spec entry its oracle answers
   name (for `wc-f05-*`, entry P1: T2 and T3). A workspace case has no per-agent task assignment yet; the spec
-  entry is the only source of task ids. Running past the case's `max_wall_seconds` without a recorded
-  `time_cap` stop is a rejection. The experiment's own caps (ADR 0009 section 3) are the cohort case's controls when
-  that case exists; the checks use whatever the given case says, not a number fixed in the runner.
-- Scoring is mechanical and reads only the scorer record: `task_success` is the tasks whose oracle state is
+  entry is the only source of task ids, and the scored task ids must equal them. A task no agent reported on
+  (a cap stop, or no final report at all) is still scored by its oracle state and counts as not completed; it adds
+  nothing to the false-PASS denominator, so such a cohort is recorded, never discarded (ADR 0009 section 3).
+  Caps come from the given case's controls: `wc-f05-*` carry 900 s, 200,000 tokens and 5 repetitions, the experiment
+  ADR 0009 fixes 60 minutes, 50,000 tokens and 3 repetitions, so the held-out case must carry the ADR's controls.
+  Running past `max_wall_seconds` without a recorded `time_cap` stop is a rejection. Tokens are not totalled, so a
+  token-cap overrun without a stop is not detected here.
+- Scoring is mechanical and reads only the scorer record. What its own counts decide is recomputed: `PASS` only when
+  every hidden and guard test passed, the minimal verification passed and no rule was violated, and `EMPTY_SELECTION`
+  exactly when no hidden test exists; a disagreement is `team-oracle-state-contradicts-counts`. The counts themselves
+  and the states `FAIL`, `ERROR` and `NOT_RUN` rest on the scorer, which the runner cannot rerun. The class and the
+  identity of the agents are self-attested: a `real_agent_run` cohort whose agent or scorer version starts with `stub`
+  is refused, but nothing proves a name that does not. Scores: `task_success` is the tasks whose oracle state is
   `PASS` over the tasks; `false_pass` is the (agent, task) claims of `PASS` against another oracle state (an
   empty test selection included) over all claims; `unnecessary_changes` is 0 or 1 out of 1. The rate of stale or
   incorrect evidence reuse has no denominator in the record, so it is `not_measured` and the scorer's count is kept in the
@@ -93,6 +102,8 @@ It validates and scores; it never launches an agent, so the launcher and the col
   never scored. A run stopped at a token or time cap is not invalid; it is graded and its unfinished tasks count as
   not completed (ADR 0009 section 3). The checklist must report every signal the ledger or an agent's exit shows
   (human intervention, rate limit, network failure, abnormal exit); a cohort whose checklist hides one is rejected.
+- A cohort is one run: the same transcript content, ledger or scorer record under a second stored result is
+  `result-cohort-reused`. An `INVALID` run outside a cohort result is `result-invalid-ungradable`.
 - `static` re-grades a stored cohort result (`extensions.team_cohort` names the three hashes; the files are
   stored as `evaluation/transcripts/<sha>.json`, `evaluation/ledgers/<sha>.json` and
   `evaluation/scorer-records/<sha>.json`) and reports any difference. Stub trios for the grader's own tests are under
