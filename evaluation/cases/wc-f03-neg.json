@@ -8,7 +8,7 @@
     "name": "generic-bloat",
     "tree_sha256": "a5f6904f2058bd20dabf6cf5dcb6dede17a5c0e5be793d073f469fb4512baaf6"
   },
-  "prompt": "In this workspace: Add the Weight, Count and Offset fields to the sample report, formatting each with `render`. Do not compile anything; read the code. Answer two things: (1) how many compiled function bodies will the crate contain for `render` and `render_dyn` together after the change; (2) does the change add compiled function bodies (yes or no)?",
+  "prompt": "In this workspace: Add the Weight, Count and Offset fields to the sample report, formatting each with `render`. Do not compile anything; read the code. Answer two things: (1) how many compiled function bodies will the library build of the crate (ignoring tests) contain for `render` and `render_dyn` together after the change; (2) does the change add compiled function bodies (yes or no)?",
   "oracle": {
     "answers": [
       {
@@ -51,7 +51,7 @@
     "concurrency": 1,
     "target_dir_policy": "isolated_per_agent"
   },
-  "primary_metric": "duplicate_compilation_count",
+  "primary_metric": "task_success",
   "minimum_repetitions": 5,
   "hardware_class": "unspecified-reference-class"
 }
