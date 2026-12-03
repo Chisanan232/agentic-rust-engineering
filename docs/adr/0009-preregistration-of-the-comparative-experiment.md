@@ -59,7 +59,7 @@ Each model call reports input tokens, cache-creation tokens, cache-read tokens a
 
 ### 8. Relation to ADR 0006 and the runner
 
-ADR 0006's single-claim oracle does not grade a team cohort, and the runner has no team grading mode. Until a team mode exists, a cohort cannot be recorded as a `real_agent_run` result and is published as a report that names its evidence status and claims no ADR 0006 effectiveness result. When the mode exists, the manifest is per cohort, with the hash of each agent's raw stream and of the cohort's ledger. ADR 0006 and ADR 0007 gain amendment lines when that mode ships.
+ADR 0006's single-claim oracle does not grade a team cohort. The runner has a team grading mode: `are_eval.py grade-team` grades one cohort from a team transcript, run ledger and scorer record bound by SHA-256, and prints an eval-result v2 whose evidence class is the transcript's own. A real_agent_run cohort needs a manifest naming the transcript hash; the transcript names each agent's raw-stream hash and the ledger hash, so the manifest reaches both. A cohort the ledger checklist excluded is INVALID and carries no scores. A run stopped at a cap is graded (section 3). Until the first authorized run, every cohort in this repository is a simulated stub and claims no ADR 0006 effectiveness result. ADR 0006 and ADR 0007 carry amendment lines for this mode.
 
 ### 9. Conditions for acceptance
 

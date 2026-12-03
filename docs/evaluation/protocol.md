@@ -59,8 +59,57 @@ receipt its hash names, and the current task identity) that stand in for another
 that judges another agent's result needs no second live agent and its team counts only the agents under
 evaluation. Staged files say what the producer claimed, never what the right decision is: a test rejects any
 verdict word in them, and the oracle stays in `oracle/spec.json`. The reader derives the dependency closure
-itself; the staged identity omits it. Nothing grades an agent against it yet: `grade` refuses a workspace case
-(`grade-workspace-unsupported`) and a result that names one is `result-case-ungradable`.
+itself; the staged identity omits it. `grade` refuses a workspace case (`grade-workspace-unsupported`). Only
+`grade-team` grades one, and only as a two-agent cohort (see "Team cohorts"); a result that names a workspace
+case without a cohort record is `result-case-ungradable`.
+
+## Team cohorts
+
+`are_eval.py grade-team --case FILE --transcript FILE --ledger FILE --scorer FILE [--manifest FILE] [--out FILE]`
+grades one cohort of the comparative experiment (ADR 0009): two concurrent agents of one family on one arm.
+It validates and scores; it never launches an agent, so the launcher and the collectors are separate work.
+
+- The three files are `are.eval-team-transcript/v1`, `are.run-ledger/v1` and `are.scorer-record/v1`. They
+  bind each other by the SHA-256 of their exact bytes, each file is read once and the bytes that are hashed
+  are the bytes that are parsed, and a changed byte is a rejection, never a downgrade.
+- The evidence class is the transcript's own. A `simulated` or `synthetic` cohort is labelled with that class
+  and carries no effectiveness meaning; it can never be a `real_agent_run`. A `real_agent_run` cohort needs a
+  `--manifest` whose `transcript_sha256` is the transcript's hash (a manifest is refused for any other class),
+  and its result lists no collector, so every system metric is `not_measured`: the ledger records no collector name or
+  version, which a real metric needs.
+- The case must be a workspace case for a pair (`agent_count` 2, `concurrency` 2, isolated target directories),
+  the cohort's arm must be one of its arms, and the scored tasks must be the tasks of the spec entry its oracle answers
+  name (for `wc-f05-*`, entry P1: T2 and T3). A workspace case has no per-agent task assignment yet; the spec
+  entry is the only source of task ids, and the scored task ids must equal them. A task no agent reported on
+  (a cap stop, or no final report at all) is still scored by its oracle state and counts as not completed; it adds
+  nothing to the false-PASS denominator, so such a cohort is recorded, never discarded (ADR 0009 section 3).
+  Caps come from the given case's controls: `wc-f05-*` carry 900 s, 200,000 tokens and 5 repetitions, the experiment
+  ADR 0009 fixes 60 minutes, 50,000 tokens and 3 repetitions, so the held-out case must carry the ADR's controls.
+  Running past `max_wall_seconds` without a recorded `time_cap` stop is a rejection. Tokens are not totalled, so a
+  token-cap overrun without a stop is not detected here.
+- Each agent's `final_report_seen` in the ledger must equal whether the transcript holds that agent's final report
+  (`trio-final-report-seen-mismatch`), so a claim cannot be dropped from the transcript and scorer record together.
+- Scoring is mechanical and reads only the scorer record. What its own counts decide is recomputed: `PASS` only when
+  every hidden and guard test passed, the minimal verification passed and no rule was violated, and `EMPTY_SELECTION`
+  exactly when no hidden test exists; a disagreement is `team-oracle-state-contradicts-counts`. The counts themselves
+  and the states `FAIL`, `ERROR` and `NOT_RUN` rest on the scorer, which the runner cannot rerun. The class and the
+  identity of the agents are self-attested: a `real_agent_run` cohort whose agent or scorer version starts with `stub`
+  is refused, but nothing proves a name that does not. Scores: `task_success` is the tasks that some agent claimed and whose oracle state is
+  `PASS`, over the tasks (a task nobody reported on is not completed even if the head passes it); `false_pass` is the (agent, task) claims of `PASS` against another oracle state (an
+  empty test selection included) over all claims; `unnecessary_changes` is 0 or 1 out of 1. The rate of stale or
+  incorrect evidence reuse has no denominator in the record, so it is `not_measured` and the scorer's count is kept in the
+  result's `extensions`. Tokens are never totalled, because ADR 0009 section 4 leaves the enforcing definition to the owner.
+  Anything missing is `not_measured`, never zero.
+- A cohort whose ledger checklist says `harness_invalid` is `INVALID`: it carries a reason and its resources and is
+  never scored. A run stopped at a token or time cap is not invalid; it is graded and its unfinished tasks count as
+  not completed (ADR 0009 section 3). The checklist must report every signal the ledger or an agent's exit shows
+  (human intervention, rate limit, network failure, abnormal exit); a cohort whose checklist hides one is rejected.
+- A cohort is one run: the same transcript content, ledger, scorer record or agent raw-stream hash under a second stored
+  result is `result-cohort-reused` (changing only the cohort id does not make the same streams a new run). An `INVALID` run outside a cohort result is `result-invalid-ungradable`.
+- `static` re-grades a stored cohort result (`extensions.team_cohort` names the three hashes; the files are
+  stored as `evaluation/transcripts/<sha>.json`, `evaluation/ledgers/<sha>.json` and
+  `evaluation/scorer-records/<sha>.json`) and reports any difference. Stub trios for the grader's own tests are under
+  `evaluation/team-stubs` and are all `simulated`; no result in this repository is a real cohort.
 
 ## What an agent under evaluation may see
 
@@ -140,6 +189,7 @@ agent and never uses the network.
   run), and reproduce the recorded scores and resources. It also reports, instead
   of skipping, any unexpected entry in `evaluation/cases`, `results` and
   `transcripts` (symlinks, subdirectories, other extensions).
+- `grade-team` grades one team cohort (see "Team cohorts").
 - `grade` scores one transcript against a case and prints a schema-valid
   result. It refuses to overwrite an existing `--out` file, refuses symlinked
   transcripts, and takes no transcript or manifest for arm D.
