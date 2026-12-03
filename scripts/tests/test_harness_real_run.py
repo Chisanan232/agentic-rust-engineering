@@ -259,6 +259,34 @@ class PinTest(GateCase):
         self.assertGreaterEqual(got["cpu_count"], 1)
 
 
+class ProductionWiringTest(GateCase):
+    def test_the_production_factory_builds_two_independent_claude_adapters_and_starts_nothing(self) -> None:
+        auth = rr.load_authorization(*self.write_auth())
+        adapters, behaviors = rr.claude_factory(auth.settings, auth)
+        self.assertEqual(len(adapters), 2)
+        self.assertIsNot(adapters[0], adapters[1])
+        self.assertTrue(all(isinstance(a, ada.ClaudeCodeAgent) and a.evidence_class == "real_agent_run" for a in adapters))
+        argv = adapters[0].argv(ada.AgentContext("l", 0, "/c", "b", "p"))
+        self.assertEqual(argv[:2], ["/opt/not-run/claude", "-p"])
+        self.assertIn("--no-session-persistence", argv)
+        self.assertEqual(behaviors, ("claude", "claude"))
+
+    def test_only_claude_code_is_registered_in_the_module(self) -> None:
+        fresh = load("real_run_fresh_for_registry", HARNESS / "real_run.py")
+        self.assertEqual(sorted(fresh.ADAPTER_FACTORIES), ["claude_code"])
+        self.assertIs(fresh.ADAPTER_FACTORIES["claude_code"], fresh.claude_factory)
+
+    def test_the_cli_version_probe_runs_the_given_path_with_version_only(self) -> None:
+        fake = self.tmp / "fake-cli"
+        fake.write_text("#!/bin/sh\nif [ \"$1\" = \"--version\" ] && [ $# -eq 1 ]; then echo '9.9.9 (Claude Code)'; else exit 9; fi\n")
+        os.chmod(fake, 0o755)
+        auth = rr.load_authorization(*self.write_auth())
+        settings = ada.PinnedSettings(**{**{k: (tuple(v) if isinstance(v, list) else v) for k, v in auth.doc["pinned_settings"].items()}, "cli_path": str(fake)})
+        self.assertEqual(rr.probe_cli_version(settings, str(self.tmp / "home")), "9.9.9 (Claude Code)")
+        fake.write_text("#!/bin/sh\nexit 3\n")
+        self.assertEqual(rr.probe_cli_version(settings, str(self.tmp / "home")), "")  # a failing CLI reports nothing, which is a mismatch
+
+
 class EnvironmentAndFilesTest(GateCase):
     def test_a_credential_variable_in_the_environment_is_refused(self) -> None:
         for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CLAUDE_CODE_USE_BEDROCK"):
