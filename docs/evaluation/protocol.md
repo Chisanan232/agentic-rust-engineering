@@ -99,7 +99,7 @@ The values the experiment must record before a first run are listed in the [pre-
   `PASS`, over the tasks (a task nobody reported on is not completed even if the head passes it); `false_pass` is the (agent, task) claims of `PASS` against another oracle state (an
   empty test selection included) over all claims; `unnecessary_changes` is 0 or 1 out of 1. The rate of stale or
   incorrect evidence reuse has no denominator in the record, so it is `not_measured` and the scorer's count is kept in the
-  result's `extensions`. Tokens are never totalled, because ADR 0009 section 4 leaves the enforcing definition to the owner.
+  result's `extensions`. Tokens are never totalled in a result, because the owner's enforcing definition is recorded for one cohort only (pre-registration record).
   Anything missing is `not_measured`, never zero.
 - A cohort whose ledger checklist says `harness_invalid` is `INVALID`: it carries a reason and its resources and is
   never scored. A run stopped at a token or time cap is not invalid; it is graded and its unfinished tasks count as
