@@ -12,7 +12,9 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
+import time
 import sys
 import tempfile
 import unittest
@@ -30,9 +32,9 @@ def load():
     return mod
 
 
-def run_cli(*args: str, env=None):
+def run_cli(*args: str, env=None, cwd=None):
     proc = subprocess.run([sys.executable, "-B", "-I", str(SCRIPT), *args], capture_output=True, text=True,
-                          env=env, timeout=60)
+                          env=env, cwd=cwd, timeout=60)
     return proc.returncode, proc.stdout, proc.stderr
 
 
@@ -270,6 +272,7 @@ class UsageTest(unittest.TestCase):
 FAKE = """#!{python}
 import sys
 mode = {mode!r}
+open({log!r}, "a").write(" ".join(sys.argv[1:]) + "\\n")
 if mode == "ok":
     sys.stdout.write(open({fixture!r}).read())
 elif mode == "fail":
@@ -279,6 +282,11 @@ elif mode == "big":
     sys.stdout.write("x" * 5000)
 elif mode == "hang":
     import time
+    time.sleep(30)
+elif mode == "spawn":
+    import subprocess, time
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    open({log!r} + ".pid", "w").write(str(child.pid))
     time.sleep(30)
 elif mode == "rustc":
     print("rustc 1.80.0 (abcdef 2024-01-01)")
@@ -300,7 +308,7 @@ class LiveModeTest(unittest.TestCase):
 
     def fake(self, name: str, mode: str, fixture: str = "library.metadata.json") -> None:
         p = self.bin / name
-        p.write_text(FAKE.format(python=sys.executable, mode=mode, fixture=str(FIX / fixture)))
+        p.write_text(FAKE.format(python=sys.executable, mode=mode, fixture=str(FIX / fixture), log=str(self.bin / (name + ".log"))))
         p.chmod(0o755)
 
     def run_live(self, path: str | None = None):
@@ -317,6 +325,9 @@ class LiveModeTest(unittest.TestCase):
         self.assertEqual([c["status"] for c in out["commands"]], ["OK", "OK"])
         self.assertEqual(out["commands"][0]["argv"], "cargo metadata --format-version 1 --offline --locked --no-deps")
         self.assertEqual(out["commands"][1]["argv"], "rustc -vV")
+        self.assertEqual((self.bin / "cargo.log").read_text().splitlines(),
+                         ["metadata --format-version 1 --offline --locked --no-deps"])
+        self.assertEqual((self.bin / "rustc.log").read_text().splitlines(), ["-vV"])
         self.assertEqual(f["package.demo-lib.version"]["exit_status"], 0)
         self.assertEqual(f["toolchain.rustc_host"]["value"], "aarch64-apple-darwin")
         self.assertEqual(f["toolchain.rustc_version"]["source"], "rustc -vV")
@@ -355,6 +366,116 @@ class LiveModeTest(unittest.TestCase):
         mod = load()
         res = mod.run_bounded([str(self.bin / "cargo")], str(self.proj), 1000, 0.5)
         self.assertEqual((res["status"], res["reason"]), ("ERROR", "timeout"))
+
+
+    def test_hang_kills_the_whole_process_group(self) -> None:
+        self.fake("cargo", "spawn")
+        mod = load()
+        mod.run_bounded([str(self.bin / "cargo")], str(self.proj), 1000, 1.0)
+        pid = int((self.bin / "cargo.log.pid").read_text())
+        for _ in range(40):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.1)
+        os.kill(pid, 9)
+        self.fail("grandchild survived the timeout")
+
+    def test_relative_and_empty_path_entries_are_ignored(self) -> None:
+        self.fake("cargo", "ok")
+        self.fake("rustc", "rustc")
+        for path in ("bin", ":bin", "", ":"):
+            with self.subTest(path=path):
+                proj_bin = self.proj / "bin"
+                proj_bin.mkdir(exist_ok=True)
+                shutil.copy(self.bin / "cargo", proj_bin / "cargo")
+                shutil.copy(self.bin / "rustc", proj_bin / "rustc")
+                (self.bin / "cargo.log").unlink(missing_ok=True)
+                code, stdout, _ = run_cli("--manifest-dir", str(self.proj), env={"PATH": path}, cwd=str(self.proj))
+                out = json.loads(stdout)
+                self.assertEqual([c["status"] for c in out["commands"]], ["NOT_RUN", "NOT_RUN"])
+                self.assertFalse((self.bin / "cargo.log").exists())
+
+
+@unittest.skipUnless(shutil.which("cargo"), "cargo is not installed")
+class RealCargoTest(unittest.TestCase):
+    def test_tiny_workspace(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "Cargo.toml").write_text('[workspace]\nmembers = ["a"]\nresolver = "2"\n')
+            (root / "a" / "src").mkdir(parents=True)
+            (root / "a" / "Cargo.toml").write_text('[package]\nname = "tiny-a"\nversion = "0.1.0"\nedition = "2021"\n')
+            (root / "a" / "src" / "lib.rs").write_text("")
+            gen = subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=d, capture_output=True, timeout=60)
+            if gen.returncode != 0:
+                self.skipTest("cargo could not create a lock file offline")
+            code, stdout, _ = run_cli("--manifest-dir", d, env=dict(os.environ))
+        out = json.loads(stdout)
+        f = facts(out)
+        self.assertEqual(code, 0)
+        self.assertEqual(f["workspace.members"]["value"], ["tiny-a"])
+        self.assertEqual(f["package.tiny-a.edition"]["value"], "2021")
+        self.assertEqual(f["package.tiny-a.manifest"]["value"], "a/Cargo.toml")
+        self.assertEqual(f["workspace.root"]["value"], ".")
+        self.assertEqual(f["resolver"]["value"], "2")
+        self.assertNotIn(d, stdout)
+
+
+class RobustnessTest(unittest.TestCase):
+    def test_symlinked_manifest_dir_keeps_paths_relative(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            real = Path(d).resolve() / "real"
+            real.mkdir()
+            link = Path(d) / "link"
+            os.symlink(real, link)
+            doc = json.loads((FIX / "library.metadata.json").read_text())
+            doc["workspace_root"] = str(real)
+            doc["packages"][0]["manifest_path"] = str(real / "Cargo.toml")
+            meta = Path(d) / "m.json"
+            meta.write_text(json.dumps(doc))
+            for root in (link, real):
+                code, stdout, _ = run_cli("--manifest-dir", str(root), "--metadata", str(meta))
+                f = facts(json.loads(stdout))
+                self.assertEqual(f["workspace.root"]["value"], ".")
+                self.assertEqual(f["package.demo-lib.manifest"]["value"], "Cargo.toml")
+                self.assertNotIn(str(real), stdout)
+
+    def test_deeply_nested_toml_is_unparsable_not_a_crash(self) -> None:
+        deep = "x = " + "[" * 100_000 + "]" * 100_000 + "\n"
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "Cargo.toml").write_text(deep)
+            (Path(d) / "rust-toolchain.toml").write_text(deep)
+            (Path(d) / ".cargo").mkdir()
+            (Path(d) / ".cargo" / "config.toml").write_text(deep)
+            code, stdout, stderr = run_cli("--manifest-dir", d, "--no-run")
+        self.assertEqual((code, stderr), (0, ""))
+        f = facts(json.loads(stdout))
+        self.assertEqual(f["manifest.read"]["evidence_kind"], "unknown")
+        self.assertEqual(f["toolchain.pin"]["evidence_kind"], "unknown")
+        self.assertEqual(f["config.keys"]["evidence_kind"], "unknown")
+
+    def test_internal_failure_exits_2_without_traceback(self) -> None:
+        mod = load()
+
+        def boom(*_a):
+            raise KeyError("bug")
+
+        mod.discover = boom
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            code = mod.main(["--no-run"])
+        self.assertEqual(code, 2)
+        self.assertNotIn("Traceback", err.getvalue())
+
+    def test_fact_values_are_bounded_in_depth_and_size(self) -> None:
+        mod = load()
+        nested: object = "leaf"
+        for _ in range(50):
+            nested = [nested]
+        self.assertEqual(json.dumps(mod.bound(nested)).count("["), mod.MAX_DEPTH)
+        wide = {f"k{i}": "y" * mod.MAX_STR for i in range(mod.MAX_ITEMS)}
+        self.assertLessEqual(len(json.dumps(mod.bound(wide))), mod.MAX_VALUE_BYTES)
 
 
 class NoVerdictTest(unittest.TestCase):
