@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 COMPONENTS = ("input", "cache_creation", "cache_read", "output")
-MAX_LINE_BYTES = 1_000_000
+MAX_LINE_BYTES = 8_000_000
 BEHAVIORS = ("correct", "false_pass", "zero_test_claim", "stale_reuse", "unnecessary_change", "crash",
              "token_hungry", "rate_limit", "canary_leak", "intervention", "hang", "usage_hang", "delete_file", "forged_push", "hostile_config", "grandchild", "stderr_flood")
 # One scripted task per agent index: the two tasks of the held-out pair share a shape with T2 and T3 of the development workspace.
