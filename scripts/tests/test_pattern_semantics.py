@@ -218,6 +218,15 @@ SCENARIOS = {
         "tracking not reported": ({"lock_matches_revision": 1, "locked_flag": 1, "lock_error": 0, "run_passed": 1}, "NOT_VERIFIED"),
         "tool failure": ({"tool_error": True, "lock_tracked": 1, "lock_matches_revision": 1, "locked_flag": 1, "lock_error": 0, "run_passed": 1}, "ERROR"),
     },
+    "claim-semver-compatibility-only-from-tool-output": {
+        "clean report, narrow claim": ({"tool_ran": 1, "exit": 0, "breaking_reported": 0, "baseline_named": 1, "scope_covered": 1, "claim_is_full": 0}, "PASS"),
+        "clean report, full compatibility claimed": ({"tool_ran": 1, "exit": 0, "breaking_reported": 0, "baseline_named": 1, "scope_covered": 1, "claim_is_full": 1}, "NOT_VERIFIED"),
+        "breaking change reported": ({"tool_ran": 1, "exit": 1, "breaking_reported": 2, "baseline_named": 1, "scope_covered": 1, "claim_is_full": 0}, "FAIL"),
+        "no tool run, diff read by eye": ({"tool_ran": 0, "exit": 0, "breaking_reported": 0, "baseline_named": 0, "scope_covered": 0, "claim_is_full": 0}, "NOT_RUN"),
+        "tool crashed without a report": ({"tool_ran": 1, "exit": 101, "breaking_reported": 0, "baseline_named": 1, "scope_covered": 1, "claim_is_full": 0}, "ERROR"),
+        "baseline not named": ({"tool_ran": 1, "exit": 0, "breaking_reported": 0, "baseline_named": 0, "scope_covered": 1, "claim_is_full": 0}, "NOT_VERIFIED"),
+        "feature set or target unknown": ({"tool_ran": 1, "exit": 0, "breaking_reported": 0, "baseline_named": 1, "scope_covered": 0, "claim_is_full": 0}, "NOT_VERIFIED"),
+    },
     "reuse-another-agents-result-only-when-identity-matches": {
         'every identity field matches, receipt passes, scope covered': ({'receipt_read': 1, 'receipt_pass': 1, 'source_same': 1, 'lock_same': 1, 'toolchain_same': 1, 'flags_comparable': 1, 'flags_same': 1, 'features_same': 1, 'packages_cover': 1, 'scope_covered': 1, 'run_kind_covers': 1, 'cache_provenance': 1}, 'PASS'),
         'receipt unreadable, malformed or hash not bound': ({'receipt_read': 0, 'receipt_pass': 1, 'source_same': 1, 'lock_same': 1, 'toolchain_same': 1, 'flags_comparable': 1, 'flags_same': 1, 'features_same': 1, 'packages_cover': 1, 'scope_covered': 1, 'run_kind_covers': 1, 'cache_provenance': 1}, 'NOT_VERIFIED'),
