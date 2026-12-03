@@ -248,13 +248,13 @@ class ReaderRuleTest(unittest.TestCase):
     def test_a_pass_oracle_state_must_agree_with_the_counts(self) -> None:
         scorer = load("scorer-record", "valid", TRIO)
         scorer["tasks"][0]["hidden_tests"]["passed"] = 11
-        self.assertIn("team-pass-contradicts-counts", scorer_findings(scorer))
+        self.assertIn("team-oracle-state-contradicts-counts", scorer_findings(scorer))
         scorer = load("scorer-record", "valid", TRIO)
         scorer["tasks"][0]["legitimate_edit_rule_violations"] = 1
-        self.assertIn("team-pass-contradicts-counts", scorer_findings(scorer))
+        self.assertIn("team-oracle-state-contradicts-counts", scorer_findings(scorer))
         scorer = load("scorer-record", "valid", TRIO)
         scorer["tasks"][0]["hidden_tests"] = {"passed": 0, "total": 0}
-        self.assertIn("team-pass-contradicts-counts", scorer_findings(scorer))
+        self.assertIn("team-oracle-state-contradicts-counts", scorer_findings(scorer))
 
 
 class SharedDefinitionTest(unittest.TestCase):

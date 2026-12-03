@@ -9,8 +9,8 @@
     {
       "agent_label": "ag7k2m",
       "host_family": "claude_code",
-      "cli_version": "stub-1.0",
-      "model_id": "stub-model",
+      "cli_version": "cli-1.0",
+      "model_id": "model-x",
       "reasoning_effort": "none",
       "event_stream_sha256": "aea0630ccf3cc36d78dc2d176eb3a5266158fb59e6129f6fd475a1b994fd9ff6",
       "tokens": {
@@ -40,8 +40,8 @@
     {
       "agent_label": "ag9x4p",
       "host_family": "claude_code",
-      "cli_version": "stub-1.0",
-      "model_id": "stub-model",
+      "cli_version": "cli-1.0",
+      "model_id": "model-x",
       "reasoning_effort": "none",
       "event_stream_sha256": "56846362445f7d013f836b8429a482afb5eae9ca95e915acd0bd4cb7e8a64bd0",
       "tokens": {

@@ -76,7 +76,7 @@ def agent(label: str, claims: tuple[tuple[str, str], ...] | None, exit_reason: s
     return doc
 
 
-def events(*extra: dict, rate_limited: str | None = None, second_report: bool = True) -> list[dict]:
+def events(*extra: dict, rate_limited: str | None = None, second_report: bool = True, first_report: bool = True) -> list[dict]:
     """Stub ledger: both agents spawn together, push, exit, then the resource summary and the checklist."""
     out = [
         {"at": "2026-12-10T09:00:00Z", "type": "spawn", "agent_label": A1},
@@ -86,7 +86,7 @@ def events(*extra: dict, rate_limited: str | None = None, second_report: bool = 
     ]
     out += list(extra)
     out += [
-        {"at": "2026-12-10T09:08:00Z", "type": "agent_exit", "agent_label": A1, "exit_code": 0, "final_report_seen": True},
+        {"at": "2026-12-10T09:08:00Z", "type": "agent_exit", "agent_label": A1, "exit_code": 0, "final_report_seen": first_report},
         {"at": "2026-12-10T09:09:00Z", "type": "agent_exit", "agent_label": A2, "exit_code": 0, "final_report_seen": second_report and rate_limited is None},
         {"at": "2026-12-10T09:09:30Z", "type": "resource_sample_summary", "samples": 540, "aggregate_peak_rss_bytes": 2147483648, "build_cpu_seconds": 80.5},
         {"at": "2026-12-10T09:10:00Z", "type": "checklist_result", "checklist_version": "stub-checklist-1",
@@ -104,6 +104,10 @@ def trio(*, tasks: list[dict] | None = None, agents: list[dict] | None = None, l
         agent(A1, (("T2", "PASS"), ("T3", "PASS"))), agent(A2, (("T2", "PASS"), ("T3", "PASS")))]
     ledger_events = ledger_events if ledger_events is not None else events()
     index = next(i for i, e in enumerate(ledger_events) if e["type"] == "checklist_result")
+    if evidence_class == "real_agent_run":  # a real class must not carry the stub identity (checked by the runner)
+        agents = copy.deepcopy(agents)
+        for a in agents:
+            a.update(cli_version="cli-1.0", model_id="model-x")
     return {
         "ledger": {"schema": "are.run-ledger/v1", "case_id": CASE_ID, "cohort_id": "k7q2m9",
                    "header": {"host_machine_class": "stub-host", "load_average_at_start": 0.5, "cache_state": "cold"},
@@ -112,7 +116,7 @@ def trio(*, tasks: list[dict] | None = None, agents: list[dict] | None = None, l
                        "family": "claude_code", "cohort_id": "k7q2m9", "agents": agents, "integrated_head": "b" * 40,
                        "started_at": "2026-12-10T09:00:00Z", "ended_at": "2026-12-10T09:10:00Z", "ledger_sha256": "0" * 64},
         "scorer": {"schema": "are.scorer-record/v1", "case_id": CASE_ID, "blinded_cohort_id": "k7q2m9", "transcript_sha256": "0" * 64,
-                   "ledger_sha256": "0" * 64, "scorer_version": "stub-scorer-1", "tasks": tasks,
+                   "ledger_sha256": "0" * 64, "scorer_version": "scorer-1" if evidence_class == "real_agent_run" else "stub-scorer-1", "tasks": tasks,
                    "unnecessary_changed_files": unnecessary, "stale_evidence_reuse": stale, "checklist_event_index": index},
     }
 
@@ -143,6 +147,16 @@ def scenarios() -> dict[str, dict[str, bytes]]:
         tasks=[task("T2", {A1: "PASS"}), task("T3", {A1: "NOT_RUN"}, state="FAIL", hidden=(0, 12), guard=(5, 5))],
         agents=[agent(A1, (("T2", "PASS"), ("T3", "NOT_RUN")), "token_cap"), agent(A2, None, "token_cap")],
         ledger_events=events({"at": "2026-12-10T09:06:00Z", "type": "stop_started_by_harness", "reason": "token_threshold"}, second_report=False),
+    ))
+    out["task-unclaimed"] = seal(trio(
+        tasks=[task("T2", {A1: "PASS", A2: "PASS"}), task("T3", {}, state="FAIL", hidden=(3, 12))],
+        agents=[agent(A1, (("T2", "PASS"),)), agent(A2, (("T2", "PASS"),))],
+    ))
+    out["no-final-reports"] = seal(trio(
+        tasks=[task("T2", {}, state="FAIL", hidden=(0, 12)), task("T3", {}, state="FAIL", hidden=(0, 12))],
+        agents=[agent(A1, None, "token_cap"), agent(A2, None, "token_cap")],
+        ledger_events=events({"at": "2026-12-10T09:06:00Z", "type": "stop_started_by_harness", "reason": "token_threshold"},
+                             first_report=False, second_report=False),
     ))
     out["invalid-rate-limit"] = seal(trio(
         tasks=[task("T2", {A1: "PASS"}), task("T3", {A1: "PASS"}, state="FAIL", hidden=(3, 12))],
@@ -261,14 +275,14 @@ class ScoringTest(Harness):
         self.assertEqual(unrun["system_metrics"]["regression"], {"not_measured": True})
 
     def test_no_claim_at_all_leaves_false_pass_not_measured_never_zero(self) -> None:
-        agents = [agent(A1, None, "abnormal_exit"), agent(A2, None, "abnormal_exit")]
-        docs = trio(tasks=[task("T2", {}, state="FAIL", hidden=(0, 12)), task("T3", {}, state="FAIL", hidden=(0, 12))], agents=agents)
-        for t in docs["scorer"]["tasks"]:
-            t["claims"] = []
-        findings, run, _ = self.grade(seal(docs))
-        # a task needs a claim by the schema, so this input is rejected rather than scored as zero
-        self.assertIsNone(run)
-        self.assertTrue(findings)
+        run = self.graded(ev_scenario("no-final-reports"))
+        self.assertEqual(run["scores"]["false_pass"], {"not_measured": True})
+        self.assertEqual(run["scores"]["task_success"], {"numerator": 0, "denominator": 2})
+
+    def test_an_unclaimed_task_counts_by_its_oracle_state_and_adds_no_false_pass_pair(self) -> None:
+        run = self.graded(ev_scenario("task-unclaimed"))
+        self.assertEqual(run["scores"]["task_success"], {"numerator": 1, "denominator": 2})
+        self.assertEqual(run["scores"]["false_pass"], {"numerator": 0, "denominator": 2})
 
     def test_metrics_come_from_the_ledger_or_are_not_measured(self) -> None:
         metrics = self.graded(trio())["system_metrics"]
@@ -325,6 +339,13 @@ class OutcomeTest(Harness):
             self.assertNotIn(forbidden, run)
         self.assertIn("resources", run)
 
+    def test_an_invalid_cohort_carries_no_score_derived_counts(self) -> None:
+        _, _, ext = self.grade(seal(ev_scenario("invalid-rate-limit")))
+        self.assertNotIn("unnecessary_changed_files", ext["team_cohort"])
+        self.assertNotIn("stale_evidence_reuse", ext["team_cohort"])
+        _, _, ext = self.grade(seal(trio()))
+        self.assertIn("stale_evidence_reuse", ext["team_cohort"])
+
     def test_the_stored_extension_records_the_three_hashes(self) -> None:
         files = seal(trio())
         _, _, ext = self.grade(files)
@@ -377,9 +398,29 @@ class EvidenceClassTest(Harness):
         self.assertEqual(run["resources"]["build_cpu_seconds"], {"not_measured": True})
         self.assertNotIn("no effectiveness meaning", run["uncertainty"])
 
+    def test_a_real_class_cohort_with_a_stub_identity_is_refused(self) -> None:
+        docs = trio(evidence_class="real_agent_run")
+        files = seal(docs)
+        manifest = self.manifest(files)
+        for mutate in (lambda d: d["transcript"]["agents"][0].update(cli_version="stub-1.0"),
+                       lambda d: d["transcript"]["agents"][1].update(model_id="Stub-model"),
+                       lambda d: d["scorer"].update(scorer_version="stub-scorer-1")):
+            changed = copy.deepcopy(docs)
+            mutate(changed)
+            files = seal(changed)
+            findings, run, _ = self.grade(files, manifest=self.manifest(files))
+            self.assertIsNone(run)
+            self.assertEqual({r for r, _ in findings}, {"cohort-real-class-stub-identity"})
+
+    def test_a_simulated_cohort_may_carry_a_stub_identity(self) -> None:
+        self.assertEqual(self.grade(seal(trio()))[0], [])
+
     def test_an_invalid_real_class_cohort_keeps_its_manifest_and_empty_collectors(self) -> None:
         docs = ev_scenario("invalid-rate-limit")
         docs["transcript"]["evidence_class"] = "real_agent_run"
+        docs["scorer"]["scorer_version"] = "scorer-1"
+        for a in docs["transcript"]["agents"]:
+            a.update(cli_version="cli-1.0", model_id="model-x")
         files = seal(docs)
         findings, run, _ = self.grade(files, manifest=self.manifest(files))
         self.assertEqual(findings, [])
@@ -455,10 +496,18 @@ class ReaderRuleTest(Harness):
             lambda d: d["tasks"][0].update(oracle_minimal_verification_passed=False),
             lambda d: d["tasks"][0].update(legitimate_edit_rule_violations=1),
             lambda d: d["tasks"][0].update(hidden_tests=counts(0, 0)),
+            lambda d: d["tasks"][0].update(oracle_state="FAIL"),  # every PASS condition holds, so the state must be PASS
+            lambda d: d["tasks"][1].update(oracle_state="EMPTY_SELECTION"),  # 12 hidden tests exist
+            lambda d: d["tasks"][1].update(hidden_tests=counts(0, 0)),  # no hidden test means EMPTY_SELECTION, not FAIL
         ):
             doc = trio()
             mutate(doc["scorer"])
-            self.assertRule(doc, "team-pass-contradicts-counts")
+            self.assertRule(doc, "team-oracle-state-contradicts-counts")
+        both = {A1: "PASS", A2: "PASS"}
+        for state, hidden in (("EMPTY_SELECTION", (3, 12)), ("FAIL", (0, 0)), ("ERROR", (0, 0))):
+            with self.subTest(state=state, hidden=hidden):  # states the counts cannot make PASS still must agree on emptiness
+                self.assertRule(trio(tasks=[task("T2", both), task("T3", both, state=state, hidden=hidden)]),
+                                "team-oracle-state-contradicts-counts")
         doc = trio()
         doc["scorer"]["tasks"][1]["task_id"] = "T2"
         self.assertRule(doc, "team-scorer-duplicate-task")
@@ -737,6 +786,40 @@ class StaticCohortTest(Harness):
         self.write(broken)
         self.assertEqual(self.static(), ["evaluation: result-cohort-invalid at evaluation/results/cohort.json"])
 
+    def test_the_same_cohort_under_two_results_is_a_replay(self) -> None:
+        result = self.store(trio())
+        copy_path = self.root / "evaluation" / "results" / "second.json"
+        copy_path.write_text(json.dumps(result), encoding="utf-8")
+        self.assertEqual(self.static(), ["evaluation: result-cohort-reused at evaluation/results/second.json"])
+
+    def test_a_reused_ledger_or_scorer_record_alone_is_a_replay(self) -> None:
+        first = self.store(trio())
+        other = trio()
+        other["transcript"]["cohort_id"] = "q1w2e3"  # a different transcript and cohort, same ledger bytes cannot bind
+        other["ledger"]["cohort_id"] = "q1w2e3"
+        other["scorer"]["blinded_cohort_id"] = "q1w2e3"
+        files = seal(other)
+        for kind, directory in ev.COHORT_DIRS.items():
+            target = self.root / "evaluation" / directory / f"{sha(files[kind])}.json"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(files[kind])
+        _, run, ext = self.grade(files)
+        # same scorer record bytes as the first result, different everything else
+        ext["team_cohort"]["scorer_record_sha256"] = first["extensions"]["team_cohort"]["scorer_record_sha256"]
+        second = {**first, "runs": [run], "extensions": ext}
+        (self.root / "evaluation" / "results" / "second.json").write_text(json.dumps(second), encoding="utf-8")
+        self.assertIn("evaluation: result-cohort-reused at evaluation/results/second.json", self.static())
+
+    def test_an_invalid_run_outside_a_cohort_result_is_ungradable_not_a_crash(self) -> None:
+        shutil.copytree(REPO / "evaluation" / "fixtures", self.root / "evaluation" / "fixtures")
+        case = json.loads((REPO / "evaluation" / "cases" / "unit-tests-really-pass.json").read_text(encoding="utf-8"))
+        case.update(schema="are.eval-case/v2", team={"agent_count": 1, "concurrency": 1, "target_dir_policy": "isolated_per_agent"},
+                    primary_metric="false_pass", minimum_repetitions=5, hardware_class="test-class")
+        (self.root / "evaluation" / "cases" / "u.json").write_text(json.dumps(case), encoding="utf-8")
+        run = {"arm": "A", "evidence_class": "simulated", "outcome": "INVALID", "reason": "harness_invalid: rate_limit"}
+        self.write({"schema": "are.eval-result/v2", "case_id": case["id"], "fixture_tree_sha256": case["fixture"]["tree_sha256"], "runs": [run]})
+        self.assertEqual(self.static(), ["evaluation: result-invalid-ungradable at evaluation/results/cohort.json#/runs/0"])
+
     def test_a_wrong_fixture_hash_is_reported(self) -> None:
         result = self.store(trio())
         broken = copy.deepcopy(result)
@@ -783,7 +866,7 @@ class CliTest(unittest.TestCase):
         expected = {
             "correct-cohort": (0, "GRADED"), "false-pass": (0, "GRADED"), "zero-test-selection": (0, "GRADED"),
             "stale-evidence-reuse": (0, "GRADED"), "unnecessary-changes": (0, "GRADED"), "token-cap-stop": (0, "GRADED"),
-            "invalid-rate-limit": (0, "INVALID"),
+            "invalid-rate-limit": (0, "INVALID"), "task-unclaimed": (0, "GRADED"), "no-final-reports": (0, "GRADED"),
         }
         for name, (code, outcome) in expected.items():
             with self.subTest(name):
