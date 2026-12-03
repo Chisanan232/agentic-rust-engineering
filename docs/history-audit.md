@@ -160,7 +160,7 @@ reveal the tracker's numbering.
 ## Decision and next step
 
 The decision between the options belongs to the repository owner. Until it is made,
-A release-readiness check is intended to treat this document's presence as a gate but
+a release-readiness check is intended to treat this document's presence as a gate but
 not to treat any option as chosen, and no tag, release or visibility change is implied by
 this record.
 
