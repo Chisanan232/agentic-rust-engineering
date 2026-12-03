@@ -2,18 +2,27 @@
 
 ## Reporting a vulnerability
 
-Do not open a public issue for a suspected vulnerability. Use GitHub's
-private vulnerability reporting on this repository ("Security" tab, "Report a
-vulnerability"). Include affected version or commit, impact, and a minimal
-reproduction using synthetic data only.
+Do not open a public issue containing exploit details for a suspected
+vulnerability.
 
-You can expect an acknowledgement within 7 days. This is a volunteer-run
-project; there is no service-level agreement.
+Pre-release limitation: this repository is private and has no published
+security contact. GitHub private vulnerability reporting is not available on a
+private repository. Until the repository is public, report to the repository
+owner through the GitHub account that owns the repository, privately, and
+share details only through that private channel. The owner will enable private
+vulnerability reporting and name a contact here before the first public
+release; this file will then be updated.
+
+Include the affected commit, impact, and a minimal reproduction using
+synthetic data only.
+
+This is a volunteer-run project. There is no service-level agreement and no
+guaranteed response time.
 
 ## Supported versions
 
-No release has been published yet. Until `v0.1.0`, only the `main` branch is
-supported and its contents may change without notice.
+No release has been published yet. Only the `main` branch is supported and
+its contents may change without notice.
 
 ## Scope and threat model
 
@@ -31,5 +40,5 @@ Design rules that reports are measured against:
 
 ## Dependencies and supply chain
 
-Releases are built from this repository only. Dependencies and CI actions are
-pinned (CI actions by commit SHA) and reviewed when updated.
+No release or package has been published. The CI workflow pins its actions by
+commit SHA; keep that practice and review them when updated.
