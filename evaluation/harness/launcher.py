@@ -27,10 +27,13 @@ Checklist and sealing
   `stop` (a secret in a log) leave only a draft and raise `NotRecordable`.
 
 Exit status of a stopped agent
-  A process the harness stopped is recorded with its real exit status (a negative signal number). The runner
-  and the checklist both treat a non-zero exit without a final report as an abnormal exit, so a cap stop is
-  graded INVALID today. That conflicts with ADR 0009 sections 3 and 5 and is reported as an open decision; the
-  launcher does not write a zero it did not observe.
+  A process the harness stopped is recorded with its real exit status (a negative signal number) and no final report; the
+  launcher does not write a zero it did not observe. The pinned checklist-2 treats that as a valid cap stop (ADR 0009
+  sections 3 and 5) only when the agent's exit reason is `token_cap` or `time_cap`, the ledger has the one matching stop
+  event and the status is negative; `are_eval.py grade-team` applies the same rule. The stop event names no agent, so this rests
+  on the exit reason and status the launcher wrote, not on an independent per-agent observation: an agent that dies of a signal
+  after the stop began is labelled by the launcher and exempted too. A real CLI that traps SIGTERM and exits with a positive
+  status gets the cap exit reason with a positive status, which checklist-2 reports as `abnormal_exit` (fail closed).
 
 Owner login
   The owner logs in once per family and arm, with that agent's own login command run with HOME set to the
@@ -130,7 +133,7 @@ def reserved(rel: str) -> bool:
 JOIN_S = 5.0  # how long a stream reader thread is waited for after its agent's process group is gone
 HOOK_WAIT_TRIES = 200
 HOOK_WAIT_S = 0.05
-FROZEN_CHECKLIST_SHA256 = "db458819c0063f76eff96b317afe9671f33b806e56608ca9ae32ba1f1c37e5d2"  # checklist-1, ADR 0009 section 9
+FROZEN_CHECKLIST_SHA256 = "76ce78b5ac83e19c53b2f03f17a0d230c4111b8e34ae550169268cbb1d4cc8bb"  # checklist-2 (`checklist_2.py`), ADR 0009 section 9; checklist-1 stays frozen but is no longer accepted
 # Names the macOS runtime adds to every process at exec, outside the launcher's control; they carry a locale code, not a credential.
 OS_INJECTED_NAMES = ("__CF_USER_TEXT_ENCODING",)
 
@@ -954,7 +957,7 @@ def file_sha256(path: str) -> str:
 def subprocess_checklist(checklist_py: str, expected_sha256: str | None = FROZEN_CHECKLIST_SHA256) -> Callable[[dict], dict]:
     """Run the frozen checklist as a separate process.
 
-    The script's SHA-256 must equal `expected_sha256` (the frozen checklist-1), else nothing runs; passing `None` is an explicit
+    The script's SHA-256 must equal `expected_sha256` (the frozen checklist-2), else nothing runs; passing `None` is an explicit
     test-only override. The verdict is cross-checked against the exit status (0, 1, 3, 4 mean valid, invalid, stop, unverifiable):
     a disagreement or a malformed answer is reported as `unverifiable`, never as a pass.
     """

@@ -121,9 +121,11 @@ writes `transcript.json` and then `ledger.json` through a temporary file and a r
 `ledger.json` and `transcript.json` as best effort; the abort record takes precedence over those files even when a removal fails, and a reader
 must treat any directory that holds an abort record as not recorded.
 
-## Known conflict (open decision)
+## Cap stops
 
-A process the harness stopped is recorded with its real exit status and no final report. `are_eval.py` and the checklist both read a
-non-zero exit without a report as an abnormal exit, so a cohort stopped at a cap grades `INVALID`, which contradicts ADR 0009
-sections 3 and 5. The fix is a rule change in the runner and the checklist, keyed on `stop_started_by_harness` with a `token_cap` or
-`time_cap` exit reason; the launcher does not record a zero it did not observe.
+A process the harness stopped is recorded with its real exit status (negative: a signal) and no final report; the launcher does not record
+a zero it did not observe. checklist-1 read that as an abnormal exit, which contradicted ADR 0009 sections 3 and 5 (a cap stop is a valid
+run). checklist-2 (`checklist_2.py`) exempts an agent only when its exit reason is `token_cap` or `time_cap`, the ledger holds the
+matching `stop_started_by_harness` event and its single `agent_exit` has a negative exit code; `are_eval.py grade-team` applies the same
+rule to the verdict it requires, and scores the agent's unreported tasks as not completed. The rule rests on the exit reason and status the launcher wrote, not on an independent per-agent observation (the stop event names no agent), so a signal that kills an agent after the stop began is exempted too, and a CLI that traps SIGTERM and exits with a positive status makes the cohort invalid (a known false-invalid risk for the CLI probes). Two stop events are ambiguous and exempt nobody. The launcher pins the checklist-2 SHA-256 and
+refuses checklist-1. See `docs/evaluation/protocol.md` for the rule in full.

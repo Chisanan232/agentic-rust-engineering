@@ -105,6 +105,20 @@ The values the experiment must record before a first run are listed in the [pre-
   never scored. A run stopped at a token or time cap is not invalid; it is graded and its unfinished tasks count as
   not completed (ADR 0009 section 3). The checklist must report every signal the ledger or an agent's exit shows
   (human intervention, rate limit, network failure, abnormal exit); a cohort whose checklist hides one is rejected.
+  An agent the harness itself stopped is not an abnormal exit (checklist-2, `evaluation/harness/checklist_2.py`; the runner applies the same
+  rule). The exemption needs all three of: the transcript's `exit_reason` is `token_cap` or `time_cap`; the ledger holds the matching
+  `stop_started_by_harness` event (`token_threshold` or `time_limit`); and the agent's single `agent_exit` has a negative exit code, a
+  signal. A crashed agent beside a cap-stopped peer, a cap reason with a positive status, and a cap reason with a non-zero status but no
+  stop event stay `abnormal_exit`. A cap reason with status 0, no report and no stop event is not an abnormal exit in either checklist;
+  the runner rejects it (`trio-cap-exit-without-stop`). A ledger with more than one stop event is ambiguous (the launcher writes one):
+  nobody is exempted, and with nothing else wrong the checklist answers `unverifiable`. The rule is not an independent per-agent
+  verification: the stop event names no agent, so it rests on the exit reason and the negative status the launcher wrote, and an agent that
+  dies of a signal after the stop began, before or during the grace period, is labelled and exempted by the launcher. Known false-invalid
+  risk: a real CLI that traps SIGTERM and exits with 143 or 1 gets the cap exit reason with a positive status and the cohort is
+  `harness_invalid` (fail closed); the Codex and Claude measurability probes must show how each CLI exits when stopped. A cap-stopped agent's canary, network, rate-limit, intervention, access, environment, configuration and secret
+  findings still apply. Its missing final report is not an error: its tasks score as not completed, and a scorer claim for an agent that
+  filed no report is `trio-claim-differs-from-report`. checklist-1 (`checklist.py`) is left unchanged and frozen; it still reads a cap
+  stop as abnormal, so the launcher accepts only the checklist-2 script.
 - A cohort is one run: the same transcript content, ledger, scorer record or agent raw-stream hash under a second stored
   result is `result-cohort-reused` (changing only the cohort id does not make the same streams a new run). An `INVALID` run outside a cohort result is `result-invalid-ungradable`.
 - `static` re-grades a stored cohort result (`extensions.team_cohort` names the three hashes; the files are

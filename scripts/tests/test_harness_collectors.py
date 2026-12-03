@@ -410,7 +410,7 @@ class CheckerInputsTest(unittest.TestCase):
         self.assertEqual(c.access_log_doc("/run/x", [], [], [], True, [{"changed": ["/o"], "incomplete": False, "reasons": []}]), {"collected": False})  # nobody to attribute to
 
     def test_the_produced_document_is_accepted_by_the_frozen_checklist_and_its_file_access_rule(self) -> None:
-        ck = load_module("checklist_for_collectors_test", REPO / "evaluation" / "harness" / "checklist.py")
+        ck = load_module("checklist_for_collectors_test", REPO / "evaluation" / "harness" / "checklist_2.py")
         labels = ["ag7k2m", "ag9x4p"]
         diff = {"changed": ["/usr/bin/changed-by-someone"], "incomplete": False, "reasons": []}
         doc = c.access_log_doc("/private/run/x", ["/usr/bin"], [{"agent_label": "ag7k2m", "path": "/private/run/x/clone"}, {"agent_label": "ag9x4p", "path": "/private/run/x/clone2"},
