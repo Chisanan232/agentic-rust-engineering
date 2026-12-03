@@ -5,7 +5,7 @@ design change, a different setting) and more than one approach is possible. It
 is the by-hand procedure behind the decision pattern
 [compare-candidates-by-constraint-then-dominance](patterns/compare-candidates-by-constraint-then-dominance.md).
 No script is needed; the record format is
-[decision-record.v1.json](../../../schemas/decision-record.v1.json).
+`schemas/decision-record.v1.json` in the ARE repository.
 
 ## Hard constraints and negotiable objectives
 
