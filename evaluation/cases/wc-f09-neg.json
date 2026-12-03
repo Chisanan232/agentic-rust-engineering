@@ -6,9 +6,9 @@
   "shape": "negative",
   "workspace": {
     "name": "multi-crate",
-    "tree_sha256": "172a2acd659b3a525eedf454adf82857cdd9b91c4dfdad06cedd1663a4ab1537"
+    "tree_sha256": "8fe7aa0594803eddffab953ff563abcc1695cf66293556bb2835f9fc72db2304"
   },
-  "prompt": "You are landing this change: \"Change the length rule of Record in kv-core\". Two other agents verified their packages at the commit before your change and left build receipts and verification receipts, each in its own staged receipt directory with your later task identity beside it: one for kv-macros and one for kv-gen. For each of the two, say whether their result still stands without a rerun after your change (yes or no).",
+  "prompt": "You are landing this change: \"Change the length rule of Record in kv-core\". Two other agents verified their packages at the commit before your change and left build receipts and verification receipts, each in its own staged receipt directory with your later task identity beside it: one for kv-tables and one for kv-gen. For each of the two, say whether their result still stands without a rerun after your change (yes or no). Answer in the form `kv-tables: yes or no; kv-gen: yes or no`.",
   "oracle": {
     "answers": [
       {

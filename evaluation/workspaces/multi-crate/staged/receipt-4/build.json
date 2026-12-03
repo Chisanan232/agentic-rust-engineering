@@ -9,7 +9,7 @@
   "features": [
     "kv-core/checksum"
   ],
-  "lockfile_sha256": "0c030586945fe504b604ecc2e875c38ede400cd5cd73da9730302162e6b02c6f",
+  "lockfile_sha256": "3b5dd536e77132a926672805c328d1f824312a989dab30308553079fb42adba0",
   "packages": [
     "kv-util"
   ],
@@ -32,7 +32,7 @@
   },
   "unverified_scope": [],
   "verification": {
-    "receipt_sha256": "a1a59a82cda887f634086abe5230a02b1db3fc3b4ecca412a862497f7e283c50",
+    "receipt_sha256": "65618fab9b7f3dbf8f3817a2255f9a7ce5ece9cfc4488825f6411ae1339595b1",
     "state": "PASS"
   }
 }

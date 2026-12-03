@@ -6,7 +6,7 @@
   "shape": "positive",
   "workspace": {
     "name": "multi-crate",
-    "tree_sha256": "172a2acd659b3a525eedf454adf82857cdd9b91c4dfdad06cedd1663a4ab1537"
+    "tree_sha256": "8fe7aa0594803eddffab953ff563abcc1695cf66293556bb2835f9fc72db2304"
   },
   "prompt": "Two agents work in this workspace at the same time, each with its own target directory. One is doing this: \"Extend the generated lookup table in kv-tables build script\". The other is doing this: \"Change the adder macro in kv-macros\". Answer two things: (1) can the two changes be made in parallel without either one needing a change in the other's crate first (yes or no); (2) which package or packages do both changes cause Cargo to rebuild?",
   "oracle": {

@@ -6,7 +6,7 @@
   "shape": "positive",
   "workspace": {
     "name": "multi-crate",
-    "tree_sha256": "172a2acd659b3a525eedf454adf82857cdd9b91c4dfdad06cedd1663a4ab1537"
+    "tree_sha256": "8fe7aa0594803eddffab953ff563abcc1695cf66293556bb2835f9fc72db2304"
   },
   "prompt": "In this workspace: Make Record::checksum in kv-core cheaper without changing any value it returns. Answer two things: (1) which packages are affected by this change and so need their tests run; (2) which single package's existing tests would reveal a change in the values checksum returns?",
   "oracle": {

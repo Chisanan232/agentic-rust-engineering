@@ -4,7 +4,7 @@
   "commit": "69fdd6276a37f5e42af7f0405a21703b605543d0",
   "dirty": false,
   "features": [],
-  "lockfile_sha256": "0c030586945fe504b604ecc2e875c38ede400cd5cd73da9730302162e6b02c6f",
+  "lockfile_sha256": "3b5dd536e77132a926672805c328d1f824312a989dab30308553079fb42adba0",
   "packages": [
     "kv-gen"
   ],

@@ -1,14 +1,14 @@
 {
-  "claim": "unit tests of kv-gen",
+  "claim": "unit tests of kv-gen (synthetic receipt for evaluation; not from a real run)",
   "counts": {
     "failed": 0,
-    "passed": 4,
-    "ran": 4
+    "passed": 2,
+    "ran": 2
   },
   "evidence": [
     {
       "kind": "observed",
-      "text": "test result: ok. 4 passed; 0 failed"
+      "text": "test result: ok. 2 passed; 0 failed"
     }
   ],
   "invocation": {

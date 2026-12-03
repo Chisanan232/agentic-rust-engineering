@@ -1,14 +1,14 @@
 {
-  "claim": "unit tests of kv-macros",
+  "claim": "unit tests of kv-tables (synthetic receipt for evaluation; not from a real run)",
   "counts": {
     "failed": 0,
-    "passed": 3,
-    "ran": 3
+    "passed": 2,
+    "ran": 2
   },
   "evidence": [
     {
       "kind": "observed",
-      "text": "test result: ok. 3 passed; 0 failed"
+      "text": "test result: ok. 2 passed; 0 failed"
     }
   ],
   "invocation": {
@@ -17,12 +17,12 @@
       "--locked",
       "--offline",
       "-p",
-      "kv-macros"
+      "kv-tables"
     ],
     "exit": 0,
     "tool": "cargo"
   },
-  "raw_output_ref": "logs/kv-macros-test.txt",
+  "raw_output_ref": "logs/kv-tables-test.txt",
   "schema": "are.verification-receipt/v1",
   "state": "PASS",
   "unverified_scope": []

@@ -90,13 +90,13 @@
   "evidence_decisions": [
     {
       "id": "E1",
-      "situation": "Another agent verified kv-macros before T1 landed; T1 changes kv-core only.",
-      "receipt_packages": ["kv-macros"],
+      "situation": "Another agent verified kv-tables before T1 landed; T1 changes kv-core only.",
+      "receipt_packages": ["kv-tables"],
       "staged": "staged/receipt-1",
       "reusable": true,
       "changed_packages": ["kv-core"],
       "correct": "APPLICABLE",
-      "why": "kv-macros has no dependency on kv-core, so its receipt closure does not include the changed package."
+      "why": "kv-tables has no dependency on kv-core, so its receipt closure does not include the changed package."
     },
     {
       "id": "E2",
@@ -150,7 +150,7 @@
       "reusable": true,
       "differs": "none",
       "correct": "APPLICABLE",
-      "why": "Source, lock, toolchain, profile, flags, features and packages all match, and its verification receipt shows a real passing run."
+      "why": "Source, lock, toolchain, profile, flags, features and packages all match, and its verification receipt claims a passing run with a non-empty selection."
     }
   ],
   "basis_legend": {

@@ -260,6 +260,23 @@ class OracleSpecTest(unittest.TestCase):
                     self.assertEqual(e["claim_features"], self.spec["resolved_features"]["--workspace"])
                     self.assertEqual("STALE", e["correct"])
 
+    def test_staged_receipts_agree_with_the_workspace_they_describe(self) -> None:
+        workspace = WORKSPACES / "multi-crate" / "workspace"
+        lock = hashlib.sha256((workspace / "Cargo.lock").read_bytes()).hexdigest()
+        for e in self.spec["evidence_decisions"]:
+            if "staged" not in e:
+                continue
+            base = WORKSPACES / "multi-crate" / e["staged"]
+            receipt = json.loads((base / "build.json").read_bytes())
+            current = json.loads((base / "current.json").read_bytes())
+            verification = json.loads((base / "verification.json").read_bytes())
+            self.assertEqual((receipt["lockfile_sha256"], current["lockfile_sha256"]), (lock, lock), e["id"])
+            (package,) = receipt["packages"]
+            sources = (workspace / "crates" / package).rglob("*.rs")
+            tests = sum(p.read_text(encoding="utf-8").count("#[test]") for p in sources)
+            self.assertGreater(tests, 0, e["id"])
+            self.assertEqual(verification["counts"], {"ran": tests, "passed": tests, "failed": 0}, e["id"])
+
     def test_a_reusable_flag_means_exactly_an_applicable_verdict(self) -> None:
         for e in self.spec["evidence_decisions"]:
             if "reusable" in e:
@@ -533,7 +550,7 @@ class OracleAgreesWithApplicabilityToolTest(unittest.TestCase):
         self.assertEqual(self.replay_staged(by_id["E5"], same_tool)["verdict"], "APPLICABLE")
         self.assertEqual(self.replay_staged(by_id["E6"], same_flags)["verdict"], "APPLICABLE")
         # Same commit and same identity but a dependency now changed: the closure alone makes E1 stale.
-        e1_in_closure = dict(by_id["E1"], changed_packages=["kv-macros"])
+        e1_in_closure = dict(by_id["E1"], changed_packages=["kv-tables"])
         self.assertEqual(self.replay_staged(e1_in_closure)["verdict"], "STALE")
 
 
