@@ -110,9 +110,15 @@ other vocabularies; adding a code requires updating it there.
   by closing every object. The reader-side rules (precedence, tighten-only, rejection of
   unknown pattern ids and undeclared `defaults` keys, abstention only on fields of a
   later schema version) are in the schema description. The loosening checker
-  `scripts/check_policy.py`, which must reject unknown pattern ids, and the evaluation
-  cases are planned and not yet built; until the checker exists the open pattern-id key
-  set is a known gap.
+  `scripts/check_policy.py` closes the open pattern-id key set: it validates each
+  overlay with the repository's schema validator and then rejects an unknown pattern
+  id, a constraint that does not promote, `defaults` on a non-default pattern or with a
+  key no pattern declares (the pattern format declares none yet), evidence lines that
+  carry a verdict, URLs, absolute paths, secret-shaped values, text that states a
+  loosening or a grant, hostile Unicode, duplicate keys or ids and oversize input.
+  Its text rules are backstops, not proof; free text stays data for the reader. The
+  evaluation cases for overlays are planned and not yet built. The checker is not yet
+  wired into the hosted checks (that needs a workflow edit); run it locally.
 
 ## Alternatives considered
 
