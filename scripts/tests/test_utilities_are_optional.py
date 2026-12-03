@@ -16,6 +16,7 @@ UTILITIES = (
     "skills/rust-engineering/scripts/compare_benchmarks.py",
     "skills/rust-engineering/scripts/evidence_applicability.py",
     "skills/rust-engineering/scripts/impact_scope.py",
+    "skills/rust-engineering/scripts/discover_context.py",
     "skills/rust-engineering/scripts/test_receipt.py",
     "evaluation/runner/are_eval.py",
     "scripts/check_schemas.py",

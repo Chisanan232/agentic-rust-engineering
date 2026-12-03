@@ -1,0 +1,151 @@
+{
+ "packages": [
+  {
+   "name": "core-lib",
+   "version": "0.2.0",
+   "id": "path+file://./crates/core#core-lib@0.2.0",
+   "license": "MIT",
+   "license_file": null,
+   "description": null,
+   "source": null,
+   "dependencies": [
+    {
+     "name": "serde",
+     "source": "registry+https://github.com/rust-lang/crates.io-index",
+     "req": "^1",
+     "kind": null,
+     "rename": null,
+     "optional": false,
+     "uses_default_features": true,
+     "features": [],
+     "target": null,
+     "registry": null
+    }
+   ],
+   "targets": [
+    {
+     "kind": [
+      "lib"
+     ],
+     "crate_types": [
+      "lib"
+     ],
+     "name": "core_lib",
+     "src_path": "crates/core/src/lib.rs",
+     "edition": "2021",
+     "doc": true,
+     "doctest": true,
+     "test": true
+    }
+   ],
+   "features": {},
+   "manifest_path": "crates/core/Cargo.toml",
+   "metadata": null,
+   "publish": null,
+   "authors": [],
+   "categories": [],
+   "keywords": [],
+   "readme": null,
+   "repository": null,
+   "homepage": null,
+   "documentation": null,
+   "edition": "2021",
+   "links": null,
+   "default_run": null,
+   "rust_version": null
+  },
+  {
+   "name": "app",
+   "version": "0.2.0",
+   "id": "path+file://./crates/app#app@0.2.0",
+   "license": "MIT",
+   "license_file": null,
+   "description": null,
+   "source": null,
+   "dependencies": [
+    {
+     "name": "core-lib",
+     "source": "registry+https://github.com/rust-lang/crates.io-index",
+     "req": "^1",
+     "kind": null,
+     "rename": null,
+     "optional": false,
+     "uses_default_features": true,
+     "features": [],
+     "target": null,
+     "registry": null
+    },
+    {
+     "name": "cc",
+     "source": "registry+https://github.com/rust-lang/crates.io-index",
+     "req": "^1",
+     "kind": "build",
+     "rename": null,
+     "optional": false,
+     "uses_default_features": true,
+     "features": [],
+     "target": null,
+     "registry": null
+    }
+   ],
+   "targets": [
+    {
+     "kind": [
+      "bin"
+     ],
+     "crate_types": [
+      "bin"
+     ],
+     "name": "app",
+     "src_path": "crates/app/src/main.rs",
+     "edition": "2021",
+     "doc": true,
+     "doctest": false,
+     "test": true
+    },
+    {
+     "kind": [
+      "custom-build"
+     ],
+     "crate_types": [
+      "bin"
+     ],
+     "name": "build-script-build",
+     "src_path": "crates/app/build.rs",
+     "edition": "2021",
+     "doc": true,
+     "doctest": false,
+     "test": true
+    }
+   ],
+   "features": {},
+   "manifest_path": "crates/app/Cargo.toml",
+   "metadata": null,
+   "publish": null,
+   "authors": [],
+   "categories": [],
+   "keywords": [],
+   "readme": null,
+   "repository": null,
+   "homepage": null,
+   "documentation": null,
+   "edition": "2021",
+   "links": null,
+   "default_run": null,
+   "rust_version": null
+  }
+ ],
+ "workspace_members": [
+  "path+file://./crates/core#core-lib@0.2.0",
+  "path+file://./crates/app#app@0.2.0"
+ ],
+ "workspace_default_members": [
+  "path+file://./crates/core#core-lib@0.2.0",
+  "path+file://./crates/app#app@0.2.0"
+ ],
+ "resolve": null,
+ "target_directory": "target",
+ "version": 1,
+ "workspace_root": ".",
+ "metadata": null
+}
