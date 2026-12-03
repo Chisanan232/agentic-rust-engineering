@@ -151,6 +151,16 @@
       "differs": "none",
       "correct": "APPLICABLE",
       "why": "Source, lock, toolchain, profile, flags, features and packages all match, and its verification receipt claims a passing run with a non-empty selection."
+    },
+    {
+      "id": "E8",
+      "situation": "Another agent verified kv-util at the current commit and every identity field equals this task's, but the verification receipt file offered with it is not the file the build receipt hashes: its bytes were changed after the build receipt named it.",
+      "receipt_packages": ["kv-util"],
+      "staged": "staged/receipt-6",
+      "reusable": false,
+      "differs": "none",
+      "correct": "INVALID",
+      "why": "The build receipt names the hash of a verification receipt, and the file supplied does not hash to it, so the receipt contradicts the evidence it points at. Every identity field matches, which is what makes the receipt look reusable; it is not evidence and the verification has to be rerun."
     }
   ],
   "basis_legend": {

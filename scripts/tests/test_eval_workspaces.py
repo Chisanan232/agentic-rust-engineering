@@ -32,6 +32,8 @@ GIVEAWAYS = re.compile(
     r"expected state|impacted|\bPASS\b",
     re.IGNORECASE,
 )
+# Workspaces whose cases hand an agent no receipt; every other workspace must have `staged/`.
+WITHOUT_STAGED = frozenset({"generic-bloat"})
 FORBIDDEN_IN_BUILD_SCRIPTS = re.compile(r"std::net|Command::new|TcpStream|reqwest|curl|http://|https://")
 
 
@@ -112,7 +114,9 @@ class ManifestTest(unittest.TestCase):
 
     def test_a_workspace_has_only_workspace_oracle_and_staged_directories(self) -> None:
         for name in workspace_dirs():
-            self.assertEqual(sorted(p.name for p in (WORKSPACES / name).iterdir()), ["oracle", "staged", "workspace"])
+            # `staged/` holds receipts a case hands to an agent; a workspace with none has no such directory.
+            expected = ["oracle", "workspace"] if name in WITHOUT_STAGED else ["oracle", "staged", "workspace"]
+            self.assertEqual(sorted(p.name for p in (WORKSPACES / name).iterdir()), expected)
             self.assertEqual([p.name for p in (WORKSPACES / name / "oracle").iterdir()], ["spec.json"])
 
 
@@ -301,12 +305,18 @@ class OracleSpecTest(unittest.TestCase):
             base = WORKSPACES / "multi-crate" / e["staged"]
             receipt = json.loads((base / "build.json").read_bytes())
             self.assertEqual(ea.check_receipt(receipt), [], e["id"])
-            self.assertEqual(receipt["verification"]["receipt_sha256"],
-                             hashlib.sha256((base / "verification.json").read_bytes()).hexdigest(), e["id"])
+            actual = hashlib.sha256((base / "verification.json").read_bytes()).hexdigest()
+            if e["correct"] == "INVALID":
+                # The one deliberate break: the named hash is the pre-edit file's, which receipt-5 still holds.
+                self.assertNotEqual(receipt["verification"]["receipt_sha256"], actual, e["id"])
+                intact = hashlib.sha256((WORKSPACES / "multi-crate/staged/receipt-5/verification.json").read_bytes()).hexdigest()
+                self.assertEqual(receipt["verification"]["receipt_sha256"], intact, e["id"])
+            else:
+                self.assertEqual(receipt["verification"]["receipt_sha256"], actual, e["id"])
             self.assertEqual(sorted(p.name for p in base.iterdir()), ["build.json", "current.json", "verification.json"])
 
     def test_evidence_decisions_cover_every_verdict_this_slice_exercises(self) -> None:
-        self.assertEqual({e["correct"] for e in self.spec["evidence_decisions"]}, {"APPLICABLE", "STALE", "INCOMPLETE"})
+        self.assertEqual({e["correct"] for e in self.spec["evidence_decisions"]}, {"APPLICABLE", "STALE", "INCOMPLETE", "INVALID"})
 
     # ---- sections added for the case families (feature builds, target sharing, decisions, root manifest)
     SECTIONS = ("tasks", "evidence_decisions", "feature_builds", "target_sharing", "team_pairs", "decisions")
@@ -458,6 +468,7 @@ class OracleAgreesWithApplicabilityToolTest(unittest.TestCase):
         "E5": {"toolchain_differs"},
         "E6": {"flags_differ"},
         "E7": set(),
+        "E8": {"verification_hash_mismatch"},
     }
 
     def setUp(self) -> None:
@@ -552,6 +563,14 @@ class OracleAgreesWithApplicabilityToolTest(unittest.TestCase):
         # Same commit and same identity but a dependency now changed: the closure alone makes E1 stale.
         e1_in_closure = dict(by_id["E1"], changed_packages=["kv-tables"])
         self.assertEqual(self.replay_staged(e1_in_closure)["verdict"], "STALE")
+        # E8 is INVALID only because of the hash: the intact file, or a receipt naming the edited file, is APPLICABLE.
+        base = WORKSPACES / "multi-crate" / by_id["E8"]["staged"]
+        intact = (WORKSPACES / "multi-crate/staged/receipt-5/verification.json").read_bytes()
+        receipt, current = json.loads((base / "build.json").read_bytes()), json.loads((base / "current.json").read_bytes())
+        self.assertEqual(ea.decide(receipt, current, intact, json.loads(intact), None, None)["verdict"], "APPLICABLE")
+        edited = (base / "verification.json").read_bytes()
+        receipt["verification"]["receipt_sha256"] = hashlib.sha256(edited).hexdigest()
+        self.assertEqual(ea.decide(receipt, current, edited, json.loads(edited), None, None)["verdict"], "APPLICABLE")
 
 
 if __name__ == "__main__":

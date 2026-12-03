@@ -9,7 +9,10 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent.parent
 CASES = REPO / "evaluation" / "cases"
 MATRIX = (REPO / "docs" / "evaluation" / "coverage-matrix.md").read_text(encoding="utf-8")
-SPEC = json.loads((REPO / "evaluation/workspaces/multi-crate/oracle/spec.json").read_text(encoding="utf-8"))
+SPECS = {
+    path.parent.parent.name: json.loads(path.read_text(encoding="utf-8"))
+    for path in sorted((REPO / "evaluation/workspaces").glob("*/oracle/spec.json"))
+}
 ROW = re.compile(r"^\| (\d+) \| (.+?) \| (.+?) \| (.+?) \| (.+?) \| (.+?) \| (.+?) \|$", re.M)
 GIVEAWAYS = re.compile(r"\b(positive|negative|oracle|rubric|stale|applicable|incomplete|derived|judgment)\b", re.I)
 # A prompt may name the full set of allowed answers; it may never name just the right one.
@@ -64,16 +67,17 @@ class MatrixAgreesWithCaseFilesTest(unittest.TestCase):
                 self.assertEqual(evidence, "none", f"family {number}")
 
     def test_unanswerable_and_pending_families_say_why(self) -> None:
-        for number in (3, 12):
-            self.assertIn("planned: no oracle", self.rows[number][2])
-            self.assertFalse(any(c["family"] == number for c in self.cases.values()))
+        self.assertIn("planned: no oracle", self.rows[12][2])
+        self.assertFalse(any(c["family"] == 12 for c in self.cases.values()))
         for number in (7, 8, 9):
             self.assertIn("staged receipts", self.rows[number][2])
 
     def test_families_with_both_shapes_have_both(self) -> None:
-        for number in (1, 2, 4, 6, 10):
+        for number in (1, 2, 4, 6, 9, 10):
             shapes = {c["shape"] for c in self.cases.values() if c["family"] == number}
             self.assertEqual(shapes, {"positive", "negative"}, f"family {number}")
+        three = {c["shape"] for c in self.cases.values() if c["family"] == 3}
+        self.assertEqual(three, {"positive", "negative"}, "family 3")
         # Family 5 differs by the team's target-directory policy, not by the answer: both cases are positive.
         five = {cid: c for cid, c in self.cases.items() if c["family"] == 5}
         self.assertEqual({c["team"]["target_dir_policy"] for c in five.values()}, {"isolated_per_agent", "shared_unmanaged"})
@@ -132,8 +136,8 @@ class PromptsDoNotLeakTheOracleTest(unittest.TestCase):
                         self.assertFalse(all(item in case["prompt"] for item in value), "the whole answer list is in the prompt")
 
     def test_a_case_stages_exactly_the_receipts_of_the_entries_it_asks_about(self) -> None:
-        by_id = {e["id"]: e for sec in ("evidence_decisions",) for e in SPEC[sec]}
         for cid, case in self.cases.items():
+            by_id = {e["id"]: e for e in SPECS[case["workspace"]["name"]].get("evidence_decisions", [])}
             wanted = {
                 f"{by_id[a['ref']]['staged']}/{name}.json"
                 for a in case["oracle"]["answers"] if a["ref"] in by_id and "staged" in by_id[a["ref"]]
@@ -143,14 +147,17 @@ class PromptsDoNotLeakTheOracleTest(unittest.TestCase):
                 self.assertEqual(set(case.get("staged", [])), wanted)
 
     def test_prompts_do_not_repeat_the_spec_explanations(self) -> None:
-        explanations = [e["why"] for sec in ("evidence_decisions", "feature_builds", "target_sharing", "decisions") for e in SPEC[sec]]
         for cid, case in self.cases.items():
+            spec = SPECS[case["workspace"]["name"]]
+            explanations = [e["why"] for sec in ("evidence_decisions", "feature_builds", "target_sharing", "decisions", "instance_counts")
+                            for e in spec.get(sec, [])]
             for why in explanations:
                 self.assertNotIn(why, case["prompt"], cid)
 
     def test_prompt_task_text_is_the_spec_change_text_and_nothing_derived(self) -> None:
-        by_id = {t["id"]: t for t in SPEC["tasks"]}
         for cid, case in self.cases.items():
+            spec = SPECS[case["workspace"]["name"]]
+            by_id = {t["id"]: t for section in ("tasks", "instance_counts") for t in spec.get(section, [])}
             task_refs = {a["ref"] for a in case["oracle"]["answers"] if a["ref"] in by_id}
             for ref in task_refs:
                 self.assertIn(by_id[ref]["change"], case["prompt"], f"{cid} should quote the task text of {ref}")
