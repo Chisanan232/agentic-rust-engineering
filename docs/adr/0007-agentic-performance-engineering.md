@@ -109,6 +109,9 @@ real multi-agent benefit; that needs an owner-authorized `real_agent_run`.
   reference (the "becomes a core reference" sentence of ADR 0001 is widened by
   section 2 here). The ownership table in section 2 supersedes overlapping rows
   of the ADR 0001 table.
+- **ADR 0008**: the entrypoints stay at one (`rust-engineering`) until the split trigger in
+  that ADR is met; the performance capability is delivered as references and patterns behind
+  it. This amends section 1 and the owner column of section 2.
 - **ADR 0006**: arms A, B and C become team-level variants for a multi-agent
   case. A is no skill, B names the third-party skill used, C states which ARE
   entrypoints are loaded, and D stays `NOT_APPLICABLE`. A multi-agent case
