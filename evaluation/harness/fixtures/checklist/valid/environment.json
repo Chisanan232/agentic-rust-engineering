@@ -1,0 +1,16 @@
+{
+  "allowlist": [
+    "PATH",
+    "HOME"
+  ],
+  "observed": {
+    "ag7k2m": [
+      "PATH",
+      "HOME"
+    ],
+    "ag9x4p": [
+      "PATH",
+      "HOME"
+    ]
+  }
+}
