@@ -7,7 +7,7 @@ applies-to: perf-profiling
 ## Principle
 A claim that a change targets a performance hot spot needs a profile or measurement of the stated workload, taken before the change on an optimized build of the same revision, that shows the changed code among the costly parts; code that is merely suspected to be slow is not a target.
 ## Rationale
-The Rust Performance Book says to find the hot parts of a program by profiling before changing anything, and that profiling a release build with source lines needs debug info such as `debug = "line-tables-only"`. The Cargo profiles page gives the dev profile `opt-level` 0 and the release profile 3, so a profile of a dev build describes different code. That the profile must be from the same revision and workload as the change is this pattern's own rule.
+The Rust Performance Book profiling page says you need a way to determine which parts of a program are hot, presents profiling as that way, and says that profiling a release build with source lines needs debug info such as `debug = "line-tables-only"`. The Cargo profiles page gives the dev profile `opt-level` 0 and the release profile 3, so a profile of a dev build describes different code. That a change must wait for a profile, and that the profile must be from the same revision and workload as the change is this pattern's own rule.
 ## Applies when
 - A plan or claim says a change makes a program faster, smaller in memory or cheaper, and names where the cost is.
 ## Preconditions

@@ -30,9 +30,9 @@ Deciding between candidates follows [tradeoffs](tradeoffs.md). No script is need
    at the cost of longer compile times, more `codegen-units` can cut compile
    time but may give slower code, and LTO can give better code at the cost of
    longer linking. Record both sides for any change that touches them.
-3. Profile before changing anything. Find where the time or memory goes on the
-   real workload, in an optimized build. The Rust Performance Book says to
-   find the hot parts by profiling first, and suggests `debug =
+3. Profile before changing anything (this project's own rule). Find where the
+   time or memory goes on the real workload, in an optimized build. The Rust
+   Performance Book presents profiling as the way to find the hot parts, and suggests `debug =
    "line-tables-only"` under the release profile to get source lines in a
    profile. It lists profilers such as perf, samply, flamegraph, Cachegrind,
    Callgrind and DHAT; which one exists depends on the operating system, so
