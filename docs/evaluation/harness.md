@@ -74,13 +74,23 @@ What the pages leave unsaid is recorded as `not_measured`, not guessed: whether 
 tokens (so neither is recorded, to avoid double counting under a definition that includes both), whether reasoning tokens are inside
 `output_tokens`, the item schema, and instruction files in the Claude `init` event (absent, so the effective-configuration check stays open).
 
-Still UNVERIFIED, flagged and not relied on: whether the Claude tool to disallow is named `Task` or `Agent` in the pinned version
+Codex extra arguments are placed before the `--disable plugins|apps|hooks|multi_agent` isolation flags so those come last; `-c features.*`, `--config` and `--disable` are not
+allowlisted. Which of an `--enable` and a `--disable` for the same feature wins is not stated by the documentation (UNVERIFIED), which is why `--enable` may not name those four.
+Any pinned scalar that starts with a dash, a Codex prompt that equals a subcommand word (`resume`, `fork`, `review`, `help`), a model or effort outside a plain character set, an empty
+version, and an allowed-tool specifier that is a wildcard in any script, non-ASCII or path-wide (`Read(/**)`) are refused.
+
+The Claude usage cross-check always ends in a marker: `ok`, `mismatch` (the result reported less than the stream: the cohort is not recorded, with an abort record) or `incomplete` (the
+result carried no usable figure for a component). A Claude run with no `ok` marker, such as a killed run, records every token component as `not_measured`; the partial streamed
+counts are still used for the 85% stop but are never offered as measured.
+
+Still UNVERIFIED, flagged and not relied on: whether streamed `output_tokens` can be partial (assumed so), whether `result.usage` is cumulative over the whole run (assumed), which `--effort` values
+the pinned version accepts (only a character set is enforced), the `--enable`/`--disable` precedence above, whether the Claude tool to disallow is named `Task` or `Agent` in the pinned version
 (`--disallowedTools` carries `Task`; a wrong name disallows nothing), whether `--json-schema` yields a `structured_output` field in the
 `result` event for this version, the path semantics of `--output-schema`, the login file locations, and how a rate limit surfaces in a terminal
 `result` event (an `is_error` result mentioning a rate limit or a 429 is classified conservatively).
 
 Pinned settings are validated: the permission mode must be one of default, acceptEdits or dontAsk, and the extra arguments for an arm are
-limited to an allowlist per family (Claude Code: `--plugin-dir`, `--append-system-prompt`, `--append-system-prompt-file`; Codex: `--enable`).
+limited to an allowlist per family (Claude Code: `--plugin-dir`, `--append-system-prompt`; Codex: `--enable` with a feature name that is not one of the four isolation switches `plugins`, `apps`, `hooks`, `multi_agent`).
 `--plugin-dir` takes a path the owner supplies and Claude Code loads that directory's contents, and `--append-system-prompt` takes text: both are owner-reviewed inputs, not agent-supplied ones. Anything else, including `--dangerously-skip-permissions`, `--add-dir`, `--mcp-config` and `--settings`, is refused. A real adapter also needs
 an owner authorization record in the launcher configuration (`real_run_authorization`); without it the launcher answers `NOT_RUN`.
 
