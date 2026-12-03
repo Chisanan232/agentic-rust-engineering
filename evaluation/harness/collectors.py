@@ -35,6 +35,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 from typing import Callable
 
 NOT_MEASURED: dict = {"not_measured": True}
@@ -351,30 +352,74 @@ def access_paths(text: str | None, collector: str, agent_label: str) -> list[dic
     return out
 
 
-def changed_outside(before: dict[str, tuple[int, int]], after: dict[str, tuple[int, int]]) -> list[str]:
-    """Paths whose (mtime_ns, size) differ between two snapshots of watched directories outside the run directory.
+HASH_MAX_BYTES = 8 * 1024 * 1024
+MAX_DIFF = 10_000
 
-    Catches a write, not a read: a post-run directory diff cannot show that a file was only read.
+
+def snapshot_tree(root: str, cap: int = 200_000, hash_max: int = HASH_MAX_BYTES) -> dict:
+    """Snapshot of one watched directory outside the run directory, for the post-run directory diff.
+
+    Per path: mode, inode, size, mtime, ctime and, for a regular file up to `hash_max` bytes, its SHA-256 (a symlink
+    records its target text, a directory only mode and inode). ctime cannot be reset from user space, so a restored
+    mtime or a same-size edit still shows. A larger file is hashed no further and is listed in `hash_skipped`; it is
+    compared by size, inode and ctime only. Errors are handled per entry. The result is `incomplete`, with reasons,
+    when anything was skipped, unreadable or capped: an incomplete snapshot is never a clean one.
     """
-    return sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))[:10_000]
-
-
-def snapshot_tree(root: str, cap: int = 200_000) -> dict[str, tuple[int, int]]:
-    """(mtime_ns, size) per file under root; lstat only. Used for the directory-diff check."""
-    out: dict[str, tuple[int, int]] = {}
+    entries: dict[str, tuple] = {}
+    reasons: set[str] = set()
+    skipped: list[str] = []
     stack = [root]
-    while stack and len(out) < cap:
+    try:
+        os.lstat(root)
+    except OSError:
+        return {"entries": {}, "incomplete": True, "reasons": ["root_unreadable"], "hash_skipped": []}
+    while stack:
         try:
             with os.scandir(stack.pop()) as it:
-                for e in it:
-                    st = e.stat(follow_symlinks=False)
-                    if e.is_dir(follow_symlinks=False):
-                        stack.append(e.path)
-                    elif len(out) < cap:
-                        out[e.path] = (st.st_mtime_ns, st.st_size)
+                listing = list(it)
         except OSError:
+            reasons.add("directory_unreadable")
             continue
-    return out
+        for e in listing:
+            if len(entries) >= cap:
+                reasons.add("entry_cap")
+                break
+            try:
+                st = e.stat(follow_symlinks=False)
+                mode = st.st_mode
+                if stat.S_ISDIR(mode):
+                    stack.append(e.path)
+                    entries[e.path] = (mode, st.st_ino)
+                    continue
+                digest: str | None = None
+                if stat.S_ISLNK(mode):
+                    digest = "link:" + os.readlink(e.path)
+                elif stat.S_ISREG(mode) and st.st_size <= hash_max:
+                    with open(e.path, "rb") as fh:
+                        digest = hashlib.sha256(fh.read(hash_max + 1)).hexdigest()
+                elif stat.S_ISREG(mode):
+                    skipped.append(e.path)
+                entries[e.path] = (mode, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, digest)
+            except OSError:
+                reasons.add("entry_unreadable")
+    if skipped:
+        reasons.add("hash_skipped")
+    return {"entries": entries, "incomplete": bool(reasons), "reasons": sorted(reasons), "hash_skipped": sorted(skipped)[:MAX_DIFF]}
+
+
+def changed_outside(before: dict, after: dict) -> dict:
+    """Paths that differ between two snapshots, plus whether the answer can be trusted.
+
+    `incomplete` is true if either snapshot was incomplete or the list itself was capped; an empty `changed` with
+    `incomplete` true means "not known", and the launcher must not offer it as evidence of no write. A write is
+    visible, a read is not.
+    """
+    b, a = before["entries"], after["entries"]
+    changed = sorted(p for p in b.keys() | a.keys() if b.get(p) != a.get(p))
+    reasons = set(before["reasons"]) | set(after["reasons"])
+    if len(changed) > MAX_DIFF:
+        reasons.add("diff_cap")
+    return {"changed": changed[:MAX_DIFF], "incomplete": bool(reasons), "reasons": sorted(reasons)}
 
 
 def access_log_doc(run_dir: str, toolchain_roots: list[str], rows: list[dict]) -> dict:

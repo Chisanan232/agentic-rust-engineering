@@ -192,15 +192,79 @@ class CheckerInputsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             c.access_log_doc("run", [], [])
 
+    def diff(self, tmp: str, mutate, **kw) -> dict:
+        before = c.snapshot_tree(tmp, **kw)
+        mutate()
+        return c.changed_outside(before, c.snapshot_tree(tmp, **kw))
+
     def test_directory_diff_sees_writes_not_reads(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "keep").write_text("a")
             Path(tmp, "edit").write_text("a")
-            before = c.snapshot_tree(tmp)
-            Path(tmp, "edit").write_text("longer")
-            Path(tmp, "new").write_text("n")
-            Path(tmp, "keep").read_text()
-            self.assertEqual(c.changed_outside(before, c.snapshot_tree(tmp)), sorted([str(Path(tmp, "edit")), str(Path(tmp, "new"))]))
+            got = self.diff(tmp, lambda: (Path(tmp, "edit").write_text("longer"), Path(tmp, "new").write_text("n"), Path(tmp, "keep").read_text()))
+            self.assertEqual(got, {"changed": sorted([str(Path(tmp, "edit")), str(Path(tmp, "new"))]), "incomplete": False, "reasons": []})
+
+    def test_mtime_reset_and_same_size_edit_are_seen(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp, "f")
+            f.write_text("aaaa")
+            old = os.stat(f)
+
+            def edit() -> None:
+                f.write_text("bbbb")  # same size
+                os.utime(f, ns=(old.st_atime_ns, old.st_mtime_ns))  # mtime put back
+            self.assertEqual(self.diff(tmp, edit)["changed"], [str(f)])
+
+    def test_symlink_swap_is_seen(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            link = Path(tmp, "l")
+            os.symlink("/one", link)
+            def swap() -> None:
+                link.unlink()
+                os.symlink("/two", link)
+            self.assertEqual(self.diff(tmp, swap)["changed"], [str(link)])
+
+    def test_entry_records_content_hash_ctime_and_link_target(self) -> None:
+        import hashlib
+        with tempfile.TemporaryDirectory() as tmp:
+            f, link = Path(tmp, "f"), Path(tmp, "l")
+            f.write_text("abc")
+            os.symlink("/one", link)
+            entries = c.snapshot_tree(tmp)["entries"]
+            st = os.lstat(f)
+            self.assertEqual(entries[str(f)][3:], (st.st_mtime_ns, st.st_ctime_ns, hashlib.sha256(b"abc").hexdigest()))
+            self.assertEqual(entries[str(link)][-1], "link:/one")
+
+    def test_a_cap_hit_is_incomplete_never_clean(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for i in range(5):
+                Path(tmp, f"f{i}").write_text("x")
+            snap = c.snapshot_tree(tmp, cap=3)
+            self.assertTrue(snap["incomplete"])
+            self.assertIn("entry_cap", snap["reasons"])
+            self.assertTrue(c.changed_outside(snap, snap)["incomplete"])
+
+    def test_an_unreadable_entry_is_incomplete_not_skipped_silently(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Path(tmp, "secret")
+            f.write_text("x")
+            f.chmod(0)
+            try:
+                if os.access(f, os.R_OK):
+                    self.skipTest("running with privileges that ignore file modes")
+                snap = c.snapshot_tree(tmp)
+            finally:
+                f.chmod(0o600)
+            self.assertEqual((snap["incomplete"], snap["reasons"]), (True, ["entry_unreadable"]))
+
+    def test_a_large_file_is_hash_skipped_and_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "big").write_bytes(b"x" * 100)
+            snap = c.snapshot_tree(tmp, hash_max=10)
+            self.assertEqual((snap["incomplete"], snap["reasons"], len(snap["hash_skipped"])), (True, ["hash_skipped"], 1))
+
+    def test_a_missing_root_is_incomplete(self) -> None:
+        self.assertTrue(c.snapshot_tree("/nonexistent-root-for-test")["incomplete"])
 
     def test_environment_report_holds_names_only(self) -> None:
         self.assertEqual(c.environment_report(["PATH", "HOME"], {"ag7k2m": ["PATH"]}), {"allowlist": ["HOME", "PATH"], "observed": {"ag7k2m": ["PATH"]}})
