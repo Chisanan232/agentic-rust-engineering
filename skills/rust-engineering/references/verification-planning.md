@@ -93,11 +93,22 @@ receipt is never reported as that result.
 
 ## 5. Without any script
 
-Nothing here needs a script. Run `cargo metadata`, the changed-path listing and
-the repository's own commands by hand, apply section 2, and write the receipt
-as JSON. Do not parse CI configuration to infer a plan; read it and run what it
-defines. Optional scripts for impact selection and receipt creation are planned
-and not built.
+Nothing here needs a script. Run `cargo metadata --format-version 1` in a checkout
+you trust (cargo honours the checkout's toolchain and config files), find the
+member whose directory contains each changed file, add every member that depends
+on it (normal, build and dev dependencies, transitively), apply section 2, run the
+repository's own commands by hand and write the receipt as JSON. Do not parse CI
+configuration to infer a plan; read it and run what it defines.
+
+Optional script: `scripts/impact_scope.py --metadata metadata.json --changed PATH ...`
+prints, per changed path, the owning member, the reverse-dependency closure and the
+widening facts of section 2 that a path alone shows (manifests, lock file, build
+scripts, toolchain file, Cargo configuration, workflow files, proc-macro or `links`
+packages), and a candidate scope that is the whole workspace when any such fact
+exists. Paths in no member or outside the workspace are reported as unresolved
+(exit 1), never guessed. It never runs cargo, does not detect documentation, public
+API or ABI changes, and is not a plan: it states facts with their source and status.
+A script for receipt creation is planned and not built.
 
 ## References
 
