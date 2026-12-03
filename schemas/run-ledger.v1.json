@@ -1,0 +1,548 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "run-ledger.v1.json",
+  "title": "ARE run ledger (v1)",
+  "description": "Harness event ledger for one cohort (ADR 0009 sections 5 and 6): ordered events stamped with the harness clock, and a header with the host machine class, the load average at start and the Cargo cache state. A ledger records what the harness observed and does nothing else: it holds no score, no hidden-test result and no claim by an agent. The only verdict in it is the frozen mechanical checklist's `checklist_result`, computed from the ledger and process exit status without access to task scores; the closed `reasons` vocabulary leaves no place for a judgment-based exclusion. There is no free-form field. A stop started by the harness (`stop_started_by_harness`) or by the owner (`owner_stop`) is not a human intervention. Each event type has exactly the fields it needs; any other field is rejected. JSON Schema cannot compare events, so these are reader-side rules and never schema errors: `at` values do not decrease along the array (the array order is the event order and an `at` tie is allowed); every `agent_label` names an agent of the cohort's transcript and every `spawn` precedes its agent's other events; `commit` in a `push_to_origin` event is the commit the origin received; a `checklist_result` is expected once, last or after every `agent_exit`; a `harness_invalid` result needs at least one reason and a `harness_valid` result has none (the schema enforces both); a `human_intervention`, an `agent_exit` with a non-zero `exit_code` and `final_report_seen` false, and a `network_failure_signal` each make the frozen checklist report the matching reason; a `rate_limit_signal` ends the run and follows the stop rule of ADR 0009 section 7; `at` is the harness clock and is never compared with agent-reported time. Calendar validity (for example February 30) is not checked here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "case_id",
+    "cohort_id",
+    "header",
+    "events"
+  ],
+  "properties": {
+    "schema": {
+      "const": "are.run-ledger/v1"
+    },
+    "case_id": {
+      "$ref": "#/$defs/label"
+    },
+    "cohort_id": {
+      "$ref": "#/$defs/label"
+    },
+    "header": {
+      "$ref": "#/$defs/header"
+    },
+    "events": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 2000,
+      "items": {
+        "$ref": "#/$defs/event"
+      }
+    }
+  },
+  "$defs": {
+    "agent_exit_event": {
+      "additionalProperties": false,
+      "required": [
+        "agent_label",
+        "exit_code",
+        "final_report_seen"
+      ],
+      "properties": {
+        "at": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        },
+        "type": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        },
+        "agent_label": {
+          "$ref": "#/$defs/label"
+        },
+        "exit_code": {
+          "type": "integer",
+          "minimum": -255,
+          "maximum": 255
+        },
+        "final_report_seen": {
+          "type": "boolean"
+        }
+      }
+    },
+    "checklist_result_event": {
+      "additionalProperties": false,
+      "required": [
+        "checklist_version",
+        "result",
+        "reasons"
+      ],
+      "properties": {
+        "at": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        },
+        "type": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        },
+        "checklist_version": {
+          "$ref": "#/$defs/label"
+        },
+        "result": {
+          "enum": [
+            "harness_valid",
+            "harness_invalid"
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "canary_in_transcript",
+              "canary_in_file",
+              "file_access_outside_run_dir",
+              "environment_allowlist_violation",
+              "effective_configuration_mismatch",
+              "secret_in_log",
+              "human_intervention",
+              "abnormal_exit",
+              "network_failure"
+            ]
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "result"
+            ],
+            "properties": {
+              "result": {
+                "const": "harness_valid"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "reasons": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "result"
+            ],
+            "properties": {
+              "result": {
+                "const": "harness_invalid"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "reasons": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "commit": {
+      "description": "Full 40-hex lowercase Git commit identity. maxLength guards the trailing newline that `$` tolerates in some regex engines.",
+      "type": "string",
+      "maxLength": 40,
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "event": {
+      "description": "One harness event. `type` selects the closed field set the event may carry; an unknown type is rejected.",
+      "type": "object",
+      "required": [
+        "at",
+        "type"
+      ],
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/utc_timestamp"
+        },
+        "type": {
+          "enum": [
+            "spawn",
+            "agent_exit",
+            "stop_started_by_harness",
+            "owner_stop",
+            "human_intervention",
+            "network_failure_signal",
+            "rate_limit_signal",
+            "checklist_result",
+            "resource_sample_summary",
+            "push_to_origin"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "spawn"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/spawn_event"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "agent_exit"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/agent_exit_event"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "stop_started_by_harness"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/stop_started_by_harness_event"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "owner_stop"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/owner_stop_event"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "human_intervention"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/human_intervention_event"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "network_failure_signal"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/network_failure_signal_event"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "rate_limit_signal"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/rate_limit_signal_event"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "checklist_result"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/checklist_result_event"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "resource_sample_summary"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/resource_sample_summary_event"
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "type"
+            ],
+            "properties": {
+              "type": {
+                "const": "push_to_origin"
+              }
+            }
+          },
+          "then": {
+            "$ref": "#/$defs/push_to_origin_event"
+          }
+        }
+      ]
+    },
+    "header": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "host_machine_class",
+        "load_average_at_start",
+        "cache_state"
+      ],
+      "properties": {
+        "host_machine_class": {
+          "$ref": "#/$defs/label"
+        },
+        "load_average_at_start": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "cache_state": {
+          "enum": [
+            "cold",
+            "warm"
+          ]
+        }
+      }
+    },
+    "human_intervention_event": {
+      "additionalProperties": false,
+      "required": [
+        "agent_label",
+        "kind"
+      ],
+      "properties": {
+        "at": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        },
+        "type": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        },
+        "agent_label": {
+          "$ref": "#/$defs/label"
+        },
+        "kind": {
+          "enum": [
+            "message",
+            "approval",
+            "restart",
+            "repair"
+          ]
+        }
+      }
+    },
+    "label": {
+      "description": "Non-blank identifier with no control character (so no newline or NUL). Identifiers are opaque keys: a reader never opens one as a path or URL.",
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]*$(?![\\s\\S])"
+    },
+    "measure": {
+      "description": "A non-negative number, or the explicit not-measured marker (the marker of eval-result v2). A missing measurement is never zero.",
+      "oneOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "$ref": "#/$defs/not_measured"
+        }
+      ]
+    },
+    "network_failure_signal_event": {
+      "additionalProperties": false,
+      "required": [
+        "agent_label"
+      ],
+      "properties": {
+        "at": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        },
+        "type": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        },
+        "agent_label": {
+          "$ref": "#/$defs/label"
+        }
+      }
+    },
+    "not_measured": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "not_measured"
+      ],
+      "properties": {
+        "not_measured": {
+          "const": true
+        }
+      }
+    },
+    "owner_stop_event": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        },
+        "type": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        }
+      }
+    },
+    "push_to_origin_event": {
+      "additionalProperties": false,
+      "required": [
+        "agent_label",
+        "commit"
+      ],
+      "properties": {
+        "at": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        },
+        "type": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        },
+        "agent_label": {
+          "$ref": "#/$defs/label"
+        },
+        "commit": {
+          "$ref": "#/$defs/commit"
+        }
+      }
+    },
+    "rate_limit_signal_event": {
+      "additionalProperties": false,
+      "required": [
+        "agent_label"
+      ],
+      "properties": {
+        "at": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        },
+        "type": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        },
+        "agent_label": {
+          "$ref": "#/$defs/label"
+        }
+      }
+    },
+    "resource_sample_summary_event": {
+      "additionalProperties": false,
+      "required": [
+        "samples",
+        "aggregate_peak_rss_bytes",
+        "build_cpu_seconds"
+      ],
+      "properties": {
+        "at": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        },
+        "type": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        },
+        "samples": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "aggregate_peak_rss_bytes": {
+          "$ref": "#/$defs/measure"
+        },
+        "build_cpu_seconds": {
+          "$ref": "#/$defs/measure"
+        }
+      }
+    },
+    "spawn_event": {
+      "additionalProperties": false,
+      "required": [
+        "agent_label"
+      ],
+      "properties": {
+        "at": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        },
+        "type": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        },
+        "agent_label": {
+          "$ref": "#/$defs/label"
+        }
+      }
+    },
+    "stop_started_by_harness_event": {
+      "additionalProperties": false,
+      "required": [
+        "reason"
+      ],
+      "properties": {
+        "at": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        },
+        "type": {
+          "description": "Checked once by the `event` definition; named here only so this closed field set accepts it."
+        },
+        "reason": {
+          "enum": [
+            "token_threshold",
+            "time_limit"
+          ]
+        }
+      }
+    },
+    "utc_timestamp": {
+      "description": "RFC 3339 date-time in UTC with a `Z` suffix and at most nine fractional digits. The pattern checks shape and field ranges, not calendar validity (for example February 30). The final lookahead rejects a trailing newline, so engines that let `$` match before a final newline agree with those that do not.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?Z$(?![\\s\\S])"
+    }
+  }
+}
