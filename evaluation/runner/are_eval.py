@@ -908,7 +908,10 @@ def checklist_event(ledger: dict, index: int) -> dict | None:
 def cap_stopped_labels(ledger: dict, transcript: dict) -> set[str]:
     """Agents the harness itself ended at a cap (ADR 0009 sections 3 and 5: a valid run): a cap exit reason, the matching
     `stop_started_by_harness` event and exactly one `agent_exit` with a negative exit code. The same rule as checklist-2."""
-    stops = {e["reason"] for e in ledger["events"] if e["type"] == "stop_started_by_harness"}
+    stop_events = [e for e in ledger["events"] if e["type"] == "stop_started_by_harness"]
+    if len(stop_events) != 1:
+        return set()  # several stop events are ambiguous (the launcher writes one): nobody is exempted
+    stops = {stop_events[0]["reason"]}
     exits: dict[str, list[dict]] = {}
     for e in ledger["events"]:
         if e["type"] == "agent_exit":
