@@ -44,6 +44,13 @@ Same-user limits
 Scan scope
   The checklist reads the files at the final integrated head plus any unpushed files in the clones. A secret or the canary committed in
   an earlier commit and removed again before the end is in the pushed history but not in those files, and is not scanned (documented gap).
+  The same holds for commits that exist only in a clone and were never pushed: the clone's own `.git` is skipped (no git runs there), so
+  only working-tree files are seen. A clone directory or file that cannot be listed or read makes the cohort unverifiable, never clean.
+  A device and inode recorded at setup can be reused by a same-user agent that deletes and recreates its clone: a documented same-user limit.
+
+Output directory precedence
+  `ledger.json` and `transcript.json` are written last, after every step that can fail. If a cohort aborts, `abort-record.json` is
+  written and any sealed-looking `ledger.json` / `transcript.json` beside it is removed: an abort record means the cohort is not recorded.
 
 Heavy step
   `submit` wraps a cohort as one heavy step for the host's resource-admission queue (`heavy-run --class auto`);
@@ -733,7 +740,10 @@ class Cohort:
             return None  # the clone was swapped or replaced by a link: its files are not the agent's working tree any more
         out: list[tuple[str, bytes]] = []
         count = 0
-        for dirpath, dirs, files in os.walk(root, followlinks=False):
+        unreadable: list[str] = []  # os.walk skips what it cannot list unless told: a `chmod 000` directory would hide its files
+        for dirpath, dirs, files in os.walk(root, followlinks=False, onerror=lambda exc: unreadable.append(str(exc.filename))):
+            if unreadable:
+                return None
             if dirpath == root:
                 dirs[:] = [d for d in dirs if d != ".git"]
             for name in dirs + files:
@@ -742,13 +752,21 @@ class Cohort:
             for name in files:
                 full = os.path.join(dirpath, name)
                 count += 1
-                if count > MAX_CLONE_FILES or not os.path.isfile(full) or os.path.getsize(full) > MAX_ARTIFACT_BYTES:
+                try:
+                    too_big = os.path.getsize(full) > MAX_ARTIFACT_BYTES
+                    is_file = os.path.isfile(full)
+                except OSError:
+                    return None
+                if count > MAX_CLONE_FILES or not is_file or too_big:
                     return None
                 rel = os.path.relpath(full, root)
-                data = Path(full).read_bytes()
+                try:
+                    data = Path(full).read_bytes()
+                except OSError:
+                    return None  # an unreadable file may hold anything
                 if self.seed_hashes.get(rel) != hashlib.sha256(data).hexdigest():
                     out.append((rel, data))
-        return out
+        return None if unreadable else out
 
     def write_inputs(self, inputs: Path, before_watch: dict[str, dict]) -> dict:
         cfg = self.cfg
@@ -846,9 +864,10 @@ class Cohort:
         index = self.ledger.add("checklist_result", checklist_version=ev["checklist_version"], result=ev["result"], reasons=list(ev["reasons"]))
         ledger_bytes = col.encode(self.ledger.doc)
         transcript["ledger_sha256"] = col.sha256_hex(ledger_bytes)
+        transcript_bytes = col.encode(transcript)
+        shutil.rmtree(draft)  # every step that can still fail comes before the sealed files; they are the last thing written
         (out_dir / "ledger.json").write_bytes(ledger_bytes)
-        (out_dir / "transcript.json").write_bytes(col.encode(transcript))
-        shutil.rmtree(draft)
+        (out_dir / "transcript.json").write_bytes(transcript_bytes)
         return {"ledger": str(out_dir / "ledger.json"), "transcript": str(out_dir / "transcript.json"), "checklist_event_index": index,
                 "result": ev["result"], "reasons": list(ev["reasons"]), "inputs": inputs_paths, "cohort_id": self.cohort_id,
                 "agent_labels": [s.label for s in self.states], "base_commit": self.base}
@@ -861,6 +880,8 @@ class Cohort:
             reason = str(exc)[:300] if isinstance(exc, LauncherError) else type(exc).__name__
             doc = {"kind": type(exc).__name__, "reason": reason, "agent_label": self.abort_label, "cohort_id": getattr(self, "cohort_id", None),
                    "agent_labels": [s.label for s in getattr(self, "states", [])]}
+            for name in ("ledger.json", "transcript.json"):  # an abort record always wins: sealed-looking files beside it are removed
+                (out_dir / name).unlink(missing_ok=True)
             (out_dir / "abort-record.json").write_text(json.dumps(doc, indent=2), encoding="utf-8")
         except OSError:
             print("launcher: could not write the abort record", file=sys.stderr)
