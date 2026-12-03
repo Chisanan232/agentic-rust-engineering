@@ -186,6 +186,119 @@ class FailClosedTest(unittest.TestCase):
         self.assertEqual(errors(r), [])
 
 
+HEADER = "     Running unittests src/lib.rs (target/debug/deps/core-0123456789abcdef)\n"
+OK_LINE = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
+FAILED_LINE = "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n"
+
+
+def blk(running: str = "running 1 test\n", body: str = "test a ... ok\n", result: str = OK_LINE, header: str = HEADER) -> str:
+    return f"{header}\n{running}{body}\n{result}"
+
+
+class AntiForgeryRuleTest(unittest.TestCase):
+    """One test per rule: deleting the rule from the script must fail its test."""
+
+    def state(self, text: str, code: int = 0, runner: str = "libtest") -> str:
+        return build(text.encode(), runner, code)["state"]
+
+    def test_baseline_inline_log_passes(self) -> None:
+        self.assertEqual(self.state(blk()), "PASS")
+
+    def test_doubled_running_line_is_error(self) -> None:
+        self.assertEqual(self.state(blk(running="running 1 test\nrunning 1 test\n")), "ERROR")
+
+    def test_result_line_without_running_is_error(self) -> None:
+        self.assertEqual(self.state(blk(running="")), "ERROR")
+
+    def test_several_blocks_without_headers_is_error(self) -> None:
+        two = blk(header="") + blk(header="")
+        self.assertEqual(self.state(two), "ERROR")
+        other = HEADER.replace("core-0123", "core2-0123")
+        self.assertEqual(self.state(blk() + blk(header=other)), "PASS")
+
+    def test_one_headerless_block_among_several_is_error(self) -> None:
+        other = HEADER.replace("core-0123", "core2-0123")
+        self.assertEqual(self.state(blk(header="") + blk(header=other)), "ERROR")
+
+    def test_repeated_header_is_error(self) -> None:
+        self.assertEqual(self.state(blk() + blk()), "ERROR")
+
+    def test_ok_status_with_failed_count_is_error(self) -> None:
+        bad = "test result: ok. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n"
+        self.assertEqual(self.state(blk(result=bad), 101), "ERROR")
+
+    def test_failed_status_with_zero_failed_is_error(self) -> None:
+        bad = "test result: FAILED. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
+        self.assertEqual(self.state(blk(result=bad), 101), "ERROR")
+
+    def test_nonzero_exit_needs_a_failed_status_line(self) -> None:
+        self.assertEqual(self.state(blk(), 101), "ERROR")
+        self.assertEqual(self.state(blk(body="test a ... FAILED\n", result=FAILED_LINE), 101), "FAIL")
+
+    def test_exit_zero_with_failed_status_line_is_error(self) -> None:
+        self.assertEqual(self.state(blk(body="test a ... FAILED\n", result=FAILED_LINE), 0), "ERROR")
+
+    def test_exit_zero_with_per_test_failed_line_alone_is_error(self) -> None:
+        # status and counts say ok, but a `... FAILED` test line appears: only that guard catches it
+        self.assertEqual(self.state(blk(body="test a ... ok\ntest b ... FAILED\n")), "ERROR")
+
+    def test_exit_zero_with_failed_count_is_error(self) -> None:
+        self.assertEqual(self.state(blk(body="test a ... FAILED\n", result=FAILED_LINE), 0), "ERROR")
+
+    def test_final_newline_is_required(self) -> None:
+        self.assertEqual(self.state(blk().rstrip("\n")), "ERROR")
+        # a cut last line must not be silently dropped while the earlier lines pass
+        self.assertEqual(self.state(blk() + "test r"), "ERROR")
+
+    def lt(self, status_line: str) -> dict:
+        return tr.parse_libtest(blk(result=status_line).rstrip("\n").split("\n"))
+
+    def test_parser_rejects_status_and_failed_count_that_contradict(self) -> None:
+        with self.assertRaises(tr.Unrecognized):
+            self.lt("test result: ok. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n")
+        with self.assertRaises(tr.Unrecognized):
+            self.lt("test result: FAILED. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out")
+
+    def test_decision_rules_hold_on_their_own(self) -> None:
+        def parsed(passed, failed, status, line):
+            return {"passed": passed, "failed": failed, "ignored": 0, "failed_status": status, "failed_test_line": line}
+        for p in (parsed(1, 1, True, False), parsed(1, 0, True, False), parsed(1, 1, False, False), parsed(1, 0, False, True)):
+            with self.subTest(p), self.assertRaises(tr.Unrecognized):
+                tr.decide_libtest(0, p)
+        # a non-zero exit needs a FAILED status, not just a failed count
+        with self.assertRaises(tr.Unrecognized):
+            tr.decide_libtest(101, parsed(0, 1, False, False))
+        with self.assertRaises(tr.Unrecognized):
+            tr.decide_libtest(101, parsed(1, 0, False, False))
+        self.assertEqual(tr.decide_libtest(101, parsed(0, 1, True, False))[0], "FAIL")
+
+    def test_counts_must_add_up_to_running(self) -> None:
+        self.assertEqual(self.state(blk(running="running 2 tests\n")), "ERROR")
+
+    def test_unrecognized_result_shape_is_error(self) -> None:
+        self.assertEqual(self.state(blk(result="test result: ok. 1 passed; 0 failed\n")), "ERROR")
+
+    def test_no_result_line_is_error(self) -> None:
+        self.assertEqual(self.state("running 1 test\ntest a ... ok\n"), "ERROR")
+
+    def test_unicode_digits_do_not_parse(self) -> None:
+        arabic = "test result: ok. \u0661 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n"
+        self.assertEqual(self.state(blk(result=arabic)), "ERROR")
+        self.assertEqual(self.state(blk(running="running \u0661 test\n")), "ERROR")
+        nx = "     Summary [   1.0s] \u0661 tests run: \u0661 passed\n"
+        self.assertEqual(self.state(nx, 0, "nextest"), "ERROR")
+
+    def test_oversize_log_does_not_report_a_prefix_hash(self) -> None:
+        r = build(b"x" * (tr.MAX_LOG_BYTES + 1))
+        text = json.dumps(r)
+        self.assertIn("hash not computed", text)
+        self.assertNotIn("sha256", text)
+
+    def test_invocation_tool_is_declared_a_runner_name(self) -> None:
+        r = build(blk().encode())
+        self.assertTrue(any("not a command line" in e["text"] for e in r["evidence"]))
+
+
 class CliTest(unittest.TestCase):
     def run_cli(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, "-B", "-I", str(SCRIPT), *args], capture_output=True, text=True, timeout=60)
@@ -214,6 +327,29 @@ class CliTest(unittest.TestCase):
             p = self.run_cli(*args)
             self.assertEqual(p.returncode, 2)
             self.assertEqual(out.read_bytes(), first)
+
+    def test_failed_write_leaves_no_partial_file(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "no-such-dir" / "receipt.json"
+            p = self.run_cli("--exit", "0", "--output", str(FIXTURES / "libtest-pass-single.txt"), "--out", str(out))
+            self.assertEqual(p.returncode, 2)
+            self.assertEqual(list(Path(d).rglob("*")), [])
+            ok = Path(d) / "r.json"
+            self.run_cli("--exit", "0", "--output", str(FIXTURES / "libtest-pass-single.txt"), "--out", str(ok))
+            self.assertEqual([x.name for x in Path(d).iterdir()], ["r.json"])
+
+    def test_write_error_removes_the_temp_file(self) -> None:
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            real_link = os.link
+            def boom(*a, **k):
+                raise OSError(28, "No space left on device")
+            os.link = boom
+            try:
+                self.assertEqual(tr.write_new(str(Path(d) / "r.json"), "{}\n"), 2)
+            finally:
+                os.link = real_link
+            self.assertEqual(list(Path(d).iterdir()), [])
 
     def test_usage_errors_exit_two_and_write_nothing(self) -> None:
         good = str(FIXTURES / "libtest-pass-single.txt")
