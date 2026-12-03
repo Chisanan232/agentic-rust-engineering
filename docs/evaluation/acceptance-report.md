@@ -81,7 +81,7 @@ remains needs an owner or a real run:
 From a clean checkout at the evidence commit:
 
 ```
-python3 -B -I -m unittest discover -s scripts/tests       # OK, test count in the pull request
+python3 -B -I -m unittest discover -s scripts/tests       # 1437 tests, OK (skipped=2)
 python3 -B -I evaluation/runner/are_eval.py static        # evaluation: PASS
 python3 -B -I scripts/check_schemas.py                    # schemas: PASS (1885 files)
 python3 -B -I scripts/check_hygiene.py                    # hygiene: PASS (2232 entries)
