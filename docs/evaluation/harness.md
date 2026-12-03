@@ -75,9 +75,9 @@ tokens (so neither is recorded, to avoid double counting under a definition that
 `output_tokens`, the item schema, and instruction files in the Claude `init` event (absent, so the effective-configuration check stays open).
 
 Codex extra arguments are placed before the `--disable plugins|apps|hooks|multi_agent` isolation flags so those come last; `-c features.*`, `--config` and `--disable` are not
-allowlisted. Which of an `--enable` and a `--disable` for the same feature wins is not stated by the documentation (UNVERIFIED), which is why `--enable` may not name those four.
+allowlisted. Which of an `--enable` and a `--disable` for the same feature wins is not stated by the documentation (UNVERIFIED), and Codex has over two hundred feature flags that change between versions, so `--enable` fails closed: only a name on the reviewed `ENABLE_ALLOWLIST` passes (empty today, so every `--enable` is refused), and a name matching `plugin|hook|agent|app|mcp|proxy|browser|computer` is refused even if listed (for example `multi_agent_v2`, `plugin_hooks`, `remote_plugin`, `network_proxy`, `computer_use`, `browser_use`, `apps_mcp_path_override`).
 Any pinned scalar that starts with a dash, a Codex prompt that equals a subcommand word (`resume`, `fork`, `review`, `help`), a model or effort outside a plain character set, an empty
-version, and an allowed-tool specifier that is a wildcard in any script, non-ASCII or path-wide (`Read(/**)`) are refused.
+version, and an allowed-tool specifier that is a wildcard in any script, non-ASCII or path-wide (`Read(/**)`) are refused. A bare `Bash`, `Write` or `Edit` entry, a `Bash` specifier that starts with `*` or ends in a `*` not preceded by a space or colon (`Bash(*a)`, `Bash(a*)`), or one that holds shell operators (`Bash(a;rm *)`), is refused; a `cli_version` is a plain version string and a prompt may not be blank. A usage confirmation is revoked by any non-ok `usage_check` in the stream, whichever comes first or last, and a `mismatch` aborts the cohort.
 
 The Claude usage cross-check always ends in a marker: `ok`, `mismatch` (the result reported less than the stream: the cohort is not recorded, with an abort record) or `incomplete` (the
 result carried no usable figure for a component). A Claude run with no `ok` marker, such as a killed run, records every token component as `not_measured`; the partial streamed
@@ -90,9 +90,9 @@ the pinned version accepts (only a character set is enforced), the `--enable`/`-
 `result` event (an `is_error` result mentioning a rate limit or a 429 is classified conservatively).
 
 Pinned settings are validated: the permission mode must be one of default, acceptEdits or dontAsk, and the extra arguments for an arm are
-limited to an allowlist per family (Claude Code: `--plugin-dir`, `--append-system-prompt`; Codex: `--enable` with a feature name that is not one of the four isolation switches `plugins`, `apps`, `hooks`, `multi_agent`).
+limited to an allowlist per family (Claude Code: `--plugin-dir`, `--append-system-prompt`; Codex: `--enable` with a name on the reviewed, currently empty, feature allowlist).
 `--plugin-dir` takes a path the owner supplies and Claude Code loads that directory's contents, and `--append-system-prompt` takes text: both are owner-reviewed inputs, not agent-supplied ones. Anything else, including `--dangerously-skip-permissions`, `--add-dir`, `--mcp-config` and `--settings`, is refused. A real adapter also needs
-an owner authorization record in the launcher configuration (`real_run_authorization`); without it the launcher answers `NOT_RUN`.
+an owner authorization record in the launcher configuration (`real_run_authorization`); without it the launcher answers `NOT_RUN`. Today that value is only checked to be a non-empty string: it is a reference for the owner's record, not a verified credential, so it is a guard against an accidental real run, not against a deliberate one.
 
 Claude Code usage is read per assistant message (once per message id) and cross-checked against the terminal `result` event's usage: where the result total is
 larger the difference is added as one more entry (the maximum per component), where it is smaller the adapter flags `usage_mismatch`. The streamed

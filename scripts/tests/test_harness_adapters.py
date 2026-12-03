@@ -35,6 +35,13 @@ def events(adapter, name: str) -> list[dict]:
     return out
 
 
+def enable_allowlist(case: unittest.TestCase, *names: str) -> None:
+    """Pretend the owner reviewed these Codex feature names; restored when the test ends."""
+    old = ada.ENABLE_ALLOWLIST
+    ada.ENABLE_ALLOWLIST = tuple(names)
+    case.addCleanup(setattr, ada, "ENABLE_ALLOWLIST", old)
+
+
 class ArgvTest(unittest.TestCase):
     def test_claude_argv_is_a_list_with_the_pinned_flags(self) -> None:
         argv = ada.ClaudeCodeAgent(settings("claude-settings.json")).argv(CTX)
@@ -203,10 +210,11 @@ class PinnedArgvTest(unittest.TestCase):
             self.assertEqual((r.returncode, json.loads(r.stdout)), (0, expected), family)
 
     def test_claude_extra_arguments_come_last_and_codex_ones_precede_the_prompt(self) -> None:
+        enable_allowlist(self, "reviewed_feature")
         base = json.loads((FIX / "claude-settings.json").read_text())
         argv = ada.ClaudeCodeAgent(ada.PinnedSettings.from_json({**base, "extra_args": ["--plugin-dir", "skills-dir"]})).argv(CTX)
         self.assertEqual(argv[-2:], ["--plugin-dir", "skills-dir"])
-        argv = ada.CodexAgent(ada.PinnedSettings.from_json({**json.loads((FIX / "codex-settings.json").read_text()), "extra_args": ["--enable", "feature"]})).argv(CTX)
+        argv = ada.CodexAgent(ada.PinnedSettings.from_json({**json.loads((FIX / "codex-settings.json").read_text()), "extra_args": ["--enable", "reviewed_feature"]})).argv(CTX)
         self.assertEqual(argv[-1], "Do the task.")
         self.assertLess(argv.index("--enable"), argv.index("--disable"))  # the isolation flags come after any extra argument
         self.assertEqual([argv[i + 1] for i, a in enumerate(argv) if a == "--disable"], ["plugins", "apps", "hooks", "multi_agent"])
@@ -245,7 +253,8 @@ class SettingsAllowlistTest(unittest.TestCase):
             with self.assertRaises(ValueError, msg=str(bad)):
                 self.codex(extra_args=bad)
         self.claude(extra_args=["--plugin-dir", "d", "--append-system-prompt", "text"])
-        self.codex(extra_args=["--enable", "feature"])
+        enable_allowlist(self, "reviewed_feature")
+        self.codex(extra_args=["--enable", "reviewed_feature"])
 
     def test_permission_modes_and_tool_entries_are_checked(self) -> None:
         for mode in ("bypassPermissions", "auto", "plan", "x"):
@@ -287,10 +296,10 @@ class ScalarAndToolValidationTest(unittest.TestCase):
         self.build(tools=["Read", "Edit", "Bash", "mcp_tool_1"])
 
     def test_allowed_tool_entries_may_not_widen_to_every_command(self) -> None:
-        for bad in ("Bash", "Bash(*)", "Bash(**)", "Bash(:*)", "Bash( * )", "Bash()", "Read,Edit", "Bash(git *),Edit", "Bash(a(b))", "-x", "Bash(git\nstatus)"):
+        for bad in ("Write", "Bash(* a)", "Bash(*a)", "Bash(a;rm *)", "Bash(a*)", "Bash(a && b)", "Bash(a | b)", "Bash(a`b`)", "Bash(a $(b))", "Bash", "Bash(*)", "Bash(**)", "Bash(:*)", "Bash( * )", "Bash()", "Read,Edit", "Bash(git *),Edit", "Bash(a(b))", "-x", "Bash(git\nstatus)"):
             with self.assertRaises(ValueError, msg=repr(bad)):
                 self.build(allowed_tools=[bad])
-        for good in ("Bash(git status)", "Bash(git *)", "Read", "Edit"):
+        for good in ("Bash(git status)", "Bash(git *)", "Bash(git:*)", "Read", "Edit(/src/**)"):
             self.build(allowed_tools=[good])
 
     def test_append_system_prompt_file_is_not_allowlisted(self) -> None:
@@ -326,7 +335,15 @@ class SecondRoundValidationTest(unittest.TestCase):
         for bad in (["-c", "features.hooks=true"], ["--config", "features.plugins=true"], ["--disable", "x"], ["-c", "features.apps=true", "--enable", "x"]):
             with self.assertRaises(ValueError, msg=str(bad)):
                 self.codex(extra_args=bad)
-        self.codex(extra_args=["--enable", "some_feature"])
+        for refused in ("multi_agent_v2", "plugin_hooks", "remote_plugin", "plugin_sharing", "memories", "network_proxy", "computer_use", "browser_use",
+                        "apps_mcp_path_override", "some_feature"):
+            with self.assertRaises(ValueError, msg=refused):  # not on the (empty) reviewed allowlist
+                self.codex(extra_args=["--enable", refused])
+        enable_allowlist(self, "memories_x", "plugin_x")
+        self.codex(extra_args=["--enable", "memories_x"])
+        with self.assertRaises(ValueError):  # a name that suggests plugins stays refused even when someone lists it
+            self.codex(extra_args=["--enable", "plugin_x"])
+        self.assertEqual(ada.ENABLE_ALLOWLIST, ("memories_x", "plugin_x"))
 
     def test_a_codex_prompt_equal_to_a_subcommand_word_is_refused(self) -> None:
         for word in ("resume", "fork", "review", "help", " Review ", "HELP"):
@@ -350,6 +367,19 @@ class SecondRoundValidationTest(unittest.TestCase):
                 self.claude(allowed_tools=[bad])
         for good in ("Read(/src/**/*.rs)", "Bash(git status)", "Edit(/crates/kv-tables/**)", "Bash(cargo test *)"):
             self.claude(allowed_tools=[good])
+
+    def test_pinned_scalars_and_the_prompt_are_checked_in_the_direct_constructor(self) -> None:
+        for bad in ("1.0\nx", "1.0\r", "", "  ", "-1", "1.0\0"):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                self.claude(cli_version=bad)
+        self.claude(cli_version="2.1.3 (build 4)".replace("(", "").replace(")", ""))
+        base = json.loads((FIX / "claude-settings.json").read_text())
+        for family, agent in (("claude", ada.ClaudeCodeAgent), ("codex", ada.CodexAgent)):
+            fix = json.loads((FIX / f"{family if family == 'codex' else 'claude'}-settings.json").read_text())
+            direct = ada.PinnedSettings(**{**{k: (tuple(v) if isinstance(v, list) else v) for k, v in fix.items()}, "prompt": "  "})
+            with self.assertRaises(ValueError, msg=family):
+                agent(direct)
+        self.assertTrue(base)
 
     def test_codex_failure_text_classification(self) -> None:
         c = ada.CodexAgent(settings("codex-settings.json"))

@@ -918,6 +918,62 @@ class FourthReviewTest(CohortCase):
         self.assertEqual(sorted(p.name for p in out.iterdir()), ["abort-record.json"])
 
 
+class UsageRevocationTest(CohortCase):
+    """A usage confirmation is revoked by any later non-ok check: two results in one stream, the first matching and the second not."""
+
+    class TwoChecks(launcher.ada.StubAgent):
+        cross_checks_usage = True
+
+        def __init__(self, second: str) -> None:
+            self.second, self.seen_usage = second, False
+
+        def parse(self, line: bytes) -> list[dict]:
+            events = super().parse(line)
+            out = []
+            for ev in events:
+                out.append(ev)
+                if ev["kind"] == "usage" and not self.seen_usage:
+                    self.seen_usage = True
+                    out.append({"kind": "usage_check", "status": "ok"})
+                elif ev["kind"] == "final_report":
+                    out.append({"kind": "usage_check", "status": self.second})
+            return out
+
+    def tokens_seen(self, second: str) -> list[dict]:
+        seen: list[dict] = []
+        real = launcher.Cohort.tokens
+
+        def spy(self_, st):
+            out = real(self_, st)
+            seen.append(out)
+            return out
+        launcher.Cohort.tokens = spy
+        try:
+            launcher.run_cohort(self.config(adapters=(self.TwoChecks(second), self.TwoChecks(second))))
+        except launcher.NotRecordable:
+            return []
+        finally:
+            launcher.Cohort.tokens = real
+        return seen
+
+    def test_a_later_incomplete_check_revokes_an_earlier_ok(self) -> None:
+        seen = self.tokens_seen("incomplete")
+        self.assertTrue(seen)
+        for tokens in seen:
+            self.assertEqual(tokens["output"], launcher.col.NOT_MEASURED)
+
+    def test_a_later_mismatch_aborts_the_cohort(self) -> None:
+        with self.assertRaises(launcher.NotRecordable):
+            launcher.run_cohort(self.config(adapters=(self.TwoChecks("mismatch"), self.TwoChecks("mismatch"))))
+        self.assertTrue((self.tmp / "out" / "abort-record.json").exists())
+
+    def test_two_ok_checks_stay_confirmed(self) -> None:
+        seen = self.tokens_seen("ok")
+        self.assertTrue(seen)
+        for tokens in seen:
+            self.assertNotEqual(tokens["output"], launcher.col.NOT_MEASURED)
+
+
 class ChecklistGateTest(CohortCase):
     def script(self, body: str) -> str:
         p = self.tmp / "fake_checklist.py"

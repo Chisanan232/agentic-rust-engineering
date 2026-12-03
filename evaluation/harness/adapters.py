@@ -139,6 +139,11 @@ RATE_LIMIT_MARKERS = ("rate limit", "usage limit", "too many requests", "quota",
 DISABLED_FEATURES = ("plugins", "apps", "hooks", "multi_agent")  # switched off for isolation; no extra argument may switch them back on
 CODEX_SUBCOMMANDS = ("resume", "fork", "review", "help")
 ENABLE_VALUE_RE = re.compile(r"[a-z][a-z0-9_]{0,40}\Z")
+# Codex has well over two hundred feature flags and the set changes between versions, so `--enable` fails closed: only names on this reviewed
+# list pass (empty today, so every `--enable` is refused until the owner reviews a feature and adds it here), and a name that suggests plugins,
+# hooks, agents, apps, MCP, proxies, browsers or computer control is refused even if someone adds it.
+ENABLE_ALLOWLIST: tuple[str, ...] = ()
+ENABLE_REFUSED_RE = re.compile(r"plugin|hook|agent|app|mcp|proxy|browser|computer")
 STAR_LIKE = "*\u2217\uff0a\u2731\u2732\u204e\u066d\u2217"
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:+/-]{0,99}\Z")
 EFFORT_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")
@@ -193,6 +198,7 @@ class PinnedSettings:
 # latter is left out: `claude --help` lists it only inside the `--bare` description, so it is unconfirmed as a flag of its own.
 EXTRA_ARG_ALLOWLIST = {"claude_code": {"--plugin-dir": 1, "--append-system-prompt": 1},
                        "codex": {"--enable": 1}}
+CLI_VERSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+ -]{0,99}\Z")
 TOOL_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,60}\Z")
 ALLOWED_TOOL_RE = re.compile(r"([A-Za-z][A-Za-z0-9_]{0,60})(?:\(([^,()\x00\r\n]{1,200})\))?\Z")
 PERMISSION_MODES = ("", "default", "acceptEdits", "dontAsk")
@@ -212,15 +218,18 @@ def validate_settings(family: str, s: "PinnedSettings") -> None:
             raise ValueError("pinned settings: extra argument without its value")
         if any(a.startswith("-") or "\0" in a for a in args[i + 1:i + 1 + n]):
             raise ValueError("pinned settings: extra argument value")
-        if flag == "--enable" and (not ENABLE_VALUE_RE.match(args[i + 1]) or args[i + 1] in DISABLED_FEATURES):
-            raise ValueError("pinned settings: --enable may not name a feature that isolation switches off")
+        if flag == "--enable" and (not ENABLE_VALUE_RE.match(args[i + 1]) or args[i + 1] in DISABLED_FEATURES
+                                   or ENABLE_REFUSED_RE.search(args[i + 1]) or args[i + 1] not in ENABLE_ALLOWLIST):
+            raise ValueError("pinned settings: --enable names a feature that is not on the reviewed allowlist")
         i += 1 + n
     for name in ("cli_path", "cli_version", "model", "effort", "prompt", "schema_json", "schema_path"):
         value = getattr(s, name)
         if value.startswith("-") or "\0" in value:  # a scalar that starts with a dash would be read as a flag by the CLI
             raise ValueError(f"pinned settings: {name} may not start with a dash or hold NUL")
-    if not s.cli_version.strip():
-        raise ValueError("pinned settings: cli_version may not be empty")
+    if not CLI_VERSION_RE.match(s.cli_version):
+        raise ValueError("pinned settings: cli_version is a plain version string (letters, digits, . _ + - only)")
+    if not s.prompt.strip():
+        raise ValueError("pinned settings: prompt may not be empty")
     if not MODEL_RE.match(s.model) or not EFFORT_RE.match(s.effort):
         raise ValueError("pinned settings: model and effort use a plain character set")
     if family == "codex" and s.prompt.strip().lower() in CODEX_SUBCOMMANDS:
@@ -233,8 +242,11 @@ def validate_settings(family: str, s: "PinnedSettings") -> None:
         if not m:
             raise ValueError("pinned settings: an allowed-tool entry is Name or Name(specifier) with no comma")
         name, spec = m.groups()
-        if name == "Bash" and spec is None or (spec is not None and (not spec.isascii() or not re.search(r"[A-Za-z0-9]", spec) or re.fullmatch(r"[/~.\\\s*:]*\*[/~.\\\s*:]*", spec))):
-            raise ValueError("pinned settings: an allowed-tool entry may not widen to every command or every path")
+        bare_write = name in ("Bash", "Write", "Edit") and spec is None
+        if bare_write or (spec is not None and (not spec.isascii() or not re.search(r"[A-Za-z0-9]", spec) or re.fullmatch(r"[/~.\\\s*:]*\*[/~.\\\s*:]*", spec)
+                                                 or (name == "Bash" and (spec.lstrip().startswith("*") or re.search(r"[^\s:]\*\s*\Z", spec)
+                                                                          or re.search(r"[;&|`$<>(){}\\]", spec))))):
+            raise ValueError("pinned settings: an allowed-tool entry may not widen to every command or every path, or chain shell commands")
 
 
 def _tool_name(item: object) -> str | None:

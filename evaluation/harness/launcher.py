@@ -480,7 +480,12 @@ class Cohort:
                         raise LauncherError("an agent reported too many distinct usage ids")
                     st.calls[ev["id"]] = merge_usage(st.calls.get(ev["id"]), ev["components"])  # a repeated id is one message
                 elif kind == "usage_check":
-                    st.flags.add("usage_" + str(ev.get("status")))
+                    status = str(ev.get("status"))
+                    st.flags.add("usage_" + status)
+                    if status != "ok":
+                        st.flags.add("usage_bad")  # any later or earlier non-ok check revokes confirmation for good
+                    if "usage_bad" in st.flags:
+                        st.flags.discard("usage_ok")
                 elif kind == "tool_call":
                     st.tool_calls += 1
                 elif kind == "pushed":
@@ -652,7 +657,7 @@ class Cohort:
 
     def usage_unconfirmed(self, st: AgentState) -> bool:
         """An adapter that cross-checks its stream against a terminal total has confirmed nothing until that check came back `ok`."""
-        return bool(getattr(st.adapter, "cross_checks_usage", False)) and "usage_ok" not in st.flags
+        return bool(getattr(st.adapter, "cross_checks_usage", False)) and ("usage_ok" not in st.flags or "usage_bad" in st.flags)
 
     def tokens(self, st: AgentState) -> dict:
         if self.usage_unconfirmed(st):  # a killed run, or a result without usable figures: partial streamed counts are not offered as measured
@@ -838,7 +843,7 @@ class Cohort:
         before = {d: col.snapshot_tree(d) for d in cfg.watch_dirs}
         self.run_agents()
         for s_ in self.states:
-            if "usage_mismatch" in s_.flags:
+            if "usage_mismatch" in s_.flags:  # kept even if a later result matched: a smaller terminal figure at any point is not recordable
                 self.abort_label = s_.label
                 raise NotRecordable("an agent's terminal usage is smaller than its streamed usage")
         self.final_tip = self.origin_tip()  # read once: the transcript, the artifacts and the produced list all describe this commit
