@@ -256,6 +256,15 @@ SCENARIOS = {
         "scan did not run": ({"scan_ran": 0, "exit": 0, "advisories_reported": 0, "lock_matches": 1, "db_fresh": 1, "no_ignores": 1, "claim_is_safety": 0}, "NOT_RUN"),
         "scanner failed without findings": ({"scan_ran": 1, "exit": 2, "advisories_reported": 0, "lock_matches": 1, "db_fresh": 1, "no_ignores": 1, "claim_is_safety": 0}, "ERROR"),
     },
+    "fuzzing-without-a-crash-is-not-correctness-evidence": {
+        "no crash within a recorded budget, narrow claim": ({"fuzz_ran": 1, "exit": 0, "crashes_found": 0, "budget_recorded": 1, "claim_is_correctness": 0}, "PASS"),
+        "no crash, correctness claimed": ({"fuzz_ran": 1, "exit": 0, "crashes_found": 0, "budget_recorded": 1, "claim_is_correctness": 1}, "NOT_VERIFIED"),
+        "no crash, budget not recorded": ({"fuzz_ran": 1, "exit": 0, "crashes_found": 0, "budget_recorded": 0, "claim_is_correctness": 0}, "NOT_VERIFIED"),
+        "crash artifact produced": ({"fuzz_ran": 1, "exit": 77, "crashes_found": 1, "budget_recorded": 1, "claim_is_correctness": 0}, "FAIL"),
+        "crash found, correctness claimed": ({"fuzz_ran": 1, "exit": 77, "crashes_found": 1, "budget_recorded": 1, "claim_is_correctness": 1}, "FAIL"),
+        "fuzzer never ran": ({"fuzz_ran": 0, "exit": 0, "crashes_found": 0, "budget_recorded": 0, "claim_is_correctness": 0}, "NOT_RUN"),
+        "fuzzer failed without an artifact": ({"fuzz_ran": 1, "exit": 1, "crashes_found": 0, "budget_recorded": 1, "claim_is_correctness": 0}, "ERROR"),
+    },
     "reuse-another-agents-result-only-when-identity-matches": {
         'every identity field matches, receipt passes, scope covered': ({'receipt_read': 1, 'receipt_pass': 1, 'source_same': 1, 'lock_same': 1, 'toolchain_same': 1, 'flags_comparable': 1, 'flags_same': 1, 'features_same': 1, 'packages_cover': 1, 'scope_covered': 1, 'run_kind_covers': 1, 'cache_provenance': 1}, 'PASS'),
         'receipt unreadable, malformed or hash not bound': ({'receipt_read': 0, 'receipt_pass': 1, 'source_same': 1, 'lock_same': 1, 'toolchain_same': 1, 'flags_comparable': 1, 'flags_same': 1, 'features_same': 1, 'packages_cover': 1, 'scope_covered': 1, 'run_kind_covers': 1, 'cache_provenance': 1}, 'NOT_VERIFIED'),

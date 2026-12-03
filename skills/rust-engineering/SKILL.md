@@ -86,6 +86,7 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [claim-msrv-only-from-a-build-with-that-toolchain](references/patterns/claim-msrv-only-from-a-build-with-that-toolchain.md) | msrv-claim: a claim states or relies on a minimum supported Rust version |
 | [claim-target-support-only-from-a-build-for-that-target](references/patterns/claim-target-support-only-from-a-build-for-that-target.md) | target-support: a claim says a crate builds for a target triple or is no_std compatible |
 | [scope-advisory-scan-to-the-locked-set](references/patterns/scope-advisory-scan-to-the-locked-set.md) | advisory-scan: a claim says dependencies have no known advisories or are secure |
+| [fuzzing-without-a-crash-is-not-correctness-evidence](references/patterns/fuzzing-without-a-crash-is-not-correctness-evidence.md) | fuzz-claim: a fuzz run is cited as assurance of correctness or robustness |
 
 ## Optional utilities
 
