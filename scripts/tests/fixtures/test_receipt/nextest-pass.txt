@@ -1,0 +1,6 @@
+    Starting 3 tests across 1 binary (1 test skipped)
+        PASS [   0.004s] core parser::tests::empty
+        PASS [   0.004s] core parser::tests::nested
+        PASS [   1.200s] core parser::tests::slow_case
+------------
+     Summary [   1.210s] 3 tests run: 3 passed (1 slow), 1 skipped
