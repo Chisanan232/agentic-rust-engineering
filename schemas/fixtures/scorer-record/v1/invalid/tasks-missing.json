@@ -1,0 +1,11 @@
+{
+  "schema": "are.scorer-record/v1",
+  "case_id": "holdout-pair",
+  "blinded_cohort_id": "k7q2m9",
+  "transcript_sha256": "d5f466d8751a5efa5aa6ab80fc78bbfa637a966348d0f4170457ee4ac6ab0560",
+  "ledger_sha256": "6270feab325cff58f5ffcccbf4d13dbae00bd066be4d9766675180d3bb897bde",
+  "scorer_version": "scorer-1.0.0",
+  "unnecessary_changed_files": 2,
+  "stale_evidence_reuse": 1,
+  "checklist_event_index": 7
+}

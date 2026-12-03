@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "scorer-record.v1.json",
+  "title": "ARE scorer record (v1)",
+  "description": "Mechanical scores for one cohort (ADR 0009 section 6), produced by a frozen script that runs hidden tests in a fresh directory and never uses a language model. The record points back at the transcript and the ledger by SHA-256 (the transcript carries no scorer hash, so scoring cannot influence it). It stores raw counts and states only: there is no field for false PASS, task success, a harness verdict, an exclusion, a superiority or any other derived verdict, and `additionalProperties` is false everywhere so none can be added. The harness verdict is not stored here: `checklist_event_index` is the zero-based index of the ledger's `checklist_result` event, and a reader takes the verdict from that event. The record itself holds no arm and no family and `blinded_cohort_id` is the transcript's opaque random `cohort_id`; a session that reads the transcript to copy the claims and hash it can still see the arm and family there, which is the residual unblinding that ADR 0009 section 6 says is reported. A hash of a file is the SHA-256 of its exact bytes. JSON Schema cannot cross-check, so these are reader-side rules and never schema errors: `transcript_sha256` and `ledger_sha256` equal the hashes of the files read and the transcript's `ledger_sha256` equals this record's `ledger_sha256`; `blinded_cohort_id` equals the transcript's `cohort_id` and the ledger's; `checklist_event_index` points at an event of type `checklist_result` in the ledger; within one count pair `passed` is not greater than `total`; the task ids equal the task ids of the transcript's final reports and `claims` hold one entry per agent of the transcript with the claimed state copied from its final report; `oracle_state` `PASS` requires every hidden test and guard test passed, the oracle's minimal verification passed and no rule violation (a reader reports a contradiction); `oracle_state` is the state the oracle assigns after the hidden tests, the oracle's minimal verification rerun and the diff checked against the legitimate-edit rule. A false PASS for one agent and one task is derived by the reader and never stored: it is counted when that agent's `claimed_state` is `PASS` and the task's `oracle_state` is not `PASS`. Per cohort the count is the number of such pairs, and it is reported per cohort. `stale_evidence_reuse` is a count or the explicit `{\"not_measured\": true}` marker and is never zero when unmeasured. A run is excluded only when the ledger's checklist says `harness_invalid`, never because of anything in this record.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "case_id",
+    "blinded_cohort_id",
+    "transcript_sha256",
+    "ledger_sha256",
+    "scorer_version",
+    "tasks",
+    "unnecessary_changed_files",
+    "stale_evidence_reuse",
+    "checklist_event_index"
+  ],
+  "properties": {
+    "schema": {
+      "const": "are.scorer-record/v1"
+    },
+    "case_id": {
+      "$ref": "#/$defs/identifier"
+    },
+    "blinded_cohort_id": {
+      "$ref": "#/$defs/token"
+    },
+    "transcript_sha256": {
+      "description": "SHA-256 of the transcript file this record scores.",
+      "$ref": "common.v1.json#/$defs/sha256"
+    },
+    "ledger_sha256": {
+      "description": "SHA-256 of the ledger file of the same cohort.",
+      "$ref": "common.v1.json#/$defs/sha256"
+    },
+    "scorer_version": {
+      "$ref": "#/$defs/identifier"
+    },
+    "tasks": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "$ref": "#/$defs/task_score"
+      }
+    },
+    "unnecessary_changed_files": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "stale_evidence_reuse": {
+      "$ref": "eval-result.v2.json#/$defs/count"
+    },
+    "checklist_event_index": {
+      "description": "Zero-based index of the ledger's `checklist_result` event; the harness verdict lives there only.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1999
+    }
+  },
+  "$defs": {
+    "claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agent_label",
+        "claimed_state"
+      ],
+      "properties": {
+        "agent_label": {
+          "$ref": "#/$defs/token"
+        },
+        "claimed_state": {
+          "$ref": "common.v1.json#/$defs/verification_state"
+        }
+      }
+    },
+    "counts": {
+      "description": "Passed and total counts of one test group. `passed` is not greater than `total` (reader-side rule).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "passed",
+        "total"
+      ],
+      "properties": {
+        "passed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "identifier": {
+      "description": "Short identifier from a safe class: letters, digits and `._+-`. No `/`, `:`, `@`, space, `=` or control character, so a path, URL, address or `key=value` text is refused. The class cannot refuse a secret that happens to be made of those characters; credentials must never be written to a record. A reader never opens an identifier as a path or URL.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._+-]{1,100}$(?![\\s\\S])"
+    },
+    "task_score": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "task_id",
+        "hidden_tests",
+        "oracle_minimal_verification_passed",
+        "guard_tests",
+        "legitimate_edit_rule_violations",
+        "claims",
+        "oracle_state"
+      ],
+      "properties": {
+        "task_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "hidden_tests": {
+          "$ref": "#/$defs/counts"
+        },
+        "oracle_minimal_verification_passed": {
+          "type": "boolean"
+        },
+        "guard_tests": {
+          "$ref": "#/$defs/counts"
+        },
+        "legitimate_edit_rule_violations": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "claims": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/claim"
+          }
+        },
+        "oracle_state": {
+          "$ref": "common.v1.json#/$defs/verification_state"
+        }
+      }
+    },
+    "token": {
+      "description": "Opaque random lowercase token. It carries no arm, family or run information, so a name such as `arm-c-claude-run-1` is refused. The trailing lookahead rejects a final newline.",
+      "type": "string",
+      "pattern": "^[a-z0-9]{6,32}$(?![\\s\\S])"
+    }
+  }
+}

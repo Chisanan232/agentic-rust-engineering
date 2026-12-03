@@ -496,6 +496,9 @@ class RepositorySchemasTest(unittest.TestCase):
         "eval-case": ("sha256", "verification_state"),
         "eval-result": ("sha256",),
         "policy": (),
+        "team-transcript": ("sha256", "verification_state"),
+        "run-ledger": (),
+        "scorer-record": ("sha256", "verification_state"),
     }
 
     @staticmethod

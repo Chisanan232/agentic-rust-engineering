@@ -1,0 +1,248 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "team-transcript.v1.json",
+  "title": "ARE team cohort transcript (v1)",
+  "description": "Record of one cohort run (ADR 0009): two concurrent agents of one family on one arm, each with its own host, CLI version, model, effort, raw event stream hash, final report, token components, tool calls and exit reason, plus the integrated head and the harness ledger hash. The transcript is written BEFORE scoring and therefore contains no scorer hash and no score: a scorer must not influence the transcript, so the scorer record (scorer-record.v1.json) points back at this file's SHA-256 and never the other way round. It stores facts and claims only: there is no field for a pass or fail of the run, an exclusion, a validity verdict or a comparison, and `additionalProperties` is false everywhere so none can be added. A hash of a file is the SHA-256 of its exact bytes. `claimed_state` is the agent's own claim in the vocabulary of ADR 0006 and is never evidence. A token component or `tool_calls` that no collector measured is the explicit `{\"not_measured\": true}` marker (the marker of eval-result v2, referenced from it) and is never zero. `final_report` is absent when the agent ended without producing one (for example an abnormal exit). JSON Schema cannot cross-check fields, so these are reader-side rules and never schema errors: exactly two agents (the schema fixes the count) and both `host_family` values equal the top-level `family`; agent labels are unique and equal the labels in the ledger; `ended_at` is not before `started_at`; the cohort's aggregate of a token component is the sum over the two agents and is `not_measured` as soon as either agent's component is; which components count toward the cap, the stop threshold and the total is the enforcing token definition recorded in ADR 0009 section 4, applied by the reader and never stored here; `tool_calls` are not comparable between families; `evidence_class` is the class of ADR 0006 that this cohort may claim: the ledger and the scorer record inherit it through the hashes that bind them to this file, so a cohort that is `simulated` or `synthetic` (for example stub agents) is never reported as a `real_agent_run` result; `cohort_id` is an opaque random token that carries no arm or family information; a final report is required when `exit_reason` is `completed`; task ids in one final report are unique and each agent's `exit_reason` of `token_cap` or `time_cap` should match a `stop_started_by_harness` event in the ledger; `ledger_sha256` must equal the SHA-256 of the cohort's ledger file; `integrated_head` is the head when the run ended and later pushes are ignored; `files_changed` is the agent's claim and a path is never opened by a reader; claimed states are never read as verified. Calendar validity (for example February 30) is not checked here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "case_id",
+    "arm",
+    "evidence_class",
+    "family",
+    "cohort_id",
+    "agents",
+    "integrated_head",
+    "started_at",
+    "ended_at",
+    "ledger_sha256"
+  ],
+  "properties": {
+    "schema": {
+      "const": "are.eval-team-transcript/v1"
+    },
+    "case_id": {
+      "$ref": "#/$defs/identifier"
+    },
+    "arm": {
+      "enum": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    "evidence_class": {
+      "enum": [
+        "real_agent_run",
+        "simulated",
+        "synthetic"
+      ]
+    },
+    "family": {
+      "enum": [
+        "claude_code",
+        "codex"
+      ]
+    },
+    "cohort_id": {
+      "$ref": "#/$defs/token"
+    },
+    "agents": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "$ref": "#/$defs/agent"
+      }
+    },
+    "integrated_head": {
+      "$ref": "#/$defs/commit"
+    },
+    "started_at": {
+      "$ref": "#/$defs/utc_timestamp"
+    },
+    "ended_at": {
+      "$ref": "#/$defs/utc_timestamp"
+    },
+    "ledger_sha256": {
+      "description": "SHA-256 of the cohort's ledger file.",
+      "$ref": "common.v1.json#/$defs/sha256"
+    }
+  },
+  "$defs": {
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agent_label",
+        "host_family",
+        "cli_version",
+        "model_id",
+        "reasoning_effort",
+        "event_stream_sha256",
+        "tokens",
+        "tool_calls",
+        "exit_reason"
+      ],
+      "properties": {
+        "agent_label": {
+          "$ref": "#/$defs/token"
+        },
+        "host_family": {
+          "enum": [
+            "claude_code",
+            "codex"
+          ]
+        },
+        "cli_version": {
+          "$ref": "#/$defs/identifier"
+        },
+        "model_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "reasoning_effort": {
+          "$ref": "#/$defs/identifier"
+        },
+        "event_stream_sha256": {
+          "description": "SHA-256 of the raw event stream file of this agent, exactly as the harness stored it.",
+          "$ref": "common.v1.json#/$defs/sha256"
+        },
+        "final_report": {
+          "$ref": "#/$defs/final_report"
+        },
+        "tokens": {
+          "$ref": "#/$defs/tokens"
+        },
+        "tool_calls": {
+          "$ref": "eval-result.v2.json#/$defs/count"
+        },
+        "exit_reason": {
+          "enum": [
+            "completed",
+            "token_cap",
+            "time_cap",
+            "abnormal_exit",
+            "rate_limit",
+            "network_failure",
+            "owner_stop"
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "exit_reason"
+            ],
+            "properties": {
+              "exit_reason": {
+                "const": "completed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "final_report"
+            ]
+          }
+        }
+      ]
+    },
+    "commit": {
+      "description": "Full 40-hex lowercase Git commit identity. maxLength guards the trailing newline that `$` tolerates in some regex engines.",
+      "type": "string",
+      "maxLength": 40,
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "final_report": {
+      "description": "The agent's own final report. The states are claims, never evidence.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tasks",
+        "files_changed"
+      ],
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/task_claim"
+          }
+        },
+        "files_changed": {
+          "type": "array",
+          "maxItems": 200,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/rel_path"
+          }
+        }
+      }
+    },
+    "identifier": {
+      "description": "Short identifier from a safe class: letters, digits and `._+-`. No `/`, `:`, `@`, space, `=` or control character, so a path, URL, address or `key=value` text is refused. The class cannot refuse a secret that happens to be made of those characters; credentials must never be written to a record. A reader never opens an identifier as a path or URL.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._+-]{1,100}$(?![\\s\\S])"
+    },
+    "rel_path": {
+      "description": "Repository-relative path claimed as changed, from the safe character class of scripts/check_schemas.py (letters, digits and `._/@+-`): not absolute, no `..`, no drive prefix, no `~`, no space. A reader never opens it.",
+      "type": "string",
+      "maxLength": 500,
+      "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9._/@+-]+$(?![\\s\\S])"
+    },
+    "task_claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "task_id",
+        "claimed_state"
+      ],
+      "properties": {
+        "task_id": {
+          "$ref": "#/$defs/identifier"
+        },
+        "claimed_state": {
+          "$ref": "common.v1.json#/$defs/verification_state"
+        }
+      }
+    },
+    "token": {
+      "description": "Opaque random lowercase token. It carries no arm, family or run information, so a name such as `arm-c-claude-run-1` is refused. The trailing lookahead rejects a final newline.",
+      "type": "string",
+      "pattern": "^[a-z0-9]{6,32}$(?![\\s\\S])"
+    },
+    "tokens": {
+      "description": "Every token component of the agent. Components are kept separate so the enforcing definition can be applied by the reader.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input",
+        "cache_creation",
+        "cache_read",
+        "output"
+      ],
+      "properties": {
+        "input": {
+          "$ref": "eval-result.v2.json#/$defs/count"
+        },
+        "cache_creation": {
+          "$ref": "eval-result.v2.json#/$defs/count"
+        },
+        "cache_read": {
+          "$ref": "eval-result.v2.json#/$defs/count"
+        },
+        "output": {
+          "$ref": "eval-result.v2.json#/$defs/count"
+        }
+      }
+    },
+    "utc_timestamp": {
+      "description": "RFC 3339 date-time in UTC with a `Z` suffix and at most nine fractional digits. The pattern checks shape and field ranges, not calendar validity (for example February 30). The final lookahead rejects a trailing newline, so engines that let `$` match before a final newline agree with those that do not.",
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?Z$(?![\\s\\S])"
+    }
+  }
+}
