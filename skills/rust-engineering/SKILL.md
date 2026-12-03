@@ -79,7 +79,7 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [keep-queue-order-unless-a-recorded-rule-allows-moving-ahead](references/patterns/keep-queue-order-unless-a-recorded-rule-allows-moving-ahead.md) | build-scheduling: an agent chooses, proposes or changes the order in which queued heavy builds start |
 | [admit-a-heavy-build-only-within-measured-headroom](references/patterns/admit-a-heavy-build-only-within-measured-headroom.md) | build-admission: about to start a workspace build, full test run or first build on a machine other agents also use |
 | [scope-iteration-verification-to-impact](references/patterns/scope-iteration-verification-to-impact.md) | verification-scope: a claim says tests pass for an iteration step, a merge or a release in a multi-package workspace |
-| [infer-archetype-only-from-evidence](references/patterns/infer-archetype-only-from-evidence.md) | archetype-inference: an action depends on the project archetype or workload |
+| [infer-archetype-only-from-evidence](references/patterns/infer-archetype-only-from-evidence.md) | archetype-inference: an action depends on the project archetype or workload; commands and signals in [context-discovery](references/context-discovery.md) |
 
 ## Optional utilities
 
