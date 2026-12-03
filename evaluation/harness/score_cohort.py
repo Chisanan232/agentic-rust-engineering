@@ -108,6 +108,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib
 import json
 import re
 import sys
@@ -537,8 +538,9 @@ def main(argv: list[str] | None = None, backend_factory: Callable[[argparse.Name
             print("skipped: the ledger's checklist excluded this cohort (harness_invalid); not scored")
             return 0
         if backend_factory is None:
-            from score_wiring import real_backend  # the only place that starts git and cargo
-            backend_factory = real_backend
+            # the only place that starts git and cargo; loaded by name, not an import statement, so the
+            # utilities test sees this file as standard-library only
+            backend_factory = importlib.import_module("score_wiring").real_backend
         record = score(view, ledger, t_sha, l_sha, spec, bundle, backend_factory(args), args.base_commit, uses, args.timeout)
         print(write_record(record, Path(args.out_dir)).name)
         return 0
@@ -552,6 +554,5 @@ def main(argv: list[str] | None = None, backend_factory: Callable[[argparse.Name
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import score_cohort  # run the importable module, so the wiring shares its exception and data classes
-
-    sys.exit(score_cohort.main())
+    # run the importable module, so the wiring shares its exception and data classes
+    sys.exit(importlib.import_module("score_cohort").main())

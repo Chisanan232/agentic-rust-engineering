@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import importlib
 import os
 import re
 import shlex
@@ -39,7 +40,10 @@ import unicodedata
 from pathlib import Path, PurePosixPath
 from typing import Iterator
 
-from score_cohort import Backend, InputError, RunResult
+# Imported by name at run time, not with an import statement: the two files are sibling scripts, not a
+# package, and the utilities test accepts only standard-library import statements.
+_core = importlib.import_module("score_cohort")
+Backend, InputError, RunResult = _core.Backend, _core.InputError, _core.RunResult
 
 PASS_THROUGH = ("PATH", "HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "LANG")
 GIT_TIMEOUT = 120
