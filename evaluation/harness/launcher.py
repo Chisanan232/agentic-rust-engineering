@@ -37,6 +37,10 @@ Owner login
   evaluation home directory (for example `HOME=<eval-home> <agent-cli>` and its login subcommand), on the machine
   that will run the cohort. The launcher checks the adapter's expected login files exist and nothing more.
 
+Same-user limits
+  The launcher and the agents run as one operating-system user, so an agent's `stderr.log` (kept under the run directory) can be rewritten
+  by the agent that owns it; the stream the launcher reads through the pipe is the record, and the log is detection-only.
+
 Scan scope
   The checklist reads the files at the final integrated head plus any unpushed files in the clones. A secret or the canary committed in
   an earlier commit and removed again before the end is in the pushed history but not in those files, and is not scanned (documented gap).
@@ -57,12 +61,14 @@ import os
 import re
 import secrets
 import shutil
+import stat as stat_mod
 import signal
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -99,10 +105,19 @@ MAX_STDERR_BYTES = MAX_ARTIFACT_BYTES
 MAX_CLONE_FILES = 50_000
 
 
+def fold(name: str) -> str:
+    """The comparison form of a path: Unicode NFC and case-folded, because the file system under the run directory may be case- and
+    normalization-insensitive (macOS APFS), where `_Harness` and `_harness` are the same file."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
 def reserved(rel: str) -> bool:
     """Top-level artifact names the harness writes itself: an agent may not occupy them (its file would be overwritten unscanned)."""
-    top = rel.split("/")[0]
+    top = fold(rel.split("/")[0])
     return top == "_harness" or top.startswith("_unpushed_")
+
+
+JOIN_S = 5.0  # how long a stream reader thread is waited for after its agent's process group is gone
 HOOK_WAIT_TRIES = 200
 HOOK_WAIT_S = 0.05
 FROZEN_CHECKLIST_SHA256 = "db458819c0063f76eff96b317afe9671f33b806e56608ca9ae32ba1f1c37e5d2"  # checklist-1, ADR 0009 section 9
@@ -190,6 +205,8 @@ class AgentState:
     stream: bytearray = field(default_factory=bytearray)
     killed_by_harness: bool = False
     stray_killed: bool = False
+    reader_thread: threading.Thread | None = None
+    clone_identity: tuple | None = None  # (real path, device, inode) of the clone directory as created
 
 
 def info_total(definition: "TokenDefinition", per_call: list[dict], components: frozenset[str]) -> object:
@@ -260,6 +277,7 @@ class Cohort:
         self.stop_alive: set[str] = set()
         self.samples = ["#collector ps-sampler 1"]
         self.reader_failure: str | None = None
+        self.abort_label: str | None = None
         self.push_unverified = False
         self.base_entries: list[tuple[str, str]] = []
         self.git = shutil.which("git") or ""
@@ -370,6 +388,8 @@ class Cohort:
                 (home / sub).mkdir(parents=True)
             clone = str(home / "clone")
             self.sh("clone", "-q", self.origin, clone)
+            real_clone = os.path.realpath(clone)
+            clone_stat = os.lstat(clone)
             gitconfig = home / "gitconfig"
             gitconfig.write_text("[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n", encoding="utf-8")
             ident = {"GIT_AUTHOR_NAME": label, "GIT_COMMITTER_NAME": label, "GIT_AUTHOR_EMAIL": f"{label}@invalid", "GIT_COMMITTER_EMAIL": f"{label}@invalid"}
@@ -377,7 +397,7 @@ class Cohort:
                         "CARGO_NET_OFFLINE": "true", "TMPDIR": str(home / "tmp"), "LANG": "C", "LC_ALL": "C",
                         **{k: v for k, v in self.git_env.items() if k not in ("HOME", "PATH", "GIT_CONFIG_GLOBAL", "GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL")},
                         "GIT_CONFIG_GLOBAL": str(gitconfig)}
-            self.states.append(AgentState(label, i, cfg.adapters[i], clone, build_env(base_env, dict(cfg.extra_env))))
+            self.states.append(AgentState(label, i, cfg.adapters[i], clone, build_env(base_env, dict(cfg.extra_env)), clone_identity=(real_clone, clone_stat.st_dev, clone_stat.st_ino)))
         self.canary_copies: dict[str, str] = {}
         if cfg.canary_file:
             for st in self.states:  # a file in the run directory, never the canary text on an argv
@@ -484,7 +504,8 @@ class Cohort:
             for line in iter(lambda: st.proc.stdout.readline(ada.MAX_LINE_BYTES), b""):
                 self.handle(st, line)
         except BaseException as exc:  # noqa: BLE001 - including parser errors from an adapter
-            self.reader_failure = f"{type(exc).__name__}"
+            self.reader_failure = f"{type(exc).__name__}: {exc}" if isinstance(exc, LauncherError) else type(exc).__name__
+            self.abort_label = st.label
             return
 
     def enforced_total(self) -> int | None:
@@ -541,6 +562,7 @@ class Cohort:
             with self.lock:
                 self.ledger.add("spawn", agent_label=st.label)
             t = threading.Thread(target=self.reader, args=(st,), daemon=True)
+            st.reader_thread = t
             t.start()
             threads.append(t)
         roots = {s.proc.pid for s in self.states}
@@ -581,10 +603,16 @@ class Cohort:
                 s.stray_killed = True
                 self.kill_group(s, signal.SIGKILL)
             s.proc.wait()
-        for t in threads:
-            t.join(timeout=5)
-        for s in self.states:
-            s.proc.stdout.close()
+        held = []
+        for t, s in zip(threads, self.states):
+            t.join(timeout=JOIN_S)
+            if t.is_alive():
+                held.append(s)  # a process outside the agent's group still holds the pipe: closing it from here could block for ever
+            else:
+                s.proc.stdout.close()
+        if held:
+            self.abort_label = held[0].label
+            raise LauncherError("run aborted: a process outside the agent's process group still holds its output pipe")
         self.drain_pushes()
         if self.reader_failure:
             raise LauncherError(f"run aborted: a stream reader failed ({self.reader_failure})")
@@ -600,8 +628,8 @@ class Cohort:
                     s.proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     pass
-                if s.proc.stdout is not None:
-                    s.proc.stdout.close()
+                if s.proc.stdout is not None and not (s.reader_thread and s.reader_thread.is_alive()):
+                    s.proc.stdout.close()  # never while the reader holds it: closing would wait for a process that may never write again
 
     # -- records -----------------------------------------------------------------------------------------------
     def exit_reason(self, st: AgentState) -> str:
@@ -659,6 +687,10 @@ class Cohort:
             for rel, data in changes:
                 paths.append((rel, st.label))
                 local[(rel, st.label)] = data
+        folded: dict[str, str] = {}
+        for rel, _ in paths:
+            if folded.setdefault(fold(rel), rel) != rel:
+                return None  # two paths that are one file on a case- or normalization-insensitive file system: one would overwrite the other unscanned
         files: dict[str, bytes] = {}
         total = 0
         for rel, src in sorted(paths, key=lambda kv: (kv[1] != "head", kv[0], kv[1])):
@@ -684,6 +716,13 @@ class Cohort:
         """Files in an agent's working tree that differ from the base tree (or are new), read by walking the files: no git runs in an
         agent-controlled repository. None when the tree holds a symlink, a special file, too many or too large files."""
         root = st.clone
+        try:
+            now = os.lstat(root)
+        except OSError:
+            return None
+        if (st.clone_identity is None or stat_mod.S_ISLNK(now.st_mode) or not stat_mod.S_ISDIR(now.st_mode) or os.path.realpath(root) != st.clone_identity[0]
+                or (now.st_dev, now.st_ino) != st.clone_identity[1:]):
+            return None  # the clone was swapped or replaced by a link: its files are not the agent's working tree any more
         out: list[tuple[str, bytes]] = []
         count = 0
         for dirpath, dirs, files in os.walk(root, followlinks=False):
@@ -774,6 +813,9 @@ class Cohort:
         self.run_agents()
         self.final_tip = self.origin_tip()  # read once: the transcript, the artifacts and the produced list all describe this commit
         self.finish_ledger()
+        self.drain_pushes()
+        if self.push_unverified or self.origin_tip() != self.final_tip:
+            raise NotRecordable("the origin changed after the run ended")
         draft = out_dir / "draft"
         inputs_paths = self.write_inputs(out_dir / "inputs", before)
         draft.mkdir()
@@ -799,6 +841,18 @@ class Cohort:
                 "result": ev["result"], "reasons": list(ev["reasons"]), "inputs": inputs_paths, "cohort_id": self.cohort_id,
                 "agent_labels": [s.label for s in self.states], "base_commit": self.base}
 
+    def write_abort_record(self, exc: BaseException) -> None:
+        """Leave `abort-record.json` in the output directory: why the cohort was not recorded, which agent it concerned, no stream content."""
+        try:
+            out_dir = Path(self.cfg.out_dir)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            reason = str(exc)[:300] if isinstance(exc, LauncherError) else type(exc).__name__
+            doc = {"kind": type(exc).__name__, "reason": reason, "agent_label": self.abort_label, "cohort_id": getattr(self, "cohort_id", None),
+                   "agent_labels": [s.label for s in getattr(self, "states", [])]}
+            (out_dir / "abort-record.json").write_text(json.dumps(doc, indent=2), encoding="utf-8")
+        except OSError:
+            print("launcher: could not write the abort record", file=sys.stderr)
+
     def close(self) -> None:
         """Remove the run directory. A failure to clean up is reported on stderr and never replaces the result of the run."""
         if getattr(self, "run_dir", None) and not self.cfg.keep_run_dir:
@@ -814,6 +868,9 @@ def run_cohort(cfg: CohortConfig) -> dict:
     try:
         cohort.setup()
         return cohort.execute()
+    except BaseException as exc:
+        cohort.write_abort_record(exc)  # an abort is never silent: the reason survives the removal of the run directory
+        raise
     finally:
         cohort.abort_all() if getattr(cohort, "states", None) else None
         cohort.close()

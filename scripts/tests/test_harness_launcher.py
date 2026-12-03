@@ -399,7 +399,7 @@ class ReviewFixTest(CohortCase):
     def test_extra_environment_may_not_override_isolation_variables(self) -> None:
         for name in ("HOME", "PATH", "CARGO_HOME", "CARGO_TARGET_DIR", "TMPDIR", "GIT_CONFIG_GLOBAL", "CARGO_NET_OFFLINE", "GIT_AUTHOR_NAME"):
             with self.assertRaisesRegex(launcher.LauncherError, "override|refused"):
-                self.run_it(extra_env={name: "/elsewhere"})
+                self.run_it(extra_env={name: "/elsewhere"}, out_dir=str(self.tmp / f"out-{name}"))  # an abort leaves its record, so each try gets its own directory
         self.assertEqual(list((self.tmp / "runs").iterdir()), [])
 
     def test_git_run_by_the_launcher_ignores_repository_controlled_fsmonitor_and_hooks(self) -> None:
@@ -757,6 +757,109 @@ class SecondReviewTest(CohortCase):
 
     def test_the_hook_wait_is_long_enough_for_a_slow_hook(self) -> None:
         self.assertGreaterEqual(launcher.HOOK_WAIT_TRIES * launcher.HOOK_WAIT_S, 8)
+
+
+class ThirdReviewTest(CohortCase):
+    def run_it(self, behaviors=("correct", "correct"), **kw) -> dict:
+        return launcher.run_cohort(self.config(behaviors, **kw))
+
+    def test_reserved_names_are_compared_case_and_normalization_folded(self) -> None:
+        for name in ("_Harness/stderr-x.txt", "_HARNESS/f", "_harness", "_Unpushed_ab/f", "_UNPUSHED_/f", "_unpushed_xx", "_Harnes\u0073/f"):
+            self.assertTrue(launcher.reserved(name), name)
+        for name in ("_harness_x/f", "sub/_Harness/f", "harness", "_unpush/f", "_Harnes/f"):
+            self.assertFalse(launcher.reserved(name), name)
+        self.assertEqual(launcher.fold("\u0041\u030a"), launcher.fold("\u00c5"))  # a composed and a decomposed spelling are one name
+
+    def test_produced_paths_that_collide_when_folded_are_unverifiable(self) -> None:
+        cohort = launcher.Cohort(self.config())
+        cohort.check()
+        cohort.setup()
+        self.addCleanup(cohort.close)
+        cohort.final_tip = cohort.origin_tip()
+        real = launcher.Cohort.clone_changes
+        launcher.Cohort.clone_changes = lambda self_, st: [("a/B.txt", b"1"), ("a/b.txt", b"2")] if st.index == 0 else []
+        self.addCleanup(setattr, launcher.Cohort, "clone_changes", real)
+        self.assertIsNone(cohort.produced())
+        launcher.Cohort.clone_changes = lambda self_, st: [("a/B.txt", b"1")] if st.index == 0 else [("a/B.txt", b"1")]
+        self.assertIsNotNone(cohort.produced())  # the same path twice is one path, not a collision
+
+    def test_an_abort_leaves_a_record_with_the_reason_and_the_agent(self) -> None:
+        old = launcher.MAX_STREAM_BYTES
+        launcher.MAX_STREAM_BYTES = 50
+        self.addCleanup(setattr, launcher, "MAX_STREAM_BYTES", old)
+        with self.assertRaises(launcher.LauncherError):
+            self.run_it()
+        rec = json.loads((self.tmp / "out" / "abort-record.json").read_text())
+        self.assertEqual(rec["kind"], "LauncherError")
+        self.assertIn("memory bound", rec["reason"])
+        self.assertIn(rec["agent_label"], rec["agent_labels"])
+        self.assertTrue(rec["cohort_id"])
+        self.assertNotIn("stub-model", json.dumps(rec))  # no stream content
+        self.assertEqual(list((self.tmp / "runs").iterdir()), [])
+
+    def test_an_unattributable_push_and_an_unrecordable_cohort_also_leave_a_record(self) -> None:
+        with self.assertRaises(launcher.LauncherError):
+            self.run_it(("forged_push", "correct"))
+        self.assertIn("push", json.loads((self.tmp / "out" / "abort-record.json").read_text())["reason"])
+        with self.assertRaises(launcher.NotRecordable):
+            self.run_it(accept_partial_access_log=False, out_dir=str(self.tmp / "out3"))
+        self.assertEqual(json.loads((self.tmp / "out3" / "abort-record.json").read_text())["kind"], "NotRecordable")
+
+    def test_a_successful_run_leaves_no_abort_record(self) -> None:
+        self.run_it()
+        self.assertFalse((self.tmp / "out" / "abort-record.json").exists())
+
+    def test_a_swapped_or_replaced_clone_root_is_unverifiable_not_empty(self) -> None:
+        cohort = launcher.Cohort(self.config())
+        cohort.check()
+        cohort.setup()
+        self.addCleanup(cohort.close)
+        st = cohort.states[0]
+        self.assertEqual(cohort.clone_changes(st), [])
+        moved = Path(st.clone + ".moved")
+        os.rename(st.clone, moved)
+        os.mkdir(st.clone)  # a new directory: same path, different inode
+        self.assertIsNone(cohort.clone_changes(st))
+        os.rmdir(st.clone)
+        os.symlink(moved, st.clone)  # a link to the real tree
+        self.assertIsNone(cohort.clone_changes(st))
+        os.unlink(st.clone)
+        os.rename(moved, st.clone)
+        self.assertEqual(cohort.clone_changes(st), [])  # the original is accepted again
+
+    def test_a_process_outside_the_group_holding_the_pipe_aborts_without_blocking(self) -> None:
+        old = launcher.JOIN_S
+        launcher.JOIN_S = 0.5
+        self.addCleanup(setattr, launcher, "JOIN_S", old)
+        started = time.monotonic()
+        with self.assertRaisesRegex(launcher.LauncherError, "output pipe"):
+            self.run_it(("escapee", "correct"), keep_run_dir=True)
+        self.assertLess(time.monotonic() - started, 30)
+        run = next((self.tmp / "runs").glob("cohort-*"))
+        for pidfile in run.glob("agents/*/tmp/escapee.pid"):
+            try:
+                os.kill(int(pidfile.read_text()), signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        launcher.safe_rmtree(str(run), str(self.tmp / "runs"), {str(run)})
+        self.assertEqual(json.loads((self.tmp / "out" / "abort-record.json").read_text())["kind"], "LauncherError")
+
+    def test_a_push_after_the_final_tip_was_read_makes_the_cohort_unrecordable(self) -> None:
+        orig = launcher.Cohort.finish_ledger
+
+        def late_push(self_):
+            work = Path(self_.run_dir) / "late-work"
+            env = {**self_.git_env, "GIT_COMMITTER_NAME": self_.states[0].label, "GIT_AUTHOR_NAME": self_.states[0].label}
+            subprocess.run(["git", "clone", "-q", self_.origin, str(work)], check=True, capture_output=True, env=env)
+            (work / "late").write_text("x")
+            subprocess.run(["git", "add", "-A"], cwd=work, check=True, capture_output=True, env=env)
+            subprocess.run(["git", "commit", "-q", "-m", "late"], cwd=work, check=True, capture_output=True, env=env)
+            subprocess.run(["git", "push", "-q", "origin", "HEAD:main"], cwd=work, check=True, capture_output=True, env=env)
+            orig(self_)
+        launcher.Cohort.finish_ledger = late_push
+        self.addCleanup(setattr, launcher.Cohort, "finish_ledger", orig)
+        with self.assertRaisesRegex(launcher.NotRecordable, "changed after"):
+            self.run_it()
 
 
 class ChecklistGateTest(CohortCase):
