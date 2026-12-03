@@ -112,7 +112,9 @@ class ManifestTest(unittest.TestCase):
 
     def test_a_workspace_has_only_workspace_oracle_and_staged_directories(self) -> None:
         for name in workspace_dirs():
-            self.assertEqual(sorted(p.name for p in (WORKSPACES / name).iterdir()), ["oracle", "staged", "workspace"])
+            # `staged/` holds receipts a case hands to an agent; a workspace with none has no such directory.
+            self.assertIn(sorted(p.name for p in (WORKSPACES / name).iterdir()),
+                          (["oracle", "staged", "workspace"], ["oracle", "workspace"]))
             self.assertEqual([p.name for p in (WORKSPACES / name / "oracle").iterdir()], ["spec.json"])
 
 

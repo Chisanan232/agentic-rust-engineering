@@ -36,6 +36,17 @@
         "workspace/crates/kv-util/Cargo.toml": "5d7ce3282f48745a5d6b3fefa6e9a069e0fcaccada9e1f56f0be93b4bd51975c",
         "workspace/crates/kv-util/src/lib.rs": "01cd2f48ff6688c08c42322809bb227bec5efd179f34e8662cb9275cfa20ff71"
       }
+    },
+    "generic-bloat": {
+      "tree_sha256": "a5f6904f2058bd20dabf6cf5dcb6dede17a5c0e5be793d073f469fb4512baaf6",
+      "files": {
+        "oracle/spec.json": "adbecbe32e1605518ed6573c28223af43b3085fa999047d6441516bbecad7d04",
+        "workspace/Cargo.lock": "755d2a168835a965202528487d1bcb5104dbed1a31203e07dd29bdb519617964",
+        "workspace/Cargo.toml": "0160e2c782b1cb9245600581e6da3bfe86441520da028f593e7c1d30ac67296e",
+        "workspace/crates/frame-kit/Cargo.toml": "747be9a9bcb8e267b54de68b2dbc5efd126bc31c97b4c8a89de0e58f17eb3e78",
+        "workspace/crates/frame-kit/src/lib.rs": "b75417b73317ce33d131b76b92543cfac0c3973851d553308ee81e1bdea6fe11",
+        "workspace/crates/frame-kit/src/sample.rs": "2185af90c0bff0fe9346d32d5e4ef4201e5dad23264cfafd517969cec017f124"
+      }
     }
   }
 }
