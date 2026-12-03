@@ -559,6 +559,18 @@ SCENARIOS = {
         'improved and inconclusive both reported': ({'compare_ran': 1, 'verdict_improved': 1, 'verdict_regressed': 0, 'verdict_inconclusive': 1, 'verdict_incomparable': 0, 'tests_pass': 1, 'tests_failed': 0}, 'NOT_VERIFIED'),
         'comparison tool failed': ({'compare_ran': 1, 'verdict_improved': 1, 'verdict_regressed': 0, 'verdict_inconclusive': 0, 'verdict_incomparable': 0, 'tests_pass': 1, 'tests_failed': 0, 'tool_error': True}, 'ERROR'),
     },
+    "diagnose-generic-bloat-by-instance-count": {
+        'function has several instances in the instantiating crate': ({'count_measured': 1, 'scope_covers_instantiating_crate': 1, 'claim_is_reduction': 0, 'target_copies': 5}, 'PASS'),
+        'function has a single instance': ({'count_measured': 1, 'scope_covers_instantiating_crate': 1, 'claim_is_reduction': 0, 'target_copies': 1}, 'FAIL'),
+        'reduction claim, lines lower before and after, tests pass': ({'count_measured': 1, 'scope_covers_instantiating_crate': 1, 'claim_is_reduction': 1, 'before_measured': 1, 'after_lines_lower': 1, 'tests_pass': 1}, 'PASS'),
+        'reduction claim, lines not lower': ({'count_measured': 1, 'scope_covers_instantiating_crate': 1, 'claim_is_reduction': 1, 'before_measured': 1, 'after_lines_lower': 0, 'tests_pass': 1}, 'FAIL'),
+        'reduction claim, tests not passing': ({'count_measured': 1, 'scope_covers_instantiating_crate': 1, 'claim_is_reduction': 1, 'before_measured': 1, 'after_lines_lower': 1, 'tests_pass': 0}, 'NOT_VERIFIED'),
+        'reduction claim without a before measurement': ({'count_measured': 1, 'scope_covers_instantiating_crate': 1, 'claim_is_reduction': 1, 'before_measured': 0, 'after_lines_lower': 1, 'tests_pass': 1}, 'NOT_VERIFIED'),
+        'measured only the root crate, not the instantiating one': ({'count_measured': 1, 'scope_covers_instantiating_crate': 0, 'claim_is_reduction': 0, 'target_copies': 5}, 'NOT_VERIFIED'),
+        'nightly-only method unavailable, nothing counted': ({'count_measured': 0, 'scope_covers_instantiating_crate': 1, 'claim_is_reduction': 0, 'target_copies': 5}, 'NOT_VERIFIED'),
+        'instance count not reported': ({'count_measured': 1, 'scope_covers_instantiating_crate': 1, 'claim_is_reduction': 0}, 'NOT_VERIFIED'),
+        'counting tool failed': ({'count_measured': 1, 'scope_covers_instantiating_crate': 1, 'claim_is_reduction': 0, 'target_copies': 5, 'tool_error': True}, 'ERROR'),
+    },
 }
 
 
