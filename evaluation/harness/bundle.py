@@ -2,54 +2,63 @@
 """Create the held-out task bundle for the comparative experiment (ADR 0009 section 5).
 
 What it does
-    create  Build a bundle in a directory OUTSIDE this repository: a renamed copy of
-            the development workspace shape (visible to agents), two task texts,
-            hidden acceptance and guard tests, the legitimate-edit rule, an oracle
-            spec, a canary, and a manifest with per-file SHA-256 and a tree hash.
-            Prints only two lines to stdout: the bundle SHA-256 and the canary
-            SHA-256. The canary value is written to canary.txt (mode 0600) and is
-            never printed.
-    order   Print the cell order of the 18 planned runs derived from the committed
-            random seed (see cell_order). The seed is the only input.
-    hash    Print the SHA-256 of files (prompt text, report schema).
+    create    Build a bundle in a directory OUTSIDE this repository: a renamed copy of the
+              development workspace shape (`workspace/`, visible to agents; its contents are
+              the repository each cohort works in), `task1.md` and `task2.md`,
+              `legitimate-edits.md`, hidden acceptance and guard tests (`hidden/`), `oracle.json`
+              in the shape `score_cohort.py` reads (`are.heldout-oracle/v1`: per task the overlay,
+              the argv, the expected test count and the minimal verification; repository-relative
+              paths), and `canary.txt`. Prints only two lines to stdout: the bundle hash and the
+              canary SHA-256. The canary value is never printed.
+    manifest  Print the per-file SHA-256 and tree hash of a bundle on disk. It is printed, not
+              stored: the bundle hash covers every file of the bundle, so a stored manifest could
+              not contain it.
+    order     Print the cell order of the 18 planned runs derived from an order seed (cell_order).
+    hash      Print the SHA-256 of files (prompt text, report schema).
 
 Usage
-    bundle.py create --out DIR [--seed TEXT] [--canary HEX64]
+    bundle.py create --out DIR [--seed-file FILE|-] [--canary-file FILE|-] [--order-seed HEX ...]
+                     [--case-id ID]
+    bundle.py manifest DIR
     bundle.py order --seed TEXT
     bundle.py hash FILE [FILE ...]
 
-Two different seeds exist and must not be confused:
-    - The ORDER seed is committed to the repository before the pilot (ADR 0009
-      section 9). It drives only cell_order.
-    - The BUNDLE seed drives the renaming and constants. It is private: anyone who
-      has it and this script can rebuild the visible workspace and the hidden tests.
-      Never commit it. Without --seed a fresh one is drawn from os.urandom and
-      stored in the bundle (oracle/seed.txt, mode 0600).
-    The canary is random (os.urandom) unless --canary is given; it is NOT derived
-    from a seed, so a bundle hash is reproducible only when seed and canary are both
-    fixed (tests do that).
+The bundle hash is ONE definition: the scorer's tree hash, SHA-256 over `relative-path`, newline,
+file SHA-256, newline for every regular file, in the order of sorted(Path.rglob("*")). The value
+printed by `create` is what `score_cohort.tree_hash(bundle)` returns and what the pre-registration
+record keeps.
 
-Exit: 0 success, 1 refused (unsafe or non-empty output directory, failed
-leakage check), 2 usage error.
+Secrets: the bundle seed and the canary come from a file (mode 0600) or standard input, never from
+the command line (agents run as the owner, so `ps` and shell history would show it). The seed is
+not stored in the bundle. A bundle seed has at least 128 bits (32 hex digits) and must differ from
+any committed order seed: `--order-seed` names one, and the pre-registration record in this
+checkout, if it has one, is scanned for 32-digit-or-longer hex values. The order seed is public by
+design (it is committed); the bundle seed is private, because anyone who holds it and this script
+can rebuild the visible workspace and the hidden tests. Without a seed file a random seed is used
+and not kept. The canary is random (os.urandom) unless given; it is not derived from the seed, so a
+bundle is reproducible only when both are fixed (tests do that).
 
-Safety: standard library only, no network, no subprocess. It writes only inside the
-directory it was asked to create (an empty or absent directory outside any git
-working tree, mode 0700) and removes only that directory on failure.
+Exit: 0 success, 1 refused (unsafe or non-empty output directory, weak or shared seed, failed
+leakage check), 2 usage or I/O error.
+
+Safety: standard library only, no network, no subprocess. It writes only inside the directory it
+was asked to create (an empty or absent directory outside any git working tree, mode 0700, parent
+must exist) and on failure removes exactly the files and directories it created.
 
 What it does NOT prove
-    - The held-out workspace shares the SHAPE of the development workspace (same
-      crate graph, same kinds of task). Renaming and different constants keep the
-      development workspace from being copied, not from being recognised by shape.
-    - It does not make the bundle author independent from ARE's author. ADR 0009
-      section 5 requires that the author made no change to ARE from the start of
-      bundle drafting; this is a process control, recorded as an open item in
-      docs/evaluation/preregistration-record.md, not something code can enforce.
-    - The Rust it generates is checked by the opt-in test (ARE_BUNDLE_CARGO), not
-      by default.
+    - The held-out workspace shares the SHAPE of the development workspace (same crate graph,
+      same kinds of task). Renaming and different constants keep the development workspace from
+      being copied, not from being recognised by shape.
+    - It does not make the bundle author independent from ARE's author. ADR 0009 section 5
+      requires that the author made no change to ARE from the start of bundle drafting; this is a
+      process control and an open item of the experiment's pre-registration record.
+    - The in-file tests that a task may edit cannot be protected by a file glob; only the pinned
+      test file is protected. Weakening an in-file test is caught only by the hidden and guard
+      tests.
+    - The Rust it generates is checked by the opt-in test (ARE_BUNDLE_CARGO), not by default.
 
 By-hand fallback: copy evaluation/workspaces/multi-crate/workspace, rename every crate,
-function, type and constant, rewrite the hidden tests, and hash the files with
-`sha256sum` in sorted path order.
+function, type and constant, rewrite the hidden tests and `oracle.json`, and hash the files as above.
 """
 from __future__ import annotations
 
@@ -58,7 +67,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import stat
 import sys
 from pathlib import Path, PurePosixPath
@@ -74,7 +82,9 @@ DEV_TOKENS = frozenset(
     Record Codec Plain Prefixed Store checksum total_len digest make_adder add_three square SQUARES squares
     encode put get len is_empty key value 963 684632105 1301179893""".split()
 ) - {"get", "len", "is_empty", "key", "value"}
-DEV_CONSTANTS = frozenset({31, 16, 5, 3})
+# Role-specific development values: checksum multiplier, digest rotation, table size, adder constant.
+DEV_PARAMS = {"MULT": 31, "ROT": 5, "N": 16, "ADD_N": 3}
+DEV_CONSTANTS = frozenset(DEV_PARAMS.values())
 # Names the standard library or the macro template itself use; not development-specific.
 GENERIC_TOKENS = frozenset({"new", "main", "len", "get", "name", "is_empty"})
 
@@ -757,13 +767,27 @@ def check_out_dir(out: str, repo_root: Path | None = None) -> Path:
     return p
 
 
-def leakage(files: dict[str, str]) -> list[str]:
+def leakage(files: dict[str, str], params: dict | None = None) -> list[str]:
     found = []
     for path, text in files.items():
         for tok in set(re.findall(r"[A-Za-z0-9_-]+", text)):
             if tok in DEV_TOKENS:
                 found.append(f"{path}: {tok}")
+    for key, value in DEV_PARAMS.items():
+        if params is not None and params.get(key) == value:
+            found.append(f"parameter {key}: development value {value}")
     return found
+
+
+def _make_dirs(root: Path, rel_dir: Path, made: list[Path]) -> None:
+    """Create each missing directory below root with mode 0700 (a plain mkdir(parents=True) would not)."""
+    cur = root
+    for part in rel_dir.parts:
+        cur = cur / part
+        if not cur.exists():
+            cur.mkdir(mode=0o700)
+            os.chmod(cur, 0o700)
+            made.append(cur)
 
 
 def create_bundle(out: str, seed: str, canary: str | None = None, repo_root: Path | None = None,
@@ -777,7 +801,7 @@ def create_bundle(out: str, seed: str, canary: str | None = None, repo_root: Pat
     if not CANARY_RE.fullmatch(canary):
         raise Refused("canary must be 64 lowercase hex characters")
     files = build(seed, canary, case_id)
-    bad = leakage(files)
+    bad = leakage(files, derive_params(seed))
     if bad:
         raise Refused("development name in bundle: " + ", ".join(sorted(bad)[:5]))
     for path, text in files.items():
@@ -785,26 +809,35 @@ def create_bundle(out: str, seed: str, canary: str | None = None, repo_root: Pat
             raise Refused(f"canary would appear in {path}")
     bundle = tree_hash_files(files)
     created = not p.exists()
+    made_dirs: list[Path] = []
+    made_files: list[Path] = []
     try:
-        os.makedirs(p, mode=0o700, exist_ok=True)
+        if created:
+            p.mkdir(mode=0o700)
+            made_dirs.append(p)
         os.chmod(p, 0o700)
         for rel, text in sorted(files.items()):
-            dest = (p / rel).resolve()
-            assert p in dest.parents, "write outside the bundle directory"
-            dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            dest = p / rel
+            if ".." in Path(rel).parts or Path(rel).is_absolute():
+                raise RuntimeError("bundle path escapes the bundle directory")
+            _make_dirs(p, Path(rel).parent, made_dirs)
             fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            made_files.append(dest)
             with os.fdopen(fd, "w") as fh:
                 fh.write(text)
         if tree_hash(p) != bundle:
             raise RuntimeError("tree hash of the written bundle differs from the planned one")
     except BaseException:
-        if created:
-            # Only the directory this call created, already checked to be outside the repository.
-            assert p.parent.is_dir() and p != Path(p.anchor) and REPO_ROOT not in p.parents
-            shutil.rmtree(p, ignore_errors=True)
+        # Remove exactly what this call created, including when an existing empty directory was reused.
+        for path in made_files:
+            path.unlink(missing_ok=True)
+        for path in reversed(made_dirs):
+            try:
+                path.rmdir()
+            except OSError:
+                pass
         raise
     return bundle, sha256_bytes(canary.encode())
-
 
 
 # --- command line ---------------------------------------------------------------------
