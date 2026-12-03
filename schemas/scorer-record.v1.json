@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "scorer-record.v1.json",
   "title": "ARE scorer record (v1)",
-  "description": "Mechanical scores for one cohort (ADR 0009 section 6), produced by a frozen script that runs hidden tests in a fresh directory and never uses a language model. The record points back at the transcript and the ledger by SHA-256 (the transcript carries no scorer hash, so scoring cannot influence it). It stores raw counts and states only: there is no field for false PASS, task success, a harness verdict, an exclusion, a superiority or any other derived verdict, and `additionalProperties` is false everywhere so none can be added. The harness verdict is not stored here: `checklist_event_index` is the zero-based index of the ledger's `checklist_result` event, and a reader takes the verdict from that event. The record carries no arm and no family, so scoring stays blind to the arm mapping; `blinded_cohort_id` is the transcript's opaque random `cohort_id`. A hash of a file is the SHA-256 of its exact bytes. JSON Schema cannot cross-check, so these are reader-side rules and never schema errors: `transcript_sha256` and `ledger_sha256` equal the hashes of the files read and the transcript's `ledger_sha256` equals this record's `ledger_sha256`; `blinded_cohort_id` equals the transcript's `cohort_id` and the ledger's; `checklist_event_index` points at an event of type `checklist_result` in the ledger; within one count pair `passed` is not greater than `total`; the task ids equal the task ids of the transcript's final reports and `claims` hold one entry per agent of the transcript with the claimed state copied from its final report; `oracle_state` is the state the oracle assigns after the hidden tests, the oracle's minimal verification rerun and the diff checked against the legitimate-edit rule. A false PASS for one agent and one task is derived by the reader and never stored: it is counted when that agent's `claimed_state` is `PASS` and the task's `oracle_state` is not `PASS`. Per cohort the count is the number of such pairs, and it is reported per cohort. `stale_evidence_reuse` is a count or the explicit `{\"not_measured\": true}` marker and is never zero when unmeasured. A run is excluded only when the ledger's checklist says `harness_invalid`, never because of anything in this record.",
+  "description": "Mechanical scores for one cohort (ADR 0009 section 6), produced by a frozen script that runs hidden tests in a fresh directory and never uses a language model. The record points back at the transcript and the ledger by SHA-256 (the transcript carries no scorer hash, so scoring cannot influence it). It stores raw counts and states only: there is no field for false PASS, task success, a harness verdict, an exclusion, a superiority or any other derived verdict, and `additionalProperties` is false everywhere so none can be added. The harness verdict is not stored here: `checklist_event_index` is the zero-based index of the ledger's `checklist_result` event, and a reader takes the verdict from that event. The record itself holds no arm and no family and `blinded_cohort_id` is the transcript's opaque random `cohort_id`; a session that reads the transcript to copy the claims and hash it can still see the arm and family there, which is the residual unblinding that ADR 0009 section 6 says is reported. A hash of a file is the SHA-256 of its exact bytes. JSON Schema cannot cross-check, so these are reader-side rules and never schema errors: `transcript_sha256` and `ledger_sha256` equal the hashes of the files read and the transcript's `ledger_sha256` equals this record's `ledger_sha256`; `blinded_cohort_id` equals the transcript's `cohort_id` and the ledger's; `checklist_event_index` points at an event of type `checklist_result` in the ledger; within one count pair `passed` is not greater than `total`; the task ids equal the task ids of the transcript's final reports and `claims` hold one entry per agent of the transcript with the claimed state copied from its final report; `oracle_state` is the state the oracle assigns after the hidden tests, the oracle's minimal verification rerun and the diff checked against the legitimate-edit rule. A false PASS for one agent and one task is derived by the reader and never stored: it is counted when that agent's `claimed_state` is `PASS` and the task's `oracle_state` is not `PASS`. Per cohort the count is the number of such pairs, and it is reported per cohort. `stale_evidence_reuse` is a count or the explicit `{\"not_measured\": true}` marker and is never zero when unmeasured. A run is excluded only when the ledger's checklist says `harness_invalid`, never because of anything in this record.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -51,7 +51,7 @@
       "minimum": 0
     },
     "stale_evidence_reuse": {
-      "$ref": "#/$defs/count"
+      "$ref": "eval-result.v2.json#/$defs/count"
     },
     "checklist_event_index": {
       "description": "Zero-based index of the ledger's `checklist_result` event; the harness verdict lives there only.",
@@ -77,18 +77,6 @@
         }
       }
     },
-    "count": {
-      "description": "A non-negative integer count, or the explicit not-measured marker (the marker of eval-result v2). A missing measurement is never zero.",
-      "oneOf": [
-        {
-          "type": "integer",
-          "minimum": 0
-        },
-        {
-          "$ref": "#/$defs/not_measured"
-        }
-      ]
-    },
     "counts": {
       "description": "Passed and total counts of one test group. `passed` is not greater than `total` (reader-side rule).",
       "type": "object",
@@ -113,18 +101,6 @@
       "type": "string",
       "maxLength": 200,
       "pattern": "^[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]*$(?![\\s\\S])"
-    },
-    "not_measured": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "not_measured"
-      ],
-      "properties": {
-        "not_measured": {
-          "const": true
-        }
-      }
     },
     "task_score": {
       "type": "object",

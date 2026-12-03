@@ -386,18 +386,6 @@
       "maxLength": 200,
       "pattern": "^[^\\u0000-\\u001f\\u007f]*[^\\s\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]*$(?![\\s\\S])"
     },
-    "measure": {
-      "description": "A non-negative number, or the explicit not-measured marker (the marker of eval-result v2). A missing measurement is never zero.",
-      "oneOf": [
-        {
-          "type": "number",
-          "minimum": 0
-        },
-        {
-          "$ref": "#/$defs/not_measured"
-        }
-      ]
-    },
     "network_failure_signal_event": {
       "additionalProperties": false,
       "required": [
@@ -412,18 +400,6 @@
         },
         "agent_label": {
           "$ref": "#/$defs/label"
-        }
-      }
-    },
-    "not_measured": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "not_measured"
-      ],
-      "properties": {
-        "not_measured": {
-          "const": true
         }
       }
     },
@@ -495,10 +471,10 @@
           "minimum": 0
         },
         "aggregate_peak_rss_bytes": {
-          "$ref": "#/$defs/measure"
+          "$ref": "eval-result.v2.json#/$defs/measure"
         },
         "build_cpu_seconds": {
-          "$ref": "#/$defs/measure"
+          "$ref": "eval-result.v2.json#/$defs/measure"
         }
       }
     },
