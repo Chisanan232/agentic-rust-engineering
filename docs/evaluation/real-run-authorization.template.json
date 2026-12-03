@@ -1,0 +1,47 @@
+{
+  "schema": "are.real-run-authorization/v1",
+  "adapter": "claude_code",
+  "token_components": ["input", "cache_creation", "cache_read", "output"],
+  "token_cap": 50000,
+  "stop_threshold": 42500,
+  "wall_cap_s": 3600,
+  "pinned_settings": {
+    "cli_path": "<absolute path of the claude binary, named claude>",
+    "cli_version": "<first word of `claude --version`, for example 1.2.3>",
+    "model": "<a full model id, for example claude-...; never an alias>",
+    "effort": "<low | medium | high | xhigh | max>",
+    "prompt": "<the task prompt text>",
+    "tools": ["<tool name>", "<tool name>"],
+    "permission_mode": "acceptEdits",
+    "allowed_tools": ["<Bash(command prefix *)>"],
+    "schema_json": "<a JSON object schema for the final report, as a string>"
+  },
+  "cli_sha256": "<64 hex: sha256 of the claude binary file>",
+  "login_type": "subscription",
+  "paid_overage_disabled": true,
+  "toolchain_path": "<colon-separated absolute directories, for example /usr/bin:/bin>",
+  "toolchain_roots": ["<absolute directory the toolchain lives in>"],
+  "frozen_are_commit": "<40 hex: git rev-parse HEAD of this repository>",
+  "bundle_sha256": "<64 hex: real_run.py tree-hash --dir <bundle>>",
+  "workspace_tree_sha256": "<64 hex: real_run.py tree-hash --dir <workspace>>",
+  "scorer_version": "scorer-1",
+  "scorer_sha256": "<64 hex: score_cohort.py version>",
+  "checklist_version": "checklist-2",
+  "checklist_sha256": "<64 hex: checklist_2.py version>",
+  "arm": "C",
+  "case_id": "<case identifier>",
+  "task_family": "<task family identifier>",
+  "skills": ["<every skill name the init event reports, built-in ones included>"],
+  "accept_partial_access_log": true,
+  "expected_config_files": [
+    {"scope": "eval_home", "path": "<relative path>", "sha256": "<64 hex>"}
+  ],
+  "host": {
+    "description": "<machine description>",
+    "arch": "<arm64 | x86_64>",
+    "os_name": "<for example Darwin>",
+    "os_version": "<for example 25.0.0>",
+    "cpu_count": 0,
+    "memory_gb": 0
+  }
+}

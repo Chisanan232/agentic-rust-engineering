@@ -1,0 +1,7 @@
+{
+  "workspace_dir": "<absolute path of the workspace tree the agents clone; no symlinks>",
+  "run_root": "<absolute path of an existing directory outside $HOME and outside this repository>",
+  "eval_home": "<absolute path of the evaluation home; never the real home; holds .claude.json after the owner's login>",
+  "bundle_dir": "<absolute path of the held-out bundle directory>",
+  "watch_dirs": ["<absolute path of a directory that must stay untouched>"]
+}

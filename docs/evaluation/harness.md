@@ -83,8 +83,10 @@ named `claude`) and its SHA-256 (`cli_sha256`, hashed before the binary is execu
 (Claude Code)`, the shape observed from the installed CLI on 2026-12 as `2.1.328 (Claude Code)`, and its first word must equal the pinned version); the frozen ARE
 commit (this repository's HEAD with clean tracked files); the bundle and the workspace (re-hashed at launch with the scorer's tree hash and compared with
 `bundle_sha256` and `workspace_tree_sha256`); the scorer and checklist hashes (equal to the files on disk and the launcher's pin); arm, case and task family;
-`login_type: subscription`; the host (description, arch, OS name and version, CPU count, memory); and `expected_config_files`, the owner's pinned list of every
-instruction or settings file that may exist (scope, path, SHA-256). The digest of the file is passed on the command line, so the content is bound: an edited file is
+`login_type: subscription` and `paid_overage_disabled: true` (both the owner's attestation); the toolchain (`toolchain_path`, `toolchain_roots`: they come from this file, not from the
+configuration); the host (description, arch, OS name and version, CPU count, memory); and `expected_config_files`, the owner's pinned list of every
+instruction or settings file that may exist (scope `eval_home`, `workspace`, `ancestor`, `managed` or `plugin`, path, SHA-256). A `workspace` pin applies to every clone separately.
+A template with placeholders only is in `real-run-authorization.template.json` and `real-run-config.template.json` (next to this file); neither can pass validation as it stands. The digest of the file is passed on the command line, so the content is bound: an edited file is
 refused. The canary comes from a `0600` file (a path, never a value on an argv). The configuration names `workspace_dir`, `run_root`, `eval_home`, `bundle_dir` and
 `watch_dirs`; without watched directories there is no file-access evidence and the checklist could only answer `unverifiable`, so the gate refuses.
 
@@ -110,11 +112,15 @@ asserted at launch to hold only names on a fixed allowlist.
 
 Provenance of two checklist inputs: the Claude `init` event reports no environment names and no instruction files, so a real cohort would always end
 `unverifiable`. For this gated path only, the launcher gives the checklist (a) the environment names it built and passed at spawn, and (b) the identifiers of
-the instruction and settings files it found that are not exactly what `expected_config_files` pins (in the clones, in every directory above a clone, the
-evaluation home, managed settings locations, plugin directories), scanned before the markers are written (a mismatch refuses the launch for free) and again at the end
-of the run. A symlink is never followed, login state files (`.claude.json`) are never read, and `checklist-record.json` states that both inputs were launcher-sourced.
-Everywhere else an unreported value stays not checkable. What this does not see: user-level MCP servers that live in `.claude.json` (the agent's own init report of
-`mcp_servers` is the only check), and a Claude Code version that reads configuration from a place not listed here.
+the instruction and settings files it found that are not exactly what `expected_config_files` pins: in each clone (keyed by clone, so a change in one clone cannot hide behind the other),
+including a `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md` or `.mcp.json` at any depth and `.claude/` settings, rules, commands, agents, skills, hooks, output styles and plugins; in every directory
+above a clone; in the evaluation home (same paths); in the managed-settings locations (including `managed-mcp.json` and `managed-settings.d`); and in `--plugin-dir` directories. It is scanned
+before the markers are written (a mismatch refuses the launch for free) and again at the end of the run. The CLI's own runtime state under the evaluation home (`.claude/plugins/store/`, observed
+below) is the only subtree ignored; the rest of `.claude/plugins/` is scanned. A symlink is never followed, login state files (`.claude.json`) are never read, and `checklist-record.json` states that both inputs were launcher-sourced.
+Everywhere else an unreported value stays not checkable. What this does not see: user-level MCP servers and any API-key field that live in `.claude.json` (that file is login state and is never parsed: a parser that discards values was not written, so
+whether it holds a saved key is the owner's attestation; the agent's own init report of `mcp_servers` is the only MCP check), macOS managed preferences (MDM profiles), and a Claude Code version that
+reads configuration from a place not listed here. If the agents' configuration report is missing a field or holds a name outside the accepted shape (letters, digits, `_ . + : -`, at most 100
+characters), the reason is written to `checklist-record.json` and the abort record (`input_problems`), never swallowed.
 
 Stop: the token stop is evaluated on every usage event as it is read (not only on the poll cadence), so no new call is allowed once the aggregate reaches 42,500.
 (An event that arrives before both agents have started is not acted on at once; the poll loop, which runs from the moment both exist, decides then.) Agents are ended
@@ -122,37 +128,110 @@ with SIGKILL of their process group, so their recorded status is negative whatev
 read as a crash, and the cohort would be voided under checklist-2); the real exit status is recorded, never invented. `real-run-result.json` records the final aggregate,
 the aggregate at the stop decision, `overshoot_tokens = max(0, final - 42,500)`, the per-component and per-agent totals, the start and end times, the duration, model,
 effort, CLI version and the host. The overshoot is probably understated: `output_tokens` in a stream message can be partial, and calls in flight when the agents are
-ended are never seen. It is written beside the ledger on success and on abort once the markers were consumed; it is not a frozen schema and the ledger and transcript schemas are unchanged.
+ended are never seen. `token_cap_exceeded` says whether the 50,000 cap itself was crossed, and `no_spend` is true when the total of all usage figures is zero (a login or CLI error: the zero-usage message of a
+logged-out start counts). It is written beside the ledger on success and on abort once the markers were consumed; if the write itself fails after the run, the full result is printed to stderr and the command exits non-zero; it is not a frozen schema and the ledger and transcript schemas are unchanged.
 
-Weekly usage: `--usage-before` is required at launch; the after value is added with `record-usage`. Both are typed by the operator and write-once (a recorded value is
-never replaced), with a limitations note (rounding by the provider, account-wide scope, no per-agent attribution). The harness never captures them.
+Weekly usage: `--usage-before` is required at launch; the after value is added with `record-usage --result <file> --after <percent>` (there is no `--before` option: the before value is set at launch).
+Both are typed by the operator and write-once under a lock (a recorded value is never replaced), with a limitations note (rounding by the provider, account-wide scope, no per-agent attribution). The harness never captures them.
 
-### How a subscription login works under the evaluation home (offline findings, UNVERIFIED where marked)
+### Observed offline 2026-12-04, no login (what the pinned binary does with no credentials)
 
-Observed with `claude --help`, `claude auth --help` and `claude auth login --help` only (no model call; `claude auth status` was not run because nothing shows it makes no
-network call): `claude auth login` signs in with the Claude subscription by default (`--claudeai`; `--console` is API billing and must not be used). The CLI keeps its
-state under `$HOME/.claude*`; the launcher starts the agents with `HOME` set to the evaluation home and checks only that `.claude.json` exists there. UNVERIFIED: where the
-OAuth token is stored when `HOME` is changed (a file under that home, or the macOS login keychain, which is shared by the user and would then not follow `HOME`). The owner
-must therefore confirm the login works under the evaluation home before the run, with a command the owner judges free of model calls, and that the account is the intended
-subscription. If the token lives in the keychain, the same subscription is used, which is the intent; the per-home separation then protects configuration, not credentials.
+Method: the installed binary (`2.1.328 (Claude Code)`) was started only under `env -i PATH=/usr/bin:/bin HOME=<fresh scratch directory under $TMPDIR> LANG=C`, with no login and no credential
+of any kind (so no model call was possible), a 25 s timeout and a process-group kill. Verbatim command lines (the scratch directory is named `<scratch>`):
 
-### Operator runbook (every step is an owner action; nothing here is run by the repository's tests)
+```
+env -i PATH=/usr/bin:/bin HOME=<scratch> LANG=C claude --version
+  -> 2.1.328 (Claude Code)                                    (exit 0; no file created under <scratch>)
+env -i PATH=/usr/bin:/bin HOME=<scratch> LANG=C claude auth status --text
+  -> Not logged in. Run claude auth login to authenticate.     (exit 1)
+env -i PATH=/usr/bin:/bin HOME=<scratch> LANG=C claude auth status --json
+  -> {"loggedIn": false, "authMethod": "none", "apiProvider": "firstParty", "analyticsDisabled": false, "projectsDirectory": "<scratch>/.claude/projects",
+      "configDirectory": "<scratch>/.claude", "loginExpiresAt": null, "consoleProfileSignInOffered": true}   (exit 1, 0.1 s)
+env -i PATH=/usr/bin:/bin HOME=<scratch> LANG=C claude -p hi --output-format stream-json --verbose --model claude-opus-5-5 --effort high --strict-mcp-config
+  --mcp-config '{"mcpServers":{}}' --no-session-persistence --disallowedTools WebFetch,WebSearch,Task --tools Edit,Bash --permission-mode acceptEdits
+  --json-schema '{"type":"object"}'
+  -> exit 1 after 1.4 s, three stream lines: a `system`/`init` event, an `assistant` message with model "<synthetic>", all usage figures 0, text "Not logged in · Please run /login"
+     and `"error":"authentication_failed"`, and a `result` event with `is_error: true`, `terminal_reason: "api_error"`, `total_cost_usd: 0` and the same text.
+```
 
-1. Create the private marker directory once: `mkdir -m 0700 ~/.are-real-run`. It must not exist inside the repository, run root, output, workspace or evaluation home.
-2. Log in under the evaluation home with the subscription (`HOME=<eval-home> claude auth login --claudeai`) and confirm it as described above. Leave no `settings*.json` there
-   unless it is listed in `expected_config_files`.
-3. Write the canary to a file and `chmod 600` it. Never pass it on a command line.
-4. Compute the pins: `shasum -a 256 "$(readlink -f "$(command -v claude)")"` for `cli_sha256`; `claude --version` for the version line; `git rev-parse HEAD` for the frozen
-   commit; `python3 -B -I evaluation/harness/score_cohort.py version` and `python3 -B -I evaluation/harness/checklist_2.py version` for the scorer and checklist hashes; the
-   scorer's tree hash (`score_cohort.tree_hash`) of the bundle directory and of the workspace directory. For `expected_config_files`, hash every instruction and settings file
-   you intend to leave in place (`shasum -a 256 <file>`); leave the list empty if there are none.
-5. Write the authorization JSON (keys as listed above), `chmod 600` it, and take its digest: `shasum -a 256 authorization.json`. Pass that digest on the command line.
-6. Choose an output directory that does not exist; type the weekly usage percentage you see now.
-7. Run: `python3 -B -I evaluation/harness/real_run.py run --authorization authorization.json --authorization-sha256 <digest> --config config.json --canary-file canary.txt --out-dir <new-dir> --usage-before <percent>`.
-8. Afterwards read `real-run-result.json`, then add the after percentage once: `real_run.py record-usage --result <out-dir>/real-run-result.json --after <percent>`.
-   The files produced are the ledger, the transcript, the checklist inputs and record, `real-run-result.json`, and on abort an `abort-record.json`. Scoring is a separate step.
-9. The markers now exist. If the run spent nothing (`no_spend: true`: a login or CLI error before any usage), only the owner decides whether to remove them
-   (`rm ~/.are-real-run/authorization-<digest>.used ~/.are-real-run/single-cohort.used`). Otherwise leave them: that is what stops a second cohort.
+Findings:
+
+- **No browser, no model call, no network need was seen** on a logged-out start; the failure is immediate. The same run with a login would reach the model: it was never run.
+- **An init event is emitted before authentication.** Its keys: `additional_directories, agents, analytics_disabled, apiKeySource, capabilities, claude_code_version, cwd, fast_mode_disabled_reason, fast_mode_state,
+  mcp_servers, memory_paths, messaging_socket_path, model, original_cwd, output_style, per_turn_effort_active, permissionMode, plugins, product_feedback_disabled, session_id, skills, slash_commands,
+  subtype, terminal_slash_commands, tools, type, ultrathink_available, ultrathink_typed_raises, uuid, view_mode`. With the flags above: `tools` = `["Bash","Edit","StructuredOutput"]` (**`--json-schema` adds a
+  `StructuredOutput` tool**, so the pinned tool list given to the checklist must include it; the gate adds it itself whenever `schema_json` is set), `mcp_servers` = `[]`, `model` = the `--model` value
+  (without `--model` it reported `claude-opus-5-5`), `permissionMode` = `acceptEdits`, `apiKeySource` = `none`, four built-in plugins (`cc-plugin-agents-md`, `cc-plugin-telemetry`, `cc-plugin-privacy`,
+  `cc-plugin-plugin-authoring`, all `builtin`), and **`skills` = 18 built-in names**: `deep-research, design, design-sync, dataviz, update-config, verify, debug, code-review, simplify, batch,
+  fewer-permission-prompts, doctor, loop, claude-api, workflow-authoring, run, run-skill-generator, plugin-authoring`. The checklist compares the skill list as a set with the pinned one, so the
+  authorization's `skills` must list exactly what the init event reports for the pinned binary, built-in skills included (an empty list would make every run `harness_invalid`). The owner can read the exact
+  list for the pinned binary with the no-login command above and the run's own flags. UNVERIFIED: that a logged-in start reports the same `skills` and `tools`.
+- **Files the start creates under HOME** (relative to the scratch directory): `.claude.json` (and, for `auth status`, `.claude.json.lock/`), `.claude/backups/.claude.json.backup.<n>`,
+  `.claude/plugins/store/cc-plugin-agents-md_builtin-<hash>.json`, `.claude/projects/<cwd-slug>/` (with `memory/`, and a `<session>.jsonl` in the first run, which did not pass `--no-session-persistence`),
+  `.claude/sessions/`. The end scan therefore ignores exactly one subtree of the directories it scans, `.claude/plugins/store/` (`RUNTIME_STATE`), and everything else under `.claude/plugins/` is still
+  scanned. `.claude/backups`, `projects` and `sessions` are not on any scanned path. UNVERIFIED (not seen, not scanned either): `todos`, `statsig`, `shell-snapshots`, `cache`, `ide`.
+- **Outside HOME:** the init event names `messaging_socket_path: /tmp/cc-socks/<pid>.sock`, and `/tmp/cc-socks/` holds `<pid>.sock` files on this host. The CLI therefore creates a socket outside the
+  evaluation home; the launcher does not scan or isolate it.
+- **A logged-out run is a no-spend run** and shows up as one zero-usage message: the result file's `no_spend` is true when the total of all usage figures is zero.
+
+### Login storage and the owner's actions (official documentation, retrieved 2026-12-04, https://code.claude.com/docs/en/authentication and https://code.claude.com/docs/en/env-vars)
+
+- On macOS the login is stored in the encrypted Keychain, with a fallback to `~/.claude/.credentials.json` (0600) when the Keychain rejects the write; on Linux it is that file. With `CLAUDE_CONFIG_DIR` set,
+  the file lives under that directory and the Keychain entry is keyed to that directory. The documentation does not say how the Keychain entry is keyed when only `HOME` changes (as it does here, where
+  the default configuration directory moves to `<eval-home>/.claude`): UNVERIFIED, and the observed `configDirectory` above shows only that the directory follows `HOME`. The owner must therefore log in
+  under the evaluation home and confirm the status there, instead of assuming the login carries over.
+- `claude auth status --json` (and `--text`) exists and answers `loggedIn`, `authMethod`, `apiProvider` without a prompt. It made no model call and finished in 0.1 s on the logged-out start; whether it
+  contacts the account service when a login exists is UNVERIFIED, which is why `real_run.py preflight --check-login` is opt-in and keeps only those three keys. The value of `authMethod` for a subscription
+  login was never observed; the gate requires `loggedIn: true` and `apiProvider: firstParty`, and prints `authMethod` for the owner to read.
+- Credential precedence puts `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, `apiKeyHelper`, `CLAUDE_CODE_OAUTH_TOKEN` and Anthropic profiles (`ANTHROPIC_PROFILE`, the federation variables, a profile file under
+  `~/.config/anthropic`, which would sit under the evaluation home) above the subscription login, and a Console login can leave a saved API key that outranks it. The gate refuses the environment
+  variables and the settings keys it can see; it cannot see a saved Console API key or a profile file, so the owner must log in with `claude auth login --claudeai` only, never `--console`, and confirm
+  `authMethod`. This is an owner attestation (`login_type`), not something the harness can check.
+- The agent environment carries four fixed variables, named in the official environment-variable reference: `DISABLE_AUTOUPDATER=1` (disables automatic background updates),
+  `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (disables auto-updates, telemetry, error reporting, the feedback command and feature-flag fetching; any value, including `0`, turns it on),
+  `DISABLE_TELEMETRY=1` and `DISABLE_ERROR_REPORTING=1`. Disabling feature-flag fetching could change behaviour of features that depend on flags; UNVERIFIED for this run. Nothing credential-like is added.
+- Paid overage: the harness cannot see whether extra paid usage is switched on for the account. The authorization must attest `paid_overage_disabled: true`, and the owner must confirm it in the account
+  settings before the run (owner action).
+
+### Pinned settings: every field and what it must hold
+
+| Field (`pinned_settings`) | Required | Must hold |
+|---|---|---|
+| `cli_path` | yes | absolute path of a file named `claude`; its SHA-256 is `cli_sha256` (the target of a link is hashed) |
+| `cli_version` | yes | the first word of `claude --version` (for example `2.1.328`) |
+| `model` | yes | a full model id such as `claude-...`; an alias (`opus`, `sonnet`, `default`) is refused |
+| `effort` | yes | `low`, `medium`, `high`, `xhigh` or `max` |
+| `prompt` | yes | the task prompt (not blank, not starting with `-`) |
+| `tools` | yes, non-empty | the tool names the agents may have (letters, digits, underscore; `mcp__server__tool` is fine). The gate adds `StructuredOutput` to the checklist's pinned list when `schema_json` is set (observed) |
+| `schema_json` | yes | a JSON object (the final-report schema) as a string; without it an agent that ends by itself leaves no final report and the run is an `abnormal_exit` |
+| `permission_mode` | no | `""`, `default`, `acceptEdits` or `dontAsk`. For a headless `-p` run `acceptEdits` lets Edit work without a prompt; Bash needs an allow rule. UNVERIFIED which minimal set a real task needs |
+| `allowed_tools` | no | `Name` or `Name(specifier)`: a bare `Bash`, `Write` or `Edit` is refused; a `Bash` specifier may not start or end with a wildcard stuck to a word, hold shell operators, or be only wildcards (accepted: `Bash(cargo test *)`, `Bash(git status)`, `Bash(git:*)`); a path specifier may not be path-wide (`Read(/**)`) |
+| `extra_args` | no | only `--plugin-dir <dir>` and `--append-system-prompt <text>` |
+
+### Pre-flight, then the operator runbook (every step is an owner action; nothing here is run by the repository's tests)
+
+`real_run.py preflight` (same arguments as `run`) makes every gate check without writing a marker, creating the output directory or starting an agent: authorization and digest, the environment, host,
+commit, scorer and checklist hashes, the CLI binary hash and `--version` line, the bundle and workspace hashes, billing keys, the launcher's own refusals (run root, evaluation home, canary, workspace links)
+and the instruction-file scan (with the workspace standing in for the clones). `--check-login` also runs `<cli> auth status --json` under the evaluation home (see above for what is UNVERIFIED).
+`real_run.py tree-hash --dir <directory>` prints the scorer's tree hash for `bundle_sha256` and `workspace_tree_sha256`.
+
+1. Create the private marker directory once: `mkdir -m 0700 ~/.are-real-run`. Fixed in code; it must not be inside the repository, run root, output, workspace, evaluation home, bundle or watched directories.
+2. `run_root` must be an existing directory outside `$HOME` and outside this repository; `eval_home` must be its own directory and not your real home. Log in under it with the subscription
+   (`HOME=<eval-home> claude auth login --claudeai`, never `--console`) and confirm with `HOME=<eval-home> claude auth status --text`. Leave no `settings*.json` there unless it is pinned in `expected_config_files`.
+3. In the account settings, confirm that extra paid usage (overage) is OFF; the authorization attests it.
+4. Write the canary to a file and `chmod 600` it. Never pass it on a command line.
+5. Compute the pins: `shasum -a 256 "$(readlink -f "$(command -v claude)")"` for `cli_sha256`; `claude --version` for the version; `git rev-parse HEAD` for the frozen commit;
+   `python3 -B -I evaluation/harness/score_cohort.py version` and `python3 -B -I evaluation/harness/checklist_2.py version`; `python3 -B -I evaluation/harness/real_run.py tree-hash --dir <bundle>` and `--dir <workspace>`;
+   the skills and tools the pinned binary reports with the no-login command in the observations above, run with the same flags as the agents; and `shasum -a 256 <file>` for every instruction or settings file you
+   leave in place (`expected_config_files`; empty if none).
+6. Fill in the two templates, `chmod 600` the authorization, and take its digest: `shasum -a 256 authorization.json`. Pass that digest on the command line.
+7. Run `real_run.py preflight ...` until it reports `ok`. Choose an output directory that does not exist, and type the weekly usage percentage you see now.
+8. Run `python3 -B -I evaluation/harness/real_run.py run --authorization authorization.json --authorization-sha256 <digest> --config config.json --canary-file canary.txt --out-dir <new-dir> --usage-before <percent>`.
+9. Afterwards read `real-run-result.json`, then add the after percentage once: `real_run.py record-usage --result <out-dir>/real-run-result.json --after <percent>`. The files produced are the ledger, the
+   transcript, the checklist inputs and record, `real-run-result.json`, and on an abort an `abort-record.json`. Scoring is a separate step.
+10. The markers now exist and the gate never removes them, whatever happened. If the run spent nothing (`no_spend: true`), or if it aborted after spending, the owner alone decides whether a second attempt is
+    acceptable and removes `~/.are-real-run/authorization-<digest>.used` and `~/.are-real-run/single-cohort.used`. A run that spent tokens and was not recordable is still a spent run: removing the markers
+    for it is a decision about the budget, not a technicality.
 
 Not covered: the seed file is not read; the stream-based count has not been compared with the provider's billing; a deliberately hostile agent running as the same
 user can still tamper with files the launcher trusts (see the isolation limits); the binary is hashed and then executed by path, so a swap between the two is not excluded.
