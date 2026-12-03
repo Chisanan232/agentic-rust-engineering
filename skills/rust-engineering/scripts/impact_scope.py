@@ -37,6 +37,14 @@ outside); 2 usage or invalid input (unreadable, symlinked or oversized input, ma
 or deeply nested JSON, metadata without the fields read here, a path with a NUL byte),
 and any internal failure (message on stderr, nothing on stdout).
 
+Dependency edges come from the resolve graph united with every member's dependency entries (the
+resolve graph omits optional dependencies that no enabled feature turns on). A path dependency that
+matches no member makes `candidate_scope.complete` false unless the scope is already the whole workspace.
+The root package, when there is one, owns only paths under its src, tests, benches and examples
+directories and its target sources; other root files are `workspace_file`. Paths under a custom-build
+target's own directory widen the scope; other non-src files of a package with a build script carry an
+`unknown` fact.
+
 Bounds: inputs are refused over 64 MiB (metadata) or 4 MiB (changed-file), more than 500
 changed paths, a path over 4096 characters, more than 2000 workspace members. Echoed paths
 are cut at 160 characters (`path_truncated`); a per-path closure lists at most 25 names
@@ -76,6 +84,11 @@ NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 EDGES = ("normal", "build", "dev")
 CONFIG_NAMES = {"config", "config.toml"}
 TOOLCHAIN_NAMES = {"rust-toolchain", "rust-toolchain.toml"}
+TOOL_CONFIG_NAMES = {
+    "clippy.toml", ".clippy.toml", "rustfmt.toml", ".rustfmt.toml", "deny.toml", "Cross.toml",
+    "Makefile", "makefile", "GNUmakefile", "justfile", "Justfile", ".justfile",
+}
+ROOT_PACKAGE_DIRS = {"src", "tests", "benches", "examples"}
 ANCESTOR_REASONS = {"toolchain_file", "cargo_config", "ci_workflow"}
 
 
@@ -150,10 +163,13 @@ def load_workspace(meta) -> dict:
         fail("workspace_members entries")
     wanted = set(member_ids)
     members: dict[str, dict] = {}
+    nonmember_dirs: set[str] = set()
     for pkg in packages:
         if not isinstance(pkg, dict) or not isinstance(pkg.get("id"), str):
             fail("package entry")
         if pkg["id"] not in wanted:
+            if pkg.get("source") is None and is_str(pkg.get("manifest_path")):
+                nonmember_dirs.add(real(os.path.dirname(pkg["manifest_path"])))
             continue
         name, manifest = pkg.get("name"), pkg.get("manifest_path")
         if not isinstance(name, str) or not NAME.fullmatch(name):
@@ -163,21 +179,24 @@ def load_workspace(meta) -> dict:
         targets = pkg.get("targets", [])
         if not isinstance(targets, list):
             fail("targets")
-        proc_macro, build_scripts = False, set()
+        proc_macro, build_scripts, target_srcs = False, set(), set()
         for t in targets:
             kinds = t.get("kind") if isinstance(t, dict) else None
             if not isinstance(kinds, list):
                 fail("target kind")
             if "proc-macro" in kinds:
                 proc_macro = True
-            if "custom-build" in kinds and is_str(t.get("src_path")):
-                build_scripts.add(real(t["src_path"]))
+            if is_str(t.get("src_path")):
+                target_srcs.add(real(t["src_path"]))
+                if "custom-build" in kinds:
+                    build_scripts.add(real(t["src_path"]))
         members[pkg["id"]] = {
             "name": name,
             "dir": real(os.path.dirname(manifest)),
             "manifest": real(manifest),
             "proc_macro": proc_macro,
             "build_scripts": build_scripts,
+            "target_srcs": target_srcs,
             "links": isinstance(pkg.get("links"), str),
             "dependencies": pkg.get("dependencies"),
         }
@@ -186,12 +205,20 @@ def load_workspace(meta) -> dict:
     names = [m["name"] for m in members.values()]
     if len(set(names)) != len(names):
         fail("member names are not unique")
-    dependents, edge_source = build_edges(meta.get("resolve"), members)
-    return {"root": real(root), "members": members, "dependents": dependents, "edge_source": edge_source}
+    dependents, unresolved_edges, name_matched = build_edges(meta.get("resolve"), members)
+    return {"root": real(root), "members": members, "dependents": dependents, "nonmember_dirs": nonmember_dirs,
+            "unresolved_edges": unresolved_edges, "name_matched_edges": name_matched,
+            "edge_source": "cargo_metadata resolve graph united with package dependency entries"}
 
 
-def build_edges(resolve, members: dict) -> tuple[dict[str, set[str]], str]:
-    """Return (dependents map: member id -> ids of members depending on it, source label)."""
+def build_edges(resolve, members: dict):
+    """Return (dependents: member id -> ids of members depending on it, unresolved edges, name-matched edges).
+
+    Edges come from the resolve graph AND from every member's own dependency entries: the resolve
+    graph omits optional dependencies that no enabled feature turns on, so it alone can under-report.
+    A path dependency that matches no member, or a member whose dependency list is unreadable, is an
+    unresolved edge: the closure may be smaller than the truth and the scope says so.
+    """
     dependents: dict[str, set[str]] = {i: set() for i in members}
     if isinstance(resolve, dict) and isinstance(resolve.get("nodes"), list):
         for node in resolve["nodes"]:
@@ -200,18 +227,33 @@ def build_edges(resolve, members: dict) -> tuple[dict[str, set[str]], str]:
             for dep in node.get("deps") or []:
                 if isinstance(dep, dict) and dep.get("pkg") in members:
                     dependents[dep["pkg"]].add(node["id"])
-        return dependents, "cargo_metadata resolve graph"
     by_dir = {m["dir"]: i for i, m in members.items()}
+    by_name = {m["name"]: i for i, m in members.items()}
+    unresolved: list[tuple[str, str]] = []
+    name_matched: list[tuple[str, str]] = []
     for ident, m in members.items():
         deps = m["dependencies"]
         if not isinstance(deps, list):
-            raise Refused("metadata is not usable: dependencies")
+            unresolved.append((m["name"], "?"))
+            continue
         for dep in deps:
-            path = dep.get("path") if isinstance(dep, dict) else None
-            target = by_dir.get(real(path)) if is_str(path) else None
-            if target is not None:
-                dependents[target].add(ident)
-    return dependents, "cargo_metadata package dependencies (no resolve graph)"
+            if not isinstance(dep, dict):
+                unresolved.append((m["name"], "?"))
+                continue
+            path, dname = dep.get("path"), dep.get("name")
+            label = dname if isinstance(dname, str) and NAME.fullmatch(dname) else "?"
+            if is_str(path):
+                target = by_dir.get(real(path))
+                if target is None:
+                    unresolved.append((m["name"], label))
+                else:
+                    dependents[target].add(ident)
+            elif isinstance(dname, str) and dname in by_name and by_name[dname] != ident:
+                # A registry or git dependency named like a member may be redirected to it by
+                # [patch] or [replace]; the edge is kept (a larger scope is the safe error).
+                dependents[by_name[dname]].add(ident)
+                name_matched.append((m["name"], label))
+    return dependents, unresolved, name_matched
 
 
 def closure(start: str, dependents: dict[str, set[str]]) -> set[str]:
@@ -242,6 +284,8 @@ def path_rule_reasons(rel_parts: list[str]) -> list[str]:
         reasons.append("toolchain_file")
     if len(rel_parts) >= 2 and rel_parts[-2] == ".cargo" and base in CONFIG_NAMES:
         reasons.append("cargo_config")
+    if base in TOOL_CONFIG_NAMES:
+        reasons.append("tool_config_or_task_runner_file")
     if len(rel_parts) >= 3 and rel_parts[0] == ".github" and rel_parts[1] == "workflows":
         reasons.append("ci_workflow")
     return reasons
@@ -249,6 +293,29 @@ def path_rule_reasons(rel_parts: list[str]) -> list[str]:
 
 def echo(path: str) -> tuple[str, bool]:
     return (path[:ECHO_CHARS], len(path) > ECHO_CHARS)
+
+
+def root_package_owns(m: dict, resolved: str, rel_parts: list[str]) -> bool:
+    """The package at the workspace root owns only its target directories and target sources."""
+    if rel_parts and rel_parts[0] in ROOT_PACKAGE_DIRS:
+        return True
+    if resolved in m["target_srcs"]:
+        return True
+    return any(os.path.dirname(t) != m["dir"] and contains(os.path.dirname(t), resolved) for t in m["target_srcs"])
+
+
+def nested_nonmember(resolved: str, owner_dir: str, model: dict) -> bool:
+    """True when a directory between the path and the owning member holds a package that is not a member."""
+    member_manifests = {m["manifest"] for m in model["members"].values()}
+    d = os.path.dirname(resolved)
+    while d != owner_dir and contains(owner_dir, d):
+        if d in model["nonmember_dirs"]:
+            return True
+        manifest = os.path.join(d, "Cargo.toml")
+        if os.path.lexists(manifest) and real(manifest) not in member_manifests:
+            return True
+        d = os.path.dirname(d)
+    return False
 
 
 def analyse_path(index: int, raw: str, model: dict) -> dict:
@@ -271,7 +338,12 @@ def analyse_path(index: int, raw: str, model: dict) -> dict:
     owner = None
     for ident, m in members.items():
         if contains(m["dir"], resolved) and (owner is None or len(m["dir"]) > len(members[owner]["dir"])):
+            if m["dir"] == root and not root_package_owns(m, resolved, rel_parts):
+                continue
             owner = ident
+    nested = owner is not None and nested_nonmember(resolved, members[owner]["dir"], model)
+    if nested:
+        owner = None
     reasons = [(r, "path rule", "observed") for r in path_rule_reasons(rel_parts)]
     if resolved in {m["manifest"] for m in members.values()} and not reasons:
         reasons.append(("manifest_or_feature_change", "cargo_metadata manifest_path", "observed"))
@@ -282,6 +354,9 @@ def analyse_path(index: int, raw: str, model: dict) -> dict:
     if owner is None:
         entry.update(kind="workspace_file", package=None)
         facts.append(fact("owning_package", None, "cargo_metadata manifest_path containment", "unknown"))
+        if nested:
+            facts.append(fact("inside_non_member_package_directory", True,
+                              "package list or Cargo.toml present in the checkout", "inferred"))
     else:
         m = members[owner]
         entry.update(kind="package", package=m["name"])
@@ -291,6 +366,14 @@ def analyse_path(index: int, raw: str, model: dict) -> dict:
             reasons.append(("proc_macro_package", "cargo_metadata targets", "observed"))
         if m["links"]:
             reasons.append(("links_key_package", "cargo_metadata links", "observed"))
+        if m["build_scripts"]:
+            reasons_dir = [os.path.dirname(b) for b in m["build_scripts"] if os.path.dirname(b) != m["dir"]]
+            if any(contains(d, resolved) for d in reasons_dir):
+                reasons.append(("build_script_dir", "cargo_metadata custom-build target directory", "observed"))
+            elif not contains(os.path.join(m["dir"], "src"), resolved):
+                facts.append(fact("may_be_build_script_input",
+                                  "the package has a build script; files outside src can be its inputs",
+                                  "cargo_metadata custom-build target", "unknown"))
     entry["reverse_closure"] = closure_names[:CLOSURE_LISTED]
     entry["reverse_closure_count"] = len(closure_names)
     entry["reverse_closure_truncated"] = len(closure_names) > CLOSURE_LISTED
@@ -321,6 +404,8 @@ def build_output(model: dict, entries: list[dict], metadata_source: str, edge_so
                 union |= {members[i]["name"] for i in closure(by_name[e["package"]], model["dependents"])}
         packages = sorted(union)
         basis = "union of reverse-dependency closures of the owning members"
+    unresolved_edges = model["unresolved_edges"]
+    complete = not unresolved and (bool(reasons) or not unresolved_edges)
     return {
         "format_version": FORMAT_VERSION,
         "tool": "impact_scope",
@@ -336,7 +421,10 @@ def build_output(model: dict, entries: list[dict], metadata_source: str, edge_so
             "widening_reasons": reasons,
             "widening_path_indexes": widened,
             "unresolved_path_indexes": unresolved,
-            "complete": not unresolved,
+            "complete": complete,
+            "unresolved_dependency_edge_count": len(unresolved_edges),
+            "unresolved_dependency_edges": [f"{a} -> {b}" for a, b in unresolved_edges[:20]],
+            "name_matched_edge_count": len(model["name_matched_edges"]),
             "basis": basis,
             "source": "reverse dependency walk and path rules",
             "status": "inferred",
@@ -344,7 +432,10 @@ def build_output(model: dict, entries: list[dict], metadata_source: str, edge_so
         "limits": [
             "facts only: this output does not say what to run; the repository's own commands and CI are the final gate",
             "doc, public API and ABI changes are not detected here (references/verification-planning.md section 2)",
-            "a path outside the workspace root, or inside it but in no member, is unresolved, never guessed",
+            "a path outside the workspace root, inside it but in no member (including a non-member crate nested in a member), or in the root package outside its src, tests, benches and examples, is unresolved, never guessed",
+            "a path dependency matching no member is an unresolved edge (complete is false); a registry dependency named like a member is kept as an edge in case [patch] or [replace] redirects it",
+            "a symlink is resolved to its target before ownership, so it is attributed to the member that holds the target, not to the member that holds the link",
+            "nested non-member crates are found from the metadata package list and from Cargo.toml files present in the checkout; without the checkout only the former applies",
         ],
     }
 
@@ -384,16 +475,20 @@ def run(argv: list[str]) -> tuple[int, dict | None]:
 def main(argv: list[str]) -> int:
     try:
         code, out = run(argv)
+        text = None if out is None else json.dumps(out, indent=2, sort_keys=True) + "\n"
+        if text is not None:
+            sys.stdout.write(text)
+            sys.stdout.flush()
+        return code
     except Refused as exc:
-        print(f"impact_scope: {exc}", file=sys.stderr)
-        return 2
-    except Exception:  # internal failure must never look like a clean result
-        print("impact_scope: internal error", file=sys.stderr)
-        return 2
-    if out is not None:
-        json.dump(out, sys.stdout, indent=2, sort_keys=True)
-        sys.stdout.write("\n")
-    return code
+        message = f"impact_scope: {exc}"
+    except Exception:  # internal failure, including an unwritable stdout, must never look like a result
+        message = "impact_scope: internal error"
+    try:
+        print(message, file=sys.stderr)
+    except Exception:
+        pass
+    return 2
 
 
 if __name__ == "__main__":

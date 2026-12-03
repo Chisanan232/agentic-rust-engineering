@@ -60,6 +60,7 @@ class Env:
     """A temp workspace root with the metadata file written for it."""
     def __init__(self, test: unittest.TestCase, graph=None, **kw):
         tmp = tempfile.TemporaryDirectory()
+        self.tmp = tmp
         test.addCleanup(tmp.cleanup)
         self.root = os.path.realpath(tmp.name)
         self.dir = Path(self.root)
@@ -117,7 +118,7 @@ class OracleCrossCheckTest(unittest.TestCase):
             with self.subTest(task["id"]):
                 env = Env(self, resolve=False)
                 code, out, _ = env.run(*self.task_paths(task))
-                self.assertEqual(out["edges_considered"]["source"], "cargo_metadata package dependencies (no resolve graph)")
+                self.assertIn("dependency entries", out["edges_considered"]["source"])
                 self.check(code, out, task)
 
     def test_widening_follows_the_path_kind_and_not_the_closure(self) -> None:
@@ -225,12 +226,181 @@ class WideningTest(unittest.TestCase):
         env.meta["packages"][0]["targets"][1]["src_path"] = f"{env.root}/crates/a/gen/make.rs"
         env.write_meta()
         _, out, _ = env.run("crates/a/gen/make.rs")
-        self.assertEqual(out["candidate_scope"]["widening_reasons"], ["build_script"])
+        self.assertEqual(out["candidate_scope"]["widening_reasons"], ["build_script", "build_script_dir"])
 
     def test_plain_source_file_does_not_widen(self) -> None:
         _, out, _ = Env(self).run("crates/kv-gen/src/lib.rs", "crates/kv-gen/README.md")
         self.assertEqual(out["candidate_scope"]["widening_reasons"], [])
         self.assertFalse(out["candidate_scope"]["whole_workspace"])
+
+
+def drop_resolve_edge(env: Env, dependent: str, dependency: str) -> None:
+    """Remove one edge from the resolve graph only, as cargo does for an optional dependency no feature enables."""
+    ids = {p["name"]: p["id"] for p in env.meta["packages"]}
+    for node in env.meta["resolve"]["nodes"]:
+        if node["id"] == ids[dependent]:
+            node["deps"] = [d for d in node["deps"] if d["pkg"] != ids[dependency]]
+
+
+def add_root_package(env: Env, name="rootp") -> None:
+    ident = f"path+file://{env.root}#{name}@0.1.0"
+    env.meta["packages"].append({
+        "name": name, "id": ident, "manifest_path": f"{env.root}/Cargo.toml", "dependencies": [],
+        "targets": [{"kind": ["lib"], "src_path": f"{env.root}/src/lib.rs"},
+                    {"kind": ["bin"], "src_path": f"{env.root}/app/main.rs"}],
+    })
+    env.meta["workspace_members"].append(ident)
+    env.meta["resolve"]["nodes"].append({"id": ident, "deps": []})
+
+
+class EdgeCompletenessTest(unittest.TestCase):
+    """Under-scoping is the dangerous direction: edges missing from the resolve graph must still count."""
+
+    def setUp(self) -> None:
+        self.env = Env(self, {"m1": [], "m2": ["m1"], "m3": []}, proc_macro=(), build_script=())
+
+    def test_optional_edge_absent_from_the_resolve_graph_is_still_an_edge(self) -> None:
+        drop_resolve_edge(self.env, "m2", "m1")
+        self.env.write_meta()
+        code, out, _ = self.env.run("crates/m1/src/lib.rs")
+        self.assertEqual((code, out["candidate_scope"]["packages"]), (0, ["m1", "m2"]))
+
+    def test_full_and_no_resolve_metadata_agree(self) -> None:
+        drop_resolve_edge(self.env, "m2", "m1")
+        self.env.write_meta()
+        full = self.env.run("crates/m1/src/lib.rs")[1]["candidate_scope"]["packages"]
+        self.env.meta["resolve"] = None
+        self.env.write_meta()
+        self.assertEqual(self.env.run("crates/m1/src/lib.rs")[1]["candidate_scope"]["packages"], full)
+
+    def test_renamed_dependency_matches_by_path(self) -> None:
+        self.env.meta["packages"][2]["dependencies"] = [
+            {"name": "m1", "rename": "alias", "path": f"{self.env.root}/crates/m1", "kind": None}]
+        self.env.write_meta()
+        _, out, _ = self.env.run("crates/m1/src/lib.rs")
+        self.assertEqual(out["candidate_scope"]["packages"], ["m1", "m2", "m3"])
+
+    def test_unmatched_path_dependency_makes_the_scope_incomplete(self) -> None:
+        self.env.meta["packages"][2]["dependencies"] = [{"name": "stray", "path": f"{self.env.root}/vendor/stray", "kind": None}]
+        self.env.write_meta()
+        code, out, _ = self.env.run("crates/m1/src/lib.rs")
+        scope = out["candidate_scope"]
+        self.assertEqual((code, scope["complete"], scope["unresolved_dependency_edges"]), (1, False, ["m3 -> stray"]))
+        self.assertEqual(scope["unresolved_dependency_edge_count"], 1)
+
+    def test_unreadable_dependency_list_is_unresolved_not_silently_empty(self) -> None:
+        self.env.meta["packages"][1]["dependencies"] = None
+        self.env.write_meta()
+        _, out, _ = self.env.run("crates/m1/src/lib.rs")
+        self.assertFalse(out["candidate_scope"]["complete"])
+
+    def test_whole_workspace_scope_stays_complete_despite_an_unresolved_edge(self) -> None:
+        self.env.meta["packages"][2]["dependencies"] = [{"name": "stray", "path": f"{self.env.root}/vendor/stray", "kind": None}]
+        self.env.write_meta()
+        _, out, _ = self.env.run("Cargo.lock")
+        self.assertTrue(out["candidate_scope"]["complete"])
+
+    def test_registry_dependency_named_like_a_member_is_kept_as_an_edge(self) -> None:
+        self.env.meta["packages"][2]["dependencies"] = [{"name": "m1", "source": "registry+x", "kind": None}]
+        self.env.write_meta()
+        _, out, _ = self.env.run("crates/m1/src/lib.rs")
+        self.assertEqual(out["candidate_scope"]["packages"], ["m1", "m2", "m3"])
+        self.assertEqual(out["candidate_scope"]["name_matched_edge_count"], 1)
+
+
+class OwnershipTest(unittest.TestCase):
+    def test_root_package_owns_only_its_own_directories_and_targets(self) -> None:
+        env = Env(self, {"m1": []}, proc_macro=(), build_script=())
+        add_root_package(env)
+        env.write_meta()
+        owned = ["src/lib.rs", "tests/it.rs", "benches/b.rs", "examples/e.rs", "app/main.rs"]
+        code, out, _ = env.run(*owned)
+        self.assertEqual((code, {e["package"] for e in out["paths"]}), (0, {"rootp"}))
+        for other in ("README.md", "docs/x.md", "LICENSE", "scripts/ci.sh"):
+            with self.subTest(other):
+                code, out, _ = env.run(other)
+                entry = out["paths"][0]
+                self.assertEqual((code, entry["kind"], entry["package"], out["candidate_scope"]["complete"]),
+                                 (1, "workspace_file", None, False))
+
+    def test_member_below_the_root_package_still_owns_its_own_files(self) -> None:
+        env = Env(self, {"m1": []}, proc_macro=(), build_script=())
+        add_root_package(env)
+        env.write_meta()
+        _, out, _ = env.run("crates/m1/README.md")
+        self.assertEqual(out["paths"][0]["package"], "m1")
+
+    def test_tool_config_and_task_runner_files_widen(self) -> None:
+        env = Env(self, {"m1": []}, proc_macro=(), build_script=())
+        add_root_package(env)
+        env.write_meta()
+        for name in ("clippy.toml", ".clippy.toml", "rustfmt.toml", ".rustfmt.toml", "deny.toml", "Cross.toml", "Makefile", "justfile",
+                     "crates/m1/clippy.toml"):
+            with self.subTest(name):
+                code, out, _ = env.run(name)
+                self.assertEqual((code, out["candidate_scope"]["widening_reasons"], out["candidate_scope"]["whole_workspace"]),
+                                 (0, ["tool_config_or_task_runner_file"], True))
+
+    def test_crate_nested_in_a_member_but_not_a_member_is_unresolved(self) -> None:
+        env = Env(self, {"m1": [], "m2": []}, proc_macro=(), build_script=())
+        excluded = env.dir / "crates" / "m1" / "excluded"
+        (excluded / "src").mkdir(parents=True)
+        (excluded / "Cargo.toml").write_text("[package]\nname='x'\n", encoding="utf-8")
+        code, out, _ = env.run("crates/m1/excluded/src/lib.rs", "crates/m1/src/lib.rs")
+        first = out["paths"][0]
+        self.assertEqual((code, first["kind"], first["package"]), (1, "workspace_file", None))
+        self.assertEqual(out["paths"][1]["package"], "m1")
+        self.assertEqual(out["candidate_scope"]["unresolved_path_indexes"], [0])
+
+    def test_nested_non_member_found_from_the_package_list_without_a_checkout(self) -> None:
+        env = Env(self, {"m1": []}, proc_macro=(), build_script=())
+        env.meta["packages"].append({"name": "x", "id": "path+x", "source": None, "targets": [],
+                                     "manifest_path": f"{env.root}/crates/m1/vendored/Cargo.toml"})
+        env.write_meta()
+        code, out, _ = env.run("crates/m1/vendored/src/lib.rs")
+        self.assertEqual((code, out["paths"][0]["kind"]), (1, "workspace_file"))
+
+    def test_build_script_support_files(self) -> None:
+        env = Env(self, {"m1": []}, proc_macro=(), build_script=("m1",))
+        env.meta["packages"][0]["targets"][1]["src_path"] = f"{env.root}/crates/m1/build/main.rs"
+        env.write_meta()
+        _, out, _ = env.run("crates/m1/build/gen.rs")
+        self.assertEqual(out["candidate_scope"]["widening_reasons"], ["build_script_dir"])
+        _, out, _ = env.run("crates/m1/templates/t.txt")
+        self.assertEqual(out["candidate_scope"]["widening_reasons"], [])
+        self.assertIn("may_be_build_script_input", {f["fact"] for f in out["paths"][0]["facts"]})
+        _, out, _ = env.run("crates/m1/src/lib.rs")
+        self.assertNotIn("may_be_build_script_input", {f["fact"] for f in out["paths"][0]["facts"]})
+
+    def test_manifest_with_another_file_name_still_widens_by_manifest_path(self) -> None:
+        env = Env(self, {"m1": []}, proc_macro=(), build_script=())
+        env.meta["packages"][0]["manifest_path"] = f"{env.root}/crates/m1/Alt.toml"
+        env.write_meta()
+        _, out, _ = env.run("crates/m1/Alt.toml")
+        self.assertEqual(out["candidate_scope"]["widening_reasons"], ["manifest_or_feature_change"])
+
+
+class OutputFailureTest(unittest.TestCase):
+    def test_closed_stdout_exits_2_without_a_traceback(self) -> None:
+        env = Env(self)
+        p = subprocess.run(["sh", "-c", 'exec "$0" "$@" >&-', sys.executable, "-B", "-I", str(SCRIPT),
+                            "--metadata", str(env.dir / "meta.json"), "--changed", "crates/kv-core/src/lib.rs"],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 2)
+        self.assertNotIn("Traceback", p.stderr)
+
+    def test_a_failing_write_exits_2(self) -> None:
+        class Broken:
+            def write(self, _): raise OSError("broken pipe")
+            def flush(self): pass
+        env = Env(self)
+        saved = sys.stdout
+        sys.stdout = Broken()
+        try:
+            code = imp.main(["--metadata", str(env.dir / "meta.json"), "--changed", "crates/kv-core/src/lib.rs"])
+        finally:
+            sys.stdout = saved
+        self.assertEqual(code, 2)
 
 
 class UnresolvedTest(unittest.TestCase):
