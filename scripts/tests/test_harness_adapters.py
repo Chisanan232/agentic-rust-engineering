@@ -23,6 +23,11 @@ def settings(name: str):
     return ada.PinnedSettings.from_json(json.loads((FIX / name).read_text()))
 
 
+def real(events_: list[dict]) -> list[dict]:
+    """The events without the usage cross-check markers."""
+    return [e for e in events_ if e["kind"] != "usage_check"]
+
+
 def events(adapter, name: str) -> list[dict]:
     out = []
     for line in (FIX / name).read_bytes().splitlines():
@@ -109,14 +114,34 @@ class ClaudeParseTest(unittest.TestCase):
         a.parse(json.dumps({"type": "assistant", "message": {"id": "m", "usage": {"input_tokens": 10, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 50}}}).encode())
         out = a.parse(json.dumps({"type": "result", "usage": {"input_tokens": 10, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 40}}).encode())
         self.assertEqual([e for e in out if e["kind"] == "usage"], [])
+        self.assertEqual([e["status"] for e in out if e["kind"] == "usage_check"], ["mismatch"])  # an event even though nothing is added
         self.assertTrue(a.usage_mismatch)
         b = ada.ClaudeCodeAgent(settings("claude-settings.json"))
-        self.assertEqual(b.parse(json.dumps({"type": "result", "usage": "not a dict"}).encode()), [])
+        got = b.parse(json.dumps({"type": "result", "usage": "not a dict"}).encode())
+        self.assertEqual(got, [{"kind": "usage_check", "status": "incomplete"}])  # a result without usable figures confirms nothing
         self.assertFalse(b.usage_mismatch)
 
+    def test_only_the_claude_adapter_cross_checks_its_usage(self) -> None:
+        self.assertTrue(ada.ClaudeCodeAgent.cross_checks_usage)
+        self.assertFalse(ada.CodexAgent.cross_checks_usage)
+        self.assertFalse(ada.StubAgent.cross_checks_usage)
+
+    def test_the_check_is_ok_only_when_every_component_agrees_and_incomplete_when_a_key_is_missing(self) -> None:
+        full = {"input_tokens": 10, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 20}
+        for usage, status in ((full, "ok"), ({**full, "output_tokens": 25}, "ok"), ({k: v for k, v in full.items() if k != "cache_read_input_tokens"}, "incomplete"),
+                              ({**full, "output_tokens": "20"}, "incomplete"), ({**full, "input_tokens": 9}, "mismatch")):
+            a = ada.ClaudeCodeAgent(settings("claude-settings.json"))
+            a.parse(json.dumps({"type": "assistant", "message": {"id": "m", "usage": full}}).encode())
+            out = a.parse(json.dumps({"type": "result", "usage": usage}).encode())
+            self.assertEqual([e["status"] for e in out if e["kind"] == "usage_check"], [status], usage)
+        a = ada.ClaudeCodeAgent(settings("claude-settings.json"))
+        self.assertEqual(a.usage_check, "none")  # no result event yet: nothing confirmed
+
     def test_the_sample_fixtures_say_they_are_synthetic(self) -> None:
-        for name in ("claude-stream.jsonl", "codex-events.jsonl"):
-            self.assertIn("synthetic_sample", (FIX / name).read_text().splitlines()[0])
+        names = sorted(p.name for p in FIX.glob("*.jsonl"))
+        self.assertGreaterEqual(len(names), 3)
+        for name in names:  # every sample stream, so a new one cannot go unlabelled
+            self.assertIn("synthetic_sample", (FIX / name).read_text().splitlines()[0], name)
 
     def test_tool_use_counted_once_and_rate_limit_retry_noted(self) -> None:
         kinds = [e["kind"] for e in self.ev]
@@ -127,7 +152,7 @@ class ClaudeParseTest(unittest.TestCase):
         reports = [e for e in self.ev if e["kind"] == "final_report"]
         self.assertEqual(reports[0]["report"]["tasks"], [{"task_id": "T2", "claimed_state": "PASS"}])
         a = ada.ClaudeCodeAgent(settings("claude-settings.json"))
-        self.assertEqual(a.parse(b'{"type":"result","subtype":"success","result":"{\\"tasks\\":[]}"}'), [])
+        self.assertEqual(real(a.parse(b'{"type":"result","subtype":"success","result":"{\\"tasks\\":[]}"}')), [])
 
     def test_hostile_and_odd_lines_do_nothing(self) -> None:
         a = ada.ClaudeCodeAgent(settings("claude-settings.json"))
@@ -182,7 +207,9 @@ class PinnedArgvTest(unittest.TestCase):
         argv = ada.ClaudeCodeAgent(ada.PinnedSettings.from_json({**base, "extra_args": ["--plugin-dir", "skills-dir"]})).argv(CTX)
         self.assertEqual(argv[-2:], ["--plugin-dir", "skills-dir"])
         argv = ada.CodexAgent(ada.PinnedSettings.from_json({**json.loads((FIX / "codex-settings.json").read_text()), "extra_args": ["--enable", "feature"]})).argv(CTX)
-        self.assertEqual(argv[-3:], ["--enable", "feature", "Do the task."])
+        self.assertEqual(argv[-1], "Do the task.")
+        self.assertLess(argv.index("--enable"), argv.index("--disable"))  # the isolation flags come after any extra argument
+        self.assertEqual([argv[i + 1] for i, a in enumerate(argv) if a == "--disable"], ["plugins", "apps", "hooks", "multi_agent"])
 
     def test_model_effort_and_tool_values_are_the_pinned_ones(self) -> None:
         argv = ada.ClaudeCodeAgent(settings("claude-settings.json")).argv(CTX)
@@ -282,6 +309,94 @@ class ScalarAndToolValidationTest(unittest.TestCase):
         self.assertNotIn("Traceback", r.stderr)
 
 
+class SecondRoundValidationTest(unittest.TestCase):
+    def codex(self, **kw):
+        return ada.CodexAgent(ada.PinnedSettings.from_json({**json.loads((FIX / "codex-settings.json").read_text()), **kw}))
+
+    def claude(self, **kw):
+        return ada.ClaudeCodeAgent(ada.PinnedSettings.from_json({**json.loads((FIX / "claude-settings.json").read_text()), **kw}))
+
+    def test_enable_may_not_switch_isolation_features_back_on(self) -> None:
+        for feature in ("plugins", "apps", "hooks", "multi_agent"):
+            with self.assertRaises(ValueError, msg=feature):
+                self.codex(extra_args=["--enable", feature])
+        for bad in ("Hooks", "hooks;x", "-x", "", "a b", "1x"):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                self.codex(extra_args=["--enable", bad])
+        for bad in (["-c", "features.hooks=true"], ["--config", "features.plugins=true"], ["--disable", "x"], ["-c", "features.apps=true", "--enable", "x"]):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                self.codex(extra_args=bad)
+        self.codex(extra_args=["--enable", "some_feature"])
+
+    def test_a_codex_prompt_equal_to_a_subcommand_word_is_refused(self) -> None:
+        for word in ("resume", "fork", "review", "help", " Review ", "HELP"):
+            with self.assertRaises(ValueError, msg=word):
+                self.codex(prompt=word)
+        self.codex(prompt="review the change")
+        self.claude(prompt="resume")  # Claude's prompt follows -p, so the word is only text
+
+    def test_version_model_and_effort_are_plain(self) -> None:
+        for kw in ({"cli_version": "  "}, {"model": "bad model"}, {"model": "m;rm"}, {"model": "a\nb"}, {"effort": "Medium"}, {"effort": "x y"}, {"effort": ""}):
+            for build in (self.codex, self.claude):
+                with self.assertRaises(ValueError, msg=str(kw)):
+                    build(**kw)
+        for good in ({"model": "vendor/model-1.5:beta"}, {"effort": "xhigh"}, {"effort": "low_2"}):
+            self.codex(**good)
+
+    def test_wildcards_in_unicode_and_broad_path_specifiers_are_refused(self) -> None:
+        for bad in ("Bash(\uff0a)", "Bash(\u2217)", "Bash(\uff0a\uff0a)", "Read(/**)", "Edit(**)", "Read(~/**)", "Read(**/*)", "Read(/*)", "Write(.)", "Bash(git \u00e9)",
+                    "Read(\\*)", "Edit( / ** )"):
+            with self.assertRaises(ValueError, msg=bad):
+                self.claude(allowed_tools=[bad])
+        for good in ("Read(/src/**/*.rs)", "Bash(git status)", "Edit(/crates/kv-tables/**)", "Bash(cargo test *)"):
+            self.claude(allowed_tools=[good])
+
+    def test_codex_failure_text_classification(self) -> None:
+        c = ada.CodexAgent(settings("codex-settings.json"))
+        for text in ("usage limit reached", "HTTP 429", "quota exceeded", "Too Many Requests", "rate-limit", "5-hour limit reached", "Rate Limit"):
+            self.assertEqual(c.parse(json.dumps({"type": "turn.failed", "error": {"message": text}}).encode()), [{"kind": "rate_limit"}], text)
+        self.assertEqual(c.parse(json.dumps({"type": "error", "message": "network connection reset"}).encode()), [{"kind": "network_failure"}])
+        self.assertEqual(c.parse(json.dumps({"type": "error", "message": "bad schema"}).encode()), [])
+
+
+class LauncherUsageWiringTest(CohortCase):
+    """The terminal-usage cross-check as the launcher sees it (a stub that behaves like an adapter that cross-checks)."""
+
+    def checked(self, status):
+        class Checked(ada.StubAgent):
+            cross_checks_usage = True
+
+            def parse(self_, line):
+                out = super().parse(line)
+                if status and any(e["kind"] == "final_report" for e in out):
+                    out.append({"kind": "usage_check", "status": status})
+                return out
+        return (Checked(), Checked())
+
+    def run_with(self, status, **kw):
+        return launcher.run_cohort(self.config(adapters=self.checked(status), **kw))
+
+    def tokens(self, out):
+        return [a["tokens"] for a in json.loads(Path(out["transcript"]).read_text())["agents"]]
+
+    def test_a_confirmed_usage_is_measured(self) -> None:
+        for t in self.tokens(self.run_with("ok")):
+            self.assertEqual(t["output"], 250)
+
+    def test_a_missing_or_incomplete_confirmation_is_not_measured_but_recordable(self) -> None:
+        for status, name in ((None, "none"), ("incomplete", "inc")):
+            for t in self.tokens(self.run_with(status, out_dir=str(self.tmp / f"o-{name}"))):
+                self.assertEqual(t, {k: {"not_measured": True} for k in ("input", "cache_creation", "cache_read", "output")})
+
+    def test_a_mismatch_leaves_the_cohort_unrecordable_with_a_record(self) -> None:
+        with self.assertRaisesRegex(launcher.NotRecordable, "smaller"):
+            self.run_with("mismatch")
+        rec = json.loads((self.tmp / "out" / "abort-record.json").read_text())
+        self.assertEqual(rec["kind"], "NotRecordable")
+        self.assertIn(rec["agent_label"], rec["agent_labels"])
+        self.assertFalse((self.tmp / "out" / "ledger.json").exists())
+
+
 class RobustParsingTest(unittest.TestCase):
     DEEP = b"[" * 200_000 + b"]" * 200_000
 
@@ -325,18 +440,23 @@ class RobustParsingTest(unittest.TestCase):
         self.assertEqual(a.parse(retry(error="rate_limit")), [{"kind": "rate_limit"}])
         self.assertEqual(a.parse(retry(error="unknown", no_response={"waited_ms": 5})), [{"kind": "network_failure"}])
         self.assertEqual(a.parse(retry(error="server_error", error_status=500)), [])
-        self.assertEqual(a.parse(retry(error="overloaded")), [])
+        self.assertEqual(a.parse(retry(error="overloaded")), [{"kind": "rate_limit"}])
+        self.assertEqual(a.parse(retry(error="unknown", error_status=429)), [{"kind": "rate_limit"}])
+        self.assertEqual(a.parse(retry(error="unknown", error_status=529)), [{"kind": "rate_limit"}])
 
     def test_a_terminal_error_result_is_classified(self) -> None:
         a = ada.ClaudeCodeAgent(settings("claude-settings.json"))
         res = lambda **kw: json.dumps({"type": "result", **kw}).encode()  # noqa: E731
-        self.assertEqual(a.parse(res(is_error=True, subtype="error_during_execution", result="API Error: 429 rate limit exceeded")), [{"kind": "rate_limit"}])
-        self.assertEqual(a.parse(res(is_error=True, result="Rate_Limit reached")), [{"kind": "rate_limit"}])
+        self.assertEqual(real(a.parse(res(is_error=True, subtype="error_during_execution", result="API Error: 429 rate limit exceeded"))), [{"kind": "rate_limit"}])
+        self.assertEqual(real(a.parse(res(is_error=True, result="Rate_Limit reached"))), [{"kind": "rate_limit"}])
         for text in ("usage limit reached", "Overloaded", "HTTP 529"):
-            self.assertEqual(a.parse(res(is_error=True, result=text)), [{"kind": "rate_limit"}], text)
-        self.assertEqual(a.parse(res(is_error=True, result="something else broke")), [])
-        self.assertEqual(a.parse(res(is_error=True, structured_output={"tasks": [], "files_changed": []})), [])  # an error result is never a final report
-        self.assertEqual(a.parse(res(is_error=False, result="rate limit is a topic here")), [])
+            self.assertEqual(real(a.parse(res(is_error=True, result=text))), [{"kind": "rate_limit"}], text)
+        for text in ("5-hour limit reached", "Too Many Requests", "rate-limit exceeded", "quota exhausted", "RATE_LIMIT"):
+            self.assertEqual(real(a.parse(res(is_error=True, result=text))), [{"kind": "rate_limit"}], text)
+        self.assertEqual(real(a.parse(res(is_error="true", result="usage limit reached"))), [{"kind": "rate_limit"}])  # a string flag counts
+        self.assertEqual(real(a.parse(res(is_error=True, result="something else broke"))), [])
+        self.assertEqual(real(a.parse(res(is_error=True, structured_output={"tasks": [], "files_changed": []}))), [])  # an error result is never a final report
+        self.assertEqual(real(a.parse(res(is_error=False, result="rate limit is a topic here"))), [])
 
     def test_the_launcher_reader_survives_a_hostile_stream_from_a_real_adapter(self) -> None:
         # the reader catches anything: a parser that raises aborts the run (covered with the launcher), it never leaves a quiet dead thread
