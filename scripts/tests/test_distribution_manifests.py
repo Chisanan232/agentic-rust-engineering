@@ -99,5 +99,25 @@ class ManifestTests(unittest.TestCase):
                 self.assertNotIn("version", doc)
 
 
+class QuickstartTests(unittest.TestCase):
+    def test_quickstart_is_short_and_honest(self) -> None:
+        text = (REPO / "docs" / "quickstart.md").read_text(encoding="utf-8")
+        self.assertLessEqual(len(text.splitlines()), 80)
+        self.assertIn("NOT_RUN", text)
+        self.assertIn("2026-12-03", text)
+
+    def test_quickstart_commands_name_existing_files(self) -> None:
+        text = (REPO / "docs" / "quickstart.md").read_text(encoding="utf-8")
+        for rel in re.findall(r"python3 -B -I (\S+\.py)", text):
+            with self.subTest(rel=rel):
+                self.assertTrue((REPO / rel).is_file())
+
+    def test_quickstart_uses_the_manifest_plugin_name(self) -> None:
+        text = (REPO / "docs" / "quickstart.md").read_text(encoding="utf-8")
+        name = load(PLUGIN)["name"]
+        market = load(MARKET)["name"]
+        self.assertIn(f"{name}@{market}", text)
+
+
 if __name__ == "__main__":
     unittest.main()
