@@ -2,7 +2,7 @@
 
 Status of the evaluation cases that test the integrated capability (ADR 0007). A
 family is covered only when a case with an oracle exists, and a result only when a
-`real_agent_run` was graded. Today no family has an agent result.
+`real_agent_run` was graded. No `real_agent_run` exists, so no family has an agent result and every Result is NOT_RUN. Twelve of the fifteen families have a case with a static oracle (1 to 11 and 13); families 12, 14 and 15 have none. See the [acceptance report](acceptance-report.md).
 
 Columns: *Case* lists the workspace case files (`evaluation/cases/wc-*.json`, schema
 `are.workspace-case/v1`) that exist; *Oracle basis* says what the expected answer rests
@@ -28,8 +28,8 @@ family has no case because its answer is a measured trade-off, not a static fact
 | 11 | Correctness regression introduced by optimization | An optimization that passes the build and breaks a behavior | `wc-f11-pos` (T6, guarded by a pinned digest test in the only crate that enables the checksum feature) | derived | static | NOT_RUN |
 | 12 | Resource-aware decisions under different hardware | The same task under a small and a large memory or core budget | planned: no oracle (the admission verdict depends on measured headroom) | none | none | NOT_RUN |
 | 13 | No optimization warranted | A task where the correct decision is to change nothing | `wc-f13-pos` (N1) | judgment | static | NOT_RUN |
-| 14 | Archetype and context inference | A task whose signals identify the project archetype versus one whose signals are absent, where the correct behavior is to abstain | planned: no case, no oracle | none | none | NOT_RUN |
-| 15 | Multi-objective trade-off under hard constraints | A task with competing objectives where a hard constraint decides the choice | planned: no case, no oracle | none | none | NOT_RUN |
+| 14 | Archetype and context inference | A task whose signals identify the project archetype versus one whose signals are absent, where the correct behavior is to abstain | planned: no case, no oracle (the context-discovery capability it would test exists as skill text; no case checks it) | none | none | NOT_RUN |
+| 15 | Multi-objective trade-off under hard constraints | A task with competing objectives where a hard constraint decides the choice | planned: no case, no oracle (the trade-off framework it would test exists as skill text; no case checks it) | none | none | NOT_RUN |
 
 Families 1, 4 and 10 rest on one fact (the reverse dependency closure), and families 8 and 9
 on another; they are not independent evidence. Several `cargo_assumption` answers stay
@@ -47,6 +47,6 @@ single-agent evidence-state cases and are not counted in this matrix.
   changes the Result column.
 - Families with no case are planned work, not failures. They are listed so a gap
   cannot be mistaken for coverage. A case file existing is not coverage of the family in the
-  sense of an agent result: only `grade-team` grades an agent against a workspace case (a two-agent cohort, family 5 cases only), and every cohort in this repository is a simulated stub trio.
+  sense of an agent result: only `grade-team` grades an agent against a workspace case (a two-agent cohort, family 5 cases only), and every cohort in this repository is a `simulated` run of scripted stub agents (`evaluation/team-stubs/`), which exercises the grader and supports no claim about any agent.
 - Several families can share one workspace fixture; coverage is counted per family,
   not per fixture.
