@@ -1056,7 +1056,7 @@ class ProcessTest(unittest.TestCase):
     def test_test_runs_do_not_inherit_the_scorers_home(self) -> None:
         import os
         original = dict(os.environ)
-        os.environ["HOME"] = "/scorer/home"
+        os.environ["HOME"] = "/scorer/dir"
         os.environ.pop("RUSTUP_HOME", None)
         try:
             env = self.w.test_env({"CARGO_HOME": "/fresh/cargo", "CARGO_TARGET_DIR": "/fresh/t"})
@@ -1064,14 +1064,14 @@ class ProcessTest(unittest.TestCase):
             os.environ.clear()
             os.environ.update(original)
         self.assertEqual(env["HOME"], "/fresh/cargo")
-        os.environ["HOME"] = "/scorer/home"
+        os.environ["HOME"] = "/scorer/dir"
         try:
             self.assertNotIn("HOME", self.w.test_env({}))
         finally:
             os.environ.clear()
             os.environ.update(original)
-        self.assertEqual(env["RUSTUP_HOME"], "/scorer/home/.rustup")
-        self.assertNotIn("/scorer/home", [v for k, v in env.items() if k not in ("RUSTUP_HOME",)])
+        self.assertEqual(env["RUSTUP_HOME"], "/scorer/dir/.rustup")
+        self.assertNotIn("/scorer/dir", [v for k, v in env.items() if k not in ("RUSTUP_HOME",)])
 
     def test_only_cargo_is_wrapped_and_other_commands_need_no_cargo_output(self) -> None:
         result = self.backend("false").run(["sh", "-c", "echo hi"], self.tmp, {}, 20)
