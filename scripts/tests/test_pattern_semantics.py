@@ -227,6 +227,16 @@ SCENARIOS = {
         "baseline not named": ({"tool_ran": 1, "exit": 0, "breaking_reported": 0, "baseline_named": 0, "scope_covered": 1, "claim_is_full": 0}, "NOT_VERIFIED"),
         "feature set or target unknown": ({"tool_ran": 1, "exit": 0, "breaking_reported": 0, "baseline_named": 1, "scope_covered": 0, "claim_is_full": 0}, "NOT_VERIFIED"),
     },
+    "claim-msrv-only-from-a-build-with-that-toolchain": {
+        "locked build and tests passed on the named toolchain": ({"declared_matches": 1, "toolchain_matches": 1, "locked_flag": 1, "scope_covered": 1, "toolchain_run": 1, "run_passed": 1}, "PASS"),
+        "field declared but never built": ({"declared_matches": 1, "toolchain_matches": 0, "locked_flag": 0, "scope_covered": 0, "toolchain_run": 0, "run_passed": 0}, "NOT_RUN"),
+        "built with a newer toolchain": ({"declared_matches": 1, "toolchain_matches": 0, "locked_flag": 1, "scope_covered": 1, "toolchain_run": 1, "run_passed": 1}, "NOT_VERIFIED"),
+        "build failed on the named toolchain": ({"declared_matches": 1, "toolchain_matches": 1, "locked_flag": 1, "scope_covered": 1, "toolchain_run": 1, "run_passed": 0}, "FAIL"),
+        "failure without the locked set is not a refutation": ({"declared_matches": 1, "toolchain_matches": 1, "locked_flag": 0, "scope_covered": 1, "toolchain_run": 1, "run_passed": 0}, "NOT_VERIFIED"),
+        "passed without the locked set": ({"declared_matches": 1, "toolchain_matches": 1, "locked_flag": 0, "scope_covered": 1, "toolchain_run": 1, "run_passed": 1}, "NOT_VERIFIED"),
+        "default features only": ({"declared_matches": 1, "toolchain_matches": 1, "locked_flag": 1, "scope_covered": 0, "toolchain_run": 1, "run_passed": 1}, "NOT_VERIFIED"),
+        "claimed version differs from the field": ({"declared_matches": 0, "toolchain_matches": 1, "locked_flag": 1, "scope_covered": 1, "toolchain_run": 1, "run_passed": 1}, "NOT_VERIFIED"),
+    },
     "reuse-another-agents-result-only-when-identity-matches": {
         'every identity field matches, receipt passes, scope covered': ({'receipt_read': 1, 'receipt_pass': 1, 'source_same': 1, 'lock_same': 1, 'toolchain_same': 1, 'flags_comparable': 1, 'flags_same': 1, 'features_same': 1, 'packages_cover': 1, 'scope_covered': 1, 'run_kind_covers': 1, 'cache_provenance': 1}, 'PASS'),
         'receipt unreadable, malformed or hash not bound': ({'receipt_read': 0, 'receipt_pass': 1, 'source_same': 1, 'lock_same': 1, 'toolchain_same': 1, 'flags_comparable': 1, 'flags_same': 1, 'features_same': 1, 'packages_cover': 1, 'scope_covered': 1, 'run_kind_covers': 1, 'cache_provenance': 1}, 'NOT_VERIFIED'),
