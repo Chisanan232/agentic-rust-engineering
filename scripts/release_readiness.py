@@ -23,6 +23,16 @@ Usage: release_readiness.py [--root DIR] [--version X.Y.Z] [--json]
   --json     print the report as JSON instead of text
 Exit:  0 every gate PASS, 1 any other result, 2 usage or internal error.
 
+Limits: the tool trusts the checkout it runs in. It executes the repository's
+own Python checkers, so a checker replaced by a script that exits 0 yields PASS;
+the report prints each checker's sha256 so a reviewer can compare it. It is for
+the maintainer's own checkout; CI should run it from a trusted base ref, not from
+the change under review. The hygiene checker must exit 0 before any other
+checker is run. Text gates normalise Unicode (NFKC, format characters dropped)
+and refuse non-ASCII status cells, but they are conservative text checks, not a
+proof. The LICENSE gate compares the whole file's sha256 with the value
+embedded below, so a legitimate license edit must update that constant.
+
 What it does NOT prove: that the checkers are sufficient, that the license text
 is legally valid for the owner's purpose, that hosted CI passed, that real-agent
 evidence exists, or that publication is approved. Those need a person.
@@ -32,11 +42,13 @@ read the acceptance report verdict and its rows, and read each ADR status line.
 from __future__ import annotations
 
 import hashlib
+import datetime
 import json
 import os
 import re
 import subprocess
 import sys
+import unicodedata
 
 DEFAULT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_VERSION = "0.1.0"
@@ -54,23 +66,35 @@ CHECKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("policy", ("scripts/check_policy.py",)),
     ("evaluation-static", ("evaluation/runner/are_eval.py", "static")),
 )
-LICENSE_MARKERS = (
-    "Apache License",
-    "Version 2.0, January 2004",
-    "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION",
-    "END OF TERMS AND CONDITIONS",
-)
+# sha256 of the repository's Apache-2.0 LICENSE file as committed.
+LICENSE_SHA256 = "c95bae1d1ce0235ecccd3560b772ec1efb97f348a79f0fbe0a634f0c2ccefe2c"
 COMMUNITY_FILES = ("README.md", "SECURITY.md", "CONTRIBUTING.md", "CHANGELOG.md")
 ACCEPTANCE_REPORT = "docs/evaluation/acceptance-report.md"
 HISTORY_AUDIT = "docs/history-audit.md"
 ADR_DIR = "docs/adr"
 
+# ADR 0001..0010 must exist; the list is the minimum, extra ADRs are checked too.
+REQUIRED_ADRS = tuple(f"{n:04d}" for n in range(1, 11))
+ADR_NAME_RE = re.compile(r"(\d{4})-[a-z0-9][a-z0-9-]*\.md\Z")
+# Only these statuses pass. "provisional" is excluded on purpose: ADR 0002 says its facts are unverified.
+ADR_PASSING_STATUSES = ("accepted", "superseded")
+
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?\Z")
-# Any of these anywhere in an acceptance row, or in the verdict line, blocks.
-UNFINISHED_RE = re.compile(r"NOT_RUN|NOT_VERIFIED|DEFERRED|BLOCKED|PARTIAL|FAIL|UNKNOWN|TODO|planned", re.IGNORECASE)
+# Words that mean unfinished work. Used with word boundaries, on normalised text.
+UNFINISHED_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:NOT[ _-]?RUN|NOT[ _-]?VERIFIED|UNVERIFIED|DEFERRED|BLOCKED|PARTIAL|FAIL|FAILED|TBD|TODO|UNKNOWN)(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
+# Report prose may say "failure" or "fail-closed" about a verified behaviour, so the body scan omits FAIL.
+BODY_UNFINISHED_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:NOT[ _-]?RUN|NOT[ _-]?VERIFIED|UNVERIFIED|DEFERRED|BLOCKED|PARTIAL|TBD|TODO)(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
 NEGATED_READY_RE = re.compile(r"\bnot[ _-]+(?:release[ -]+)?ready\b|\bunready\b", re.IGNORECASE)
-READY_RE = re.compile(r"READY_FOR_RELEASE|\brelease[- ]ready\b", re.IGNORECASE)
-ADR_STATUS_RE = re.compile(r"Status:\s*(\S+)", re.IGNORECASE)
+READY_RE = re.compile(r"(?<![A-Za-z0-9_])READY_FOR_RELEASE(?![A-Za-z0-9_])")
+STATUS_PASS_RE = re.compile(r"PASS(?![A-Za-z0-9_])")
+FENCE_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})")
+COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 
 
 class EnvError(Exception):
@@ -80,38 +104,81 @@ class EnvError(Exception):
 def result(gate: str, status: str, detail: str) -> dict[str, str]:
     if status not in STATUSES:
         raise EnvError(f"unknown status {status}")
-    return {"gate": gate, "status": status, "detail": detail[:MAX_DETAIL]}
+    safe = re.sub(r"[^\x20-\x7e]", "?", detail)
+    return {"gate": gate, "status": status, "detail": safe[:MAX_DETAIL]}
 
 
-def read_text(root: str, rel: str) -> str | None:
-    """Return the file's text, or None if it is absent, a symlink or not a regular file."""
-    path = os.path.join(root, rel)
-    try:
-        info = os.lstat(path)
-    except FileNotFoundError:
+def normalize(text: str) -> str:
+    """NFKC-fold and drop format characters so fullwidth or zero-width tricks do not hide words."""
+    folded = unicodedata.normalize("NFKC", text)
+    return "".join(c for c in folded if unicodedata.category(c) != "Cf")
+
+
+def safe_path(root: str, rel: str) -> str | None:
+    """Join root and rel, or None if any component below root is a symlink or absent."""
+    current = root
+    for part in rel.split("/"):
+        current = os.path.join(current, part)
+        try:
+            if os.path.islink(current):
+                return None
+            os.lstat(current)
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise EnvError(f"cannot stat {rel}: {exc.strerror}") from exc
+    return current
+
+
+def read_bytes(root: str, rel: str) -> bytes | None:
+    """Return the file's bytes, or None if it is absent, behind a symlink or not a regular file."""
+    path = safe_path(root, rel)
+    if path is None or not os.path.isfile(path):
         return None
-    except OSError as exc:
-        raise EnvError(f"cannot stat {rel}: {exc.strerror}") from exc
-    if not os.path.isfile(path) or os.path.islink(path):
-        return None
-    if info.st_size > MAX_FILE_BYTES:
-        raise EnvError(f"{rel} exceeds {MAX_FILE_BYTES} bytes")
     try:
+        if os.path.getsize(path) > MAX_FILE_BYTES:
+            raise EnvError(f"{rel} exceeds {MAX_FILE_BYTES} bytes")
         with open(path, "rb") as handle:
-            return handle.read().decode("utf-8", "replace")
+            return handle.read()
     except OSError as exc:
         raise EnvError(f"cannot read {rel}: {exc.strerror}") from exc
 
 
+def read_text(root: str, rel: str) -> str | None:
+    data = read_bytes(root, rel)
+    return None if data is None else data.decode("utf-8", "replace")
+
+
+def unmark(line: str) -> str:
+    """Drop Markdown emphasis and code marks; underscores inside words (READY_FOR_RELEASE) stay."""
+    return re.sub(r"(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])", "", line.replace("*", "").replace("`", ""))
+
+
+def strip_fences(text: str) -> str:
+    """Remove fenced code blocks and HTML comments, keeping everything else."""
+    out: list[str] = []
+    fence = ""
+    for line in COMMENT_RE.sub("", text).splitlines():
+        match = FENCE_RE.match(line)
+        if fence:
+            if match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence):
+                fence = ""
+            continue
+        if match:
+            fence = match.group(1)
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
 def gate_license(root: str) -> dict[str, str]:
-    text = read_text(root, "LICENSE")
-    if text is None:
+    data = read_bytes(root, "LICENSE")
+    if data is None:
         return result("license", "FAIL", "LICENSE is missing")
-    missing = [m for m in LICENSE_MARKERS if m not in text]
-    if missing:
-        return result("license", "FAIL", f"LICENSE lacks {len(missing)} Apache-2.0 marker(s)")
-    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]
-    return result("license", "PASS", f"Apache-2.0 markers present (sha256 prefix {digest})")
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != LICENSE_SHA256:
+        return result("license", "FAIL", f"LICENSE sha256 {digest[:12]} differs from the expected Apache-2.0 text")
+    return result("license", "PASS", f"LICENSE sha256 matches {digest[:12]}")
 
 
 def gate_notice(root: str) -> dict[str, str]:
@@ -134,57 +201,92 @@ def gate_changelog(root: str, version: str) -> dict[str, str]:
     text = read_text(root, "CHANGELOG.md")
     if text is None:
         return result("changelog", "FAIL", "CHANGELOG.md is missing")
-    heading = re.compile(r"^##\s+\[?v?" + re.escape(version) + r"\]?(?:\s|$)", re.MULTILINE)
-    if not heading.search(text):
-        return result("changelog", "FAIL", f"no changelog entry for version {version}")
-    return result("changelog", "PASS", f"entry for {version} present")
+    visible = strip_fences(normalize(text))
+    heading = re.compile(r"^## \[" + re.escape(version) + r"\] - (\d{4}-\d{2}-\d{2})[ \t]*$", re.MULTILINE)
+    for match in heading.finditer(visible):
+        try:
+            datetime.date.fromisoformat(match.group(1))
+        except ValueError:
+            continue
+        return result("changelog", "PASS", f"dated entry for {version} present")
+    return result("changelog", "FAIL", f"no dated entry '## [{version}] - YYYY-MM-DD' outside code and comments")
 
 
 def gate_checker(root: str, name: str, argv: tuple[str, ...]) -> dict[str, str]:
     gate = f"checker-{name}"
-    script = os.path.join(root, argv[0])
-    if read_text(root, argv[0]) is None:
+    data = read_bytes(root, argv[0])
+    if data is None:
         return result(gate, "FAIL", f"{argv[0]} is missing")
+    fingerprint = hashlib.sha256(data).hexdigest()
+    script = os.path.join(root, argv[0])
     env = {"PATH": os.environ.get("PATH", "")}
     try:
+        # Output is discarded, so it is bounded and can never reach the report.
         proc = subprocess.run(
             [sys.executable, "-B", "-I", script, *argv[1:]],
-            cwd=root, env=env, capture_output=True, check=False,
-            stdin=subprocess.DEVNULL, timeout=CHECKER_TIMEOUT_SECONDS, shell=False,
+            cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, check=False, timeout=CHECKER_TIMEOUT_SECONDS, shell=False,
         )
     except subprocess.TimeoutExpired:
-        return result(gate, "FAIL", f"exceeded {CHECKER_TIMEOUT_SECONDS}s")
+        return result(gate, "FAIL", f"exceeded {CHECKER_TIMEOUT_SECONDS}s; sha256 {fingerprint}")
     except OSError as exc:
         return result(gate, "NOT_RUN", f"could not start: {exc.strerror}")
     if proc.returncode == 0:
-        return result(gate, "PASS", "exit 0")
+        return result(gate, "PASS", f"exit 0; sha256 {fingerprint}")
     if proc.returncode == 1:
-        return result(gate, "FAIL", "exit 1 (findings)")
-    return result(gate, "NOT_RUN", f"exit {proc.returncode} (usage or environment error)")
+        return result(gate, "FAIL", f"exit 1 (findings); sha256 {fingerprint}")
+    return result(gate, "NOT_RUN", f"exit {proc.returncode} (usage or environment error); sha256 {fingerprint}")
+
+
+def table_cells(line: str) -> list[str]:
+    return [c.strip() for c in line.strip().strip("|").split("|")]
 
 
 def gate_acceptance_report(root: str) -> dict[str, str]:
     gate = "acceptance-report"
-    text = read_text(root, ACCEPTANCE_REPORT)
-    if text is None:
+    raw = read_text(root, ACCEPTANCE_REPORT)
+    if raw is None:
         return result(gate, "FAIL", f"{ACCEPTANCE_REPORT} is missing")
-    verdict = next((ln for ln in text.splitlines() if ln.lstrip().lower().startswith("verdict:")), None)
+    body = strip_fences(normalize(raw))
+    lines = body.splitlines()
+    verdict = next((ln for ln in (unmark(l).strip() for l in lines) if ln.lower().startswith("verdict:")), None)
     if verdict is None:
         return result(gate, "FAIL", "no verdict line")
-    rows = []
-    for ln in text.splitlines():
-        cells = [c.strip() for c in ln.strip().strip("|").split("|")]
-        if ln.lstrip().startswith("|") and len(cells) >= 3 and cells[0].isdigit():
-            rows.append(cells)
+    if not verdict.isascii():
+        return result(gate, "BLOCKED", "the verdict line contains non-ASCII text")
     if NEGATED_READY_RE.search(verdict) or UNFINISHED_RE.search(verdict):
         return result(gate, "BLOCKED", "the verdict line does not claim release readiness")
     if not READY_RE.search(verdict):
         return result(gate, "BLOCKED", "the verdict line does not state READY_FOR_RELEASE")
-    if not rows:
+    # Every table row under the checklist heading counts, whatever its id looks like.
+    start = next((i for i, l in enumerate(lines) if re.match(r"#+\s+.*checklist", l, re.IGNORECASE)), None)
+    if start is None:
+        return result(gate, "BLOCKED", "no checklist heading")
+    table: list[str] = []
+    for l in lines[start + 1:]:
+        if l.lstrip().startswith("#"):
+            break
+        if l.lstrip().startswith("|"):
+            table.append(l)
+    table = [l for l in table if not re.fullmatch(r"[\s|:-]+", l)]
+    if len(table) < 2:
         return result(gate, "BLOCKED", "no checklist rows to verify the verdict against")
-    unfinished = [r[0] for r in rows if UNFINISHED_RE.search(" | ".join(r)) or not r[2].upper().startswith("PASS")]
-    if unfinished:
-        return result(gate, "BLOCKED", f"{len(unfinished)} of {len(rows)} rows are not fully verified")
+    header = [c.lower() for c in table_cells(table[0])]
+    if "status" not in header:
+        return result(gate, "BLOCKED", "checklist has no Status column")
+    column = header.index("status")
+    rows = [table_cells(l) for l in table[1:]]
+    bad = 0
+    for cells in rows:
+        ident = cells[0] if cells else ""
+        status = cells[column] if len(cells) > column else ""
+        if not (ident.isascii() and ident.isdigit() and status.isascii() and STATUS_PASS_RE.match(status)
+                and not UNFINISHED_RE.search(status)):
+            bad += 1
+    if bad:
+        return result(gate, "BLOCKED", f"{bad} of {len(rows)} checklist rows are not fully verified")
+    if BODY_UNFINISHED_RE.search(body):
+        return result(gate, "BLOCKED", "the report text still names unfinished work")
     return result(gate, "PASS", f"verdict ready and all {len(rows)} rows verified")
 
 
@@ -194,35 +296,51 @@ def gate_history_audit(root: str) -> dict[str, str]:
     return result("history-audit", "PASS", "history audit record present")
 
 
+def adr_status(text: str) -> str | None:
+    for line in normalize(text).splitlines()[:12]:
+        match = re.match(r"\s*Status\s*:\s*([A-Za-z]+)", unmark(line), re.IGNORECASE)
+        if match:
+            return match.group(1).lower()
+    return None
+
+
 def gate_adrs(root: str) -> dict[str, str]:
-    directory = os.path.join(root, ADR_DIR)
+    directory = safe_path(root, ADR_DIR)
+    if directory is None or not os.path.isdir(directory):
+        return result("adrs", "FAIL", f"{ADR_DIR} is missing or not a plain directory")
     try:
-        names = sorted(n for n in os.listdir(directory) if n.endswith(".md"))
-    except FileNotFoundError:
-        return result("adrs", "FAIL", f"{ADR_DIR} is missing")
+        names = sorted(os.listdir(directory))
     except OSError as exc:
         raise EnvError(f"cannot list {ADR_DIR}: {exc.strerror}") from exc
-    if not names:
-        return result("adrs", "FAIL", "no ADR files")
-    drafts: list[str] = []
-    unstated: list[str] = []
-    for name in names:
-        text = read_text(root, f"{ADR_DIR}/{name}") or ""
-        match = ADR_STATUS_RE.search("\n".join(text.splitlines()[:12]))
-        if match is None:
-            unstated.append(name)
-        elif match.group(1).strip().lower().rstrip(".;,:") == "draft":
-            drafts.append(name.split("-", 1)[0])
-    if unstated:
-        return result("adrs", "FAIL", f"{len(unstated)} ADR(s) without a status line")
-    if drafts:
-        return result("adrs", "BLOCKED", "draft ADR(s): " + ", ".join(drafts))
-    return result("adrs", "PASS", f"{len(names)} ADRs, none draft")
+    adrs = [n for n in names if n.endswith(".md")]
+    bad_names = [n for n in adrs if not ADR_NAME_RE.fullmatch(n)]
+    if bad_names:
+        return result("adrs", "FAIL", f"{len(bad_names)} ADR file name(s) do not match NNNN-name.md")
+    numbers = {n[:4] for n in adrs}
+    missing = [n for n in REQUIRED_ADRS if n not in numbers]
+    if missing:
+        return result("adrs", "FAIL", "required ADR(s) missing: " + ", ".join(missing))
+    not_passing: list[str] = []
+    for name in adrs:
+        status = adr_status(read_text(root, f"{ADR_DIR}/{name}") or "")
+        if status not in ADR_PASSING_STATUSES:
+            not_passing.append(f"{name[:4]}={status or 'missing'}")
+    if not_passing:
+        return result("adrs", "BLOCKED", "ADR status not accepted: " + ", ".join(not_passing))
+    return result("adrs", "PASS", f"{len(adrs)} ADRs, all accepted or superseded")
 
 
 def evaluate(root: str, version: str) -> list[dict[str, str]]:
     gates = [gate_license(root), gate_notice(root), gate_community_files(root), gate_changelog(root, version)]
-    gates.extend(gate_checker(root, name, argv) for name, argv in CHECKERS)
+    hygiene_ok = True
+    for name, argv in CHECKERS:
+        if name != "hygiene" and not hygiene_ok:
+            gates.append(result(f"checker-{name}", "NOT_RUN", "skipped: the hygiene checker did not pass"))
+            continue
+        gate = gate_checker(root, name, argv)
+        if name == "hygiene":
+            hygiene_ok = gate["status"] == "PASS"
+        gates.append(gate)
     gates.extend((gate_acceptance_report(root), gate_history_audit(root), gate_adrs(root)))
     return gates
 
@@ -269,6 +387,9 @@ def main(argv: list[str]) -> int:
         gates = evaluate(root, version)
     except EnvError as exc:
         print(f"release_readiness: {exc}", file=sys.stderr)
+        return 2
+    except Exception:  # noqa: BLE001 - an internal failure must never read as a report
+        print("release_readiness: internal error", file=sys.stderr)
         return 2
     if as_json:
         print(json.dumps({"format_version": 1, "version": version, "gates": gates, "overall": overall(gates)}, indent=2))
