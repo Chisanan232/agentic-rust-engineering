@@ -385,7 +385,7 @@ def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-# --- inputs of the frozen checklist and the scorer (formats of checklist.py and score_cohort.py) -----------------------
+# --- inputs of the frozen checklist and the scorer (formats of checklist_2.py, which reads the same inputs as checklist.py, and score_cohort.py) -----------------------
 
 ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,100}\Z")
 CONFIG_KEYS = ("tools", "skills", "mcp_servers", "instruction_files")
@@ -577,7 +577,7 @@ def changed_outside(before: dict, after: dict) -> dict:
 
 def access_log_doc(run_dir: str, toolchain_roots: list[str], rows: list[dict], covered: list[str], collected: bool,
                    diffs: list[dict] | None = None, wrappers: list[dict | None] | None = None) -> dict:
-    """The checklist's `--access-log` JSON (checklist-1 requires every access to carry the label of an agent of the cohort).
+    """The checklist's `--access-log` JSON (checklist-1 and checklist-2 require every access to carry the label of an agent of the cohort).
 
     `collected` is the claim that a file-access collector ran for the whole run; with False the checklist reports the
     isolation check as not checkable. `covered` names the agents the collector saw. A row that cannot be represented becomes an

@@ -110,9 +110,11 @@ forgery; it does not stop an agent that deliberately rewrites both logs. The enf
 into the ledger header's host class (`+pins-<hash>`) because the records have no field for them; a schema field is the recommended fix.
 The launcher also checks that the checklist script is the frozen one by SHA-256 and cross-checks its verdict against its exit status.
 
-## Known conflict (open decision)
+## Cap stops
 
-A process the harness stopped is recorded with its real exit status and no final report. `are_eval.py` and the checklist both read a
-non-zero exit without a report as an abnormal exit, so a cohort stopped at a cap grades `INVALID`, which contradicts ADR 0009
-sections 3 and 5. The fix is a rule change in the runner and the checklist, keyed on `stop_started_by_harness` with a `token_cap` or
-`time_cap` exit reason; the launcher does not record a zero it did not observe.
+A process the harness stopped is recorded with its real exit status (negative: a signal) and no final report; the launcher does not record
+a zero it did not observe. checklist-1 read that as an abnormal exit, which contradicted ADR 0009 sections 3 and 5 (a cap stop is a valid
+run). checklist-2 (`checklist_2.py`) exempts an agent only when its exit reason is `token_cap` or `time_cap`, the ledger holds the
+matching `stop_started_by_harness` event and its single `agent_exit` has a negative exit code; `are_eval.py grade-team` applies the same
+rule to the verdict it requires, and scores the agent's unreported tasks as not completed. The launcher pins the checklist-2 SHA-256 and
+refuses checklist-1. See `docs/evaluation/protocol.md` for the rule in full.

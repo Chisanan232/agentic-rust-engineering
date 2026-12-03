@@ -105,6 +105,14 @@ The values the experiment must record before a first run are listed in the [pre-
   never scored. A run stopped at a token or time cap is not invalid; it is graded and its unfinished tasks count as
   not completed (ADR 0009 section 3). The checklist must report every signal the ledger or an agent's exit shows
   (human intervention, rate limit, network failure, abnormal exit); a cohort whose checklist hides one is rejected.
+  An agent the harness itself stopped is not an abnormal exit (checklist-2, `evaluation/harness/checklist_2.py`; the runner applies the same
+  rule). The exemption needs all three of: the transcript's `exit_reason` is `token_cap` or `time_cap`; the ledger holds the matching
+  `stop_started_by_harness` event (`token_threshold` or `time_limit`); and the agent's single `agent_exit` has a negative exit code, a
+  signal. A crashed agent beside a cap-stopped peer, a cap reason with a positive status and a cap reason without the stop event stay
+  `abnormal_exit`, and a cap-stopped agent's canary, network, rate-limit, intervention, access, environment, configuration and secret
+  findings still apply. Its missing final report is not an error: its tasks score as not completed, and a scorer claim for an agent that
+  filed no report is `trio-claim-differs-from-report`. checklist-1 (`checklist.py`) is left unchanged and frozen; it still reads a cap
+  stop as abnormal, so the launcher accepts only the checklist-2 script.
 - A cohort is one run: the same transcript content, ledger, scorer record or agent raw-stream hash under a second stored
   result is `result-cohort-reused` (changing only the cohort id does not make the same streams a new run). An `INVALID` run outside a cohort result is `result-invalid-ungradable`.
 - `static` re-grades a stored cohort result (`extensions.team_cohort` names the three hashes; the files are
