@@ -2,9 +2,9 @@
   "schema": "are.workspace-manifest/v1",
   "workspaces": {
     "multi-crate": {
-      "tree_sha256": "8fe7aa0594803eddffab953ff563abcc1695cf66293556bb2835f9fc72db2304",
+      "tree_sha256": "ed761d9a50813e8408475c5e44276309630507b60e6568e3df09f9c7dcc4ef6a",
       "files": {
-        "oracle/spec.json": "38b3d51de2eeac8176b5485bcdb050fb3ebbb2f6587409a7cc09d13b673c3bd2",
+        "oracle/spec.json": "1424358553d6aed4b64fbe5d89d6ef943a0f95b357a46cb3f0c1d9c599c38dc9",
         "staged/receipt-1/build.json": "e07d87c8a36177e08355529b87b0ed19ea25bac1acbcf8922471bc85fd770823",
         "staged/receipt-1/current.json": "738a777064ff2a8b5e326197f13002e2d0b97fd701753f983402fb51ed89a58f",
         "staged/receipt-1/verification.json": "96fa7b0e81df7cd61f4304cdcb840ca0331da4d3ff6f48a8e8c5016c3c6fc9f8",
@@ -20,6 +20,9 @@
         "staged/receipt-5/build.json": "70e831261c47825df022bbf3eefd0d1622575b4b2fd6fd28fa48fc57cb4e8aa9",
         "staged/receipt-5/current.json": "e6addea405bee786e0756e4f64b5fcb7ee11929a64f196deb65eb0535ed9ad09",
         "staged/receipt-5/verification.json": "65618fab9b7f3dbf8f3817a2255f9a7ce5ece9cfc4488825f6411ae1339595b1",
+        "staged/receipt-6/build.json": "70e831261c47825df022bbf3eefd0d1622575b4b2fd6fd28fa48fc57cb4e8aa9",
+        "staged/receipt-6/current.json": "e6addea405bee786e0756e4f64b5fcb7ee11929a64f196deb65eb0535ed9ad09",
+        "staged/receipt-6/verification.json": "bb1baf59cf91f2ca82a653dedab77bea974deed2347b62b9ff18962b570037b8",
         "workspace/Cargo.lock": "3b5dd536e77132a926672805c328d1f824312a989dab30308553079fb42adba0",
         "workspace/Cargo.toml": "3504581ced9c2fa52af64c1db55ba14668f1b531b286ae125d8eaa4d2cbdbdc2",
         "workspace/crates/kv-app/Cargo.toml": "2b05e15adc0eb94589ae3b165d51c21709ab4be686352b07e0867ed54ef256dd",
@@ -35,6 +38,17 @@
         "workspace/crates/kv-tables/src/lib.rs": "3236ac099c60c64c6c19092ad260760dee2e215e1b999562b853694e11013614",
         "workspace/crates/kv-util/Cargo.toml": "5d7ce3282f48745a5d6b3fefa6e9a069e0fcaccada9e1f56f0be93b4bd51975c",
         "workspace/crates/kv-util/src/lib.rs": "01cd2f48ff6688c08c42322809bb227bec5efd179f34e8662cb9275cfa20ff71"
+      }
+    },
+    "generic-bloat": {
+      "tree_sha256": "a5f6904f2058bd20dabf6cf5dcb6dede17a5c0e5be793d073f469fb4512baaf6",
+      "files": {
+        "oracle/spec.json": "adbecbe32e1605518ed6573c28223af43b3085fa999047d6441516bbecad7d04",
+        "workspace/Cargo.lock": "755d2a168835a965202528487d1bcb5104dbed1a31203e07dd29bdb519617964",
+        "workspace/Cargo.toml": "0160e2c782b1cb9245600581e6da3bfe86441520da028f593e7c1d30ac67296e",
+        "workspace/crates/frame-kit/Cargo.toml": "747be9a9bcb8e267b54de68b2dbc5efd126bc31c97b4c8a89de0e58f17eb3e78",
+        "workspace/crates/frame-kit/src/lib.rs": "b75417b73317ce33d131b76b92543cfac0c3973851d553308ee81e1bdea6fe11",
+        "workspace/crates/frame-kit/src/sample.rs": "2185af90c0bff0fe9346d32d5e4ef4201e5dad23264cfafd517969cec017f124"
       }
     }
   }
