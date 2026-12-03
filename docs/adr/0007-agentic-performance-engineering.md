@@ -1,6 +1,6 @@
 # ADR 0007: Agentic Performance Engineering, capability boundaries and entrypoints
 
-Status: accepted as the architecture for the performance and collaboration milestones (M2 to M4 of the release plan). Owners named below are planned, not shipped, unless stated. Amends ADR 0001 and ADR 0006 (see "Amendments").
+Status: accepted as the architecture for the performance and collaboration milestones (M2 to M4 of the release plan). ADR 0008 fixes the form of the discovery, performance, adaptive-verification and trade-off capabilities; where this table says planned for those, ADR 0008 governs. Owners named below are planned, not shipped, unless stated. Amends ADR 0001 and ADR 0006 (see "Amendments").
 
 ## Context
 
