@@ -96,8 +96,15 @@ receipt is never reported as that result.
 Nothing here needs a script. Run `cargo metadata`, the changed-path listing and
 the repository's own commands by hand, apply section 2, and write the receipt
 as JSON. Do not parse CI configuration to infer a plan; read it and run what it
-defines. Optional scripts for impact selection and receipt creation are planned
-and not built.
+defines. The optional `scripts/test_receipt.py` writes the receipt from an exit status
+and saved output, and reports ERROR for output it cannot read; an optional
+script for impact selection is planned and not built.
+That receipt tool reads a log that is produced partly by the code under test: a
+test or build script that prints a well-formed result line and exits 0 can forge a
+PASS, so a PASS is evidence about the output, not proof the tests ran. Capture the
+output with `2>&1`, because cargo prints the `Running` and `Doc-tests` headers to
+stderr and a log of several blocks without them is rejected. Its
+`invocation.tool` is the runner name, not a command line.
 
 ## References
 

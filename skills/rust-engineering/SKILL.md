@@ -94,6 +94,9 @@ receipt. Without it, apply the cross-agent evidence pattern by hand.
 `scripts/compare_benchmarks.py` compares two benchmark records by sample range
 (IMPROVED, REGRESSED, INCONCLUSIVE or INCOMPARABLE); see the trade-offs reference.
 
+`scripts/test_receipt.py` turns a test exit status and saved output into a
+verification receipt and fails closed to ERROR on output it cannot read.
+
 ## Without optional tools
 
 Nothing here needs a script. Run the commands yourself, read their output and
