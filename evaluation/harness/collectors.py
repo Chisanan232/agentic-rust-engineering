@@ -51,6 +51,7 @@ MAX_ACCESS_ROWS = 100_000
 MAX_PATH_CHARS = 4096
 MAX_NUMBER = 1e15
 MAX_DEPTH = 100
+MAX_LOAD_AVERAGE = 100_000  # run-ledger.v1 header bound
 
 TOKEN_RE = re.compile(r"[a-z0-9]{6,32}\Z")
 IDENT_RE = re.compile(r"[A-Za-z0-9._+-]{1,100}\Z")
@@ -88,7 +89,7 @@ def _json_records(text: str, collector: str) -> tuple[list[dict] | None, int, bo
         head = json.loads(lines[0]) if lines else None
     except (ValueError, RecursionError):
         head = None
-    if not isinstance(head, dict) or head.get("collector") != collector or head.get("version") != 1:
+    if not isinstance(head, dict) or head.get("collector") != collector or type(head.get("version")) is not int or head["version"] != 1:
         return None, 0, False
     records, skipped = [], 0
     for line in lines[1:]:
@@ -147,10 +148,13 @@ def aggregate_peak_rss(parsed: dict, root_pids: set[int]) -> tuple[int, int | No
     measurement. A 1 second sampling interval can miss a short peak.
     """
     ticks: dict[int, list[tuple[int, int, int]]] = {}
+    duplicate = False
     for ts, pid, ppid, rss, _ in parsed["rows"]:
-        ticks.setdefault(ts, []).append((pid, ppid, rss))
+        tick = ticks.setdefault(ts, [])
+        duplicate = duplicate or any(p == pid for p, _, _ in tick)  # two rows for one pid in one tick: which one counts is unknown
+        tick.append((pid, ppid, rss))
     ordered = sorted(ticks.items())
-    cut = parsed.get("skipped", 0) > 0 or parsed.get("truncated", False) or len(ordered) > MAX_SAMPLES
+    cut = duplicate or parsed.get("skipped", 0) > 0 or parsed.get("truncated", False) or len(ordered) > MAX_SAMPLES
     peak: int | None = None
     seen_ticks = 0
     for _, procs in ordered[:MAX_SAMPLES]:
@@ -183,13 +187,14 @@ def shim_summary(text: str | None) -> dict:
     absent = {"build_cpu_seconds": dict(NOT_MEASURED), "lock_events": dict(NOT_MEASURED), "lock_wait_seconds": dict(NOT_MEASURED), "invocations": dict(NOT_MEASURED)}
     if records is None:
         return {**absent, "skipped": 0, "truncated": False}
-    cpu, count, events, waited, lock_ok = 0.0, 0, 0, 0.0, True
+    cpu, count, events, waited, lock_ok, nested = 0.0, 0, 0, 0.0, True, 0
     for rec in records:
         user, system, depth = _number(rec.get("user_seconds")), _number(rec.get("system_seconds")), rec.get("depth")
         if user is None or system is None or type(depth) is not int or depth < 0:
             skipped += 1
             continue
         if depth > 0:  # a nested cargo run: its CPU is already inside the outer invocation's wait4
+            nested += 1
             continue
         cpu, count = cpu + user + system, count + 1
         ev, wait = rec.get("lock_events"), _number(rec.get("lock_wait_seconds"))
@@ -197,8 +202,8 @@ def shim_summary(text: str | None) -> dict:
             events, waited = events + ev, waited + wait
         else:
             lock_ok = False
-    if skipped or truncated:
-        return {**absent, "skipped": skipped, "truncated": truncated}
+    if skipped or truncated or (count == 0 and nested):
+        return {**absent, "skipped": skipped, "truncated": truncated}  # a log of nested runs only has no outermost run to take CPU from
     return {"build_cpu_seconds": measure(round(cpu, 3)), "invocations": count, "skipped": 0, "truncated": False,
             "lock_events": events if lock_ok else dict(NOT_MEASURED),
             "lock_wait_seconds": measure(round(waited, 3)) if lock_ok else dict(NOT_MEASURED)}
@@ -241,7 +246,8 @@ def walk_disk(roots: list[str], max_files: int = MAX_FILES, _stat: Callable | No
     for root in roots:
         stack = [root]
         try:
-            os.lstat(root)
+            if stat.S_ISLNK(os.lstat(root).st_mode):  # a symlinked root would be listed through its target: refused, not followed
+                return {"disk_bytes": dict(NOT_MEASURED), "files": files, "truncated": truncated, "unreadable": unreadable + 1}
         except OSError:
             return {"disk_bytes": dict(NOT_MEASURED), "files": files, "truncated": truncated, "unreadable": unreadable + 1}
         while stack and not truncated:
@@ -332,7 +338,7 @@ def _check_payload(kind: str, f: dict) -> None:
     if kind == "checklist_result":
         reasons = f["reasons"]
         ok = (isinstance(f["checklist_version"], str) and IDENT_RE.match(f["checklist_version"]) and f["result"] in ("harness_valid", "harness_invalid")
-              and isinstance(reasons, list) and len(set(reasons)) == len(reasons) and all(r in CHECKLIST_REASONS for r in reasons)
+              and isinstance(reasons, list) and all(isinstance(r, str) and r in CHECKLIST_REASONS for r in reasons) and len(set(reasons)) == len(reasons)
               and (f["result"] == "harness_invalid") == bool(reasons))
         if not ok:
             raise LedgerError("checklist_result payload")
@@ -345,7 +351,7 @@ class Ledger:
                  clock: Callable[[], dt.datetime]) -> None:
         if not IDENT_RE.match(case_id) or not TOKEN_RE.match(cohort_id) or not IDENT_RE.match(host_machine_class):
             raise LedgerError("identifier")
-        if cache_state not in CACHE_STATES or _number(load_average) is None:
+        if cache_state not in CACHE_STATES or _number(load_average) is None or load_average > MAX_LOAD_AVERAGE:
             raise LedgerError("header")
         self._clock = clock
         self._last = ""
@@ -363,6 +369,7 @@ class Ledger:
         if label is not None and not (isinstance(label, str) and TOKEN_RE.match(label)):
             raise LedgerError("agent_label")
         _check_payload(kind, fields)
+        fields = {k: (list(v) if isinstance(v, list) else dict(v) if isinstance(v, dict) else v) for k, v in fields.items()}  # no caller-owned reference is stored
         at = max(utc_text(self._clock()), self._last)
         self._last = at
         self.doc["events"].append({"at": at, "type": kind, **fields})
@@ -407,7 +414,10 @@ def access_paths(text: str | None, collector: str, agent_label: str) -> dict | N
         return None
     rows: list[dict] = []
     incomplete = bool(skipped or truncated)
+    where = "cwd" if collector == "cargo-shim" else "paths"  # the field that says where an invocation ran or what it touched
     for rec in records:
+        if where not in rec:
+            incomplete = True  # an invocation that records nothing about where it ran leaves a gap, not a clean row
         values = [rec["cwd"]] if "cwd" in rec else []
         if "paths" in rec:
             values += rec["paths"] if isinstance(rec["paths"], list) else [rec["paths"]]
@@ -444,6 +454,8 @@ def _hash_regular(name: str, st: os.stat_result, limit: int, dir_fd: int | None 
         fst = os.fstat(fd)
         if not stat.S_ISREG(fst.st_mode) or (fst.st_ino, fst.st_dev) != (st.st_ino, st.st_dev):
             return None
+        if (fst.st_size, fst.st_ctime_ns) != (st.st_size, st.st_ctime_ns):
+            return None  # changed between the listing and the open
         h, read = hashlib.sha256(), 0
         while True:
             chunk = os.read(fd, 65536)
@@ -564,28 +576,40 @@ def changed_outside(before: dict, after: dict) -> dict:
 
 
 def access_log_doc(run_dir: str, toolchain_roots: list[str], rows: list[dict], covered: list[str], collected: bool,
-                   diffs: list[dict] | None = None) -> dict:
-    """The checklist's `--access-log` JSON.
+                   diffs: list[dict] | None = None, wrappers: list[dict | None] | None = None) -> dict:
+    """The checklist's `--access-log` JSON (checklist-1 requires every access to carry the label of an agent of the cohort).
 
     `collected` is the claim that a file-access collector ran for the whole run; with False the checklist reports the
     isolation check as not checkable. `covered` names the agents the collector saw. A row that cannot be represented becomes an
-    explicit violation row, never a dropped one. Each directory diff in `diffs` adds a row for every changed path
-    (`unattributed`: a diff cannot say which agent wrote), and an incomplete diff, or more rows than the cap, forces
-    `collected` false, because "not known" must never read as "clean".
+    explicit violation row, never a dropped one. A directory diff cannot say which agent wrote, so each changed path becomes a row
+    for every covered agent (conservative). `wrappers` are `access_paths()` results: their rows are added, and an absent or
+    incomplete one, an incomplete diff, no agent to attribute to, or more rows than the cap forces `collected` false, because
+    "not known" must never read as "clean".
     """
     if not (valid_path(run_dir) and all(valid_path(r) for r in toolchain_roots)):
         raise ValueError("access log roots must be absolute paths")
     if not all(isinstance(a, str) and TOKEN_RE.match(a) for a in covered):
         raise ValueError("covered agents")
     out: list[dict] = []
+
+    def add(label: object, path: object) -> None:
+        shown = path if valid_path(path) else UNREPRESENTABLE_PATH
+        for who in ([label] if isinstance(label, str) and label in covered else covered):  # an unknown label is every agent's
+            out.append({"agent_label": who, "path": shown})
+
     for r in rows:
-        label = r.get("agent_label") if isinstance(r, dict) else None
-        label = label if isinstance(label, str) and TOKEN_RE.match(label) else "unattributed"
-        out.append({"agent_label": label, "path": r["path"] if isinstance(r, dict) and valid_path(r.get("path")) else UNREPRESENTABLE_PATH})
+        add(r.get("agent_label") if isinstance(r, dict) else None, r.get("path") if isinstance(r, dict) else None)
     for d in diffs or []:
         collected = collected and not d["incomplete"]
-        out += [{"agent_label": "unattributed", "path": p if valid_path(p) else UNREPRESENTABLE_PATH} for p in d["changed"]]
-    if not collected or len(out) > MAX_ACCESS_ROWS:
+        for p in d["changed"]:
+            add(None, p)
+    for w in wrappers or []:
+        if w is None or w["incomplete"]:
+            collected = False
+        else:
+            for r in w["rows"]:
+                add(r["agent_label"], r["path"])
+    if not collected or not covered or len(out) > MAX_ACCESS_ROWS:
         return {"collected": False}
     return {"collected": True, "run_dir": run_dir, "toolchain_roots": list(toolchain_roots),
             "agents": {a: {"collected": True} for a in covered}, "accesses": out}
