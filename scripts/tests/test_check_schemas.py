@@ -495,6 +495,7 @@ class RepositorySchemasTest(unittest.TestCase):
         "verification-receipt": ("evidence_item", "test_counts", "tool_invocation", "evidence_kind", "verification_state"),
         "eval-case": ("sha256", "verification_state"),
         "eval-result": ("sha256",),
+        "policy": (),
     }
 
     @staticmethod
@@ -630,6 +631,71 @@ class RepositorySchemasTest(unittest.TestCase):
             self.assertEqual(got, expect_valid, f"{path.relative_to(REPO)}: jsonschema says {got}")
             checked += 1
         self.assertGreater(checked, 0)
+
+class PolicySchemaTest(unittest.TestCase):
+    """The policy overlay schema cannot express loosening (ADR 0003)."""
+
+    FORBIDDEN = (
+        "accept_empty_test_selection", "skip_final_verification", "disable_redaction",
+        "permissions", "allowed_tools", "allowed-tools", "allowed_tool_paths",
+        "weight", "weights", "priority", "extensions",
+    )
+
+    def setUp(self) -> None:
+        schemas = {p.name: json.loads(p.read_text(encoding="utf-8")) for p in (REPO / "schemas").glob("*.v*.json")}
+        self.doc = schemas["policy.v1.json"]
+        self.loader = cs.make_loader(schemas, "policy.v1.json")
+        valid_dir = REPO / "schemas" / "fixtures" / "policy" / "v1" / "valid"
+        self.full = json.loads((valid_dir / "full.json").read_text(encoding="utf-8"))
+
+    def errors(self, instance: object) -> list[str]:
+        return cs.validate(instance, self.doc, self.loader)
+
+    def test_full_overlay_is_valid(self) -> None:
+        self.assertEqual(self.errors(self.full), [])
+
+    def test_every_documented_forbidden_key_is_named_in_the_schema_description(self) -> None:
+        for key in self.FORBIDDEN:
+            with self.subTest(key):
+                self.assertIn(key, self.doc["description"])
+
+    def test_forbidden_keys_are_rejected_in_every_closed_object(self) -> None:
+        def at(path: tuple, key: str) -> dict:
+            doc = json.loads(json.dumps(self.full))
+            node = doc
+            for part in path:
+                node = node[part]
+            node[key] = True
+            return doc
+
+        places = [(), ("scope",), ("hard_constraints", 0), ("preferences", 0),
+                  ("required_verification", 0), ("invariants_ack",), ("patterns", "p")]
+        for path in places:
+            for key in self.FORBIDDEN:
+                with self.subTest(path=path, key=key):
+                    self.assertTrue(self.errors(at(path, key)))
+
+    def test_invariants_ack_is_required_and_cannot_be_weakened(self) -> None:
+        doc = json.loads(json.dumps(self.full))
+        del doc["invariants_ack"]
+        self.assertTrue(self.errors(doc))
+        for flag in self.full["invariants_ack"]:
+            for value in (False, None, "true", 1):
+                with self.subTest(flag=flag, value=value):
+                    doc = json.loads(json.dumps(self.full))
+                    doc["invariants_ack"][flag] = value
+                    self.assertTrue(self.errors(doc))
+
+    def test_fixture_counts_meet_the_floor(self) -> None:
+        base = REPO / "schemas" / "fixtures" / "policy" / "v1"
+        self.assertGreaterEqual(len(list((base / "valid").glob("*.json"))), 6)
+        self.assertGreaterEqual(len(list((base / "invalid").glob("*.json"))), 30)
+
+    def test_each_forbidden_key_has_an_invalid_fixture(self) -> None:
+        names = {p.name for p in (REPO / "schemas" / "fixtures" / "policy" / "v1" / "invalid").glob("*.json")}
+        for key in ("accept_empty_test_selection", "skip_final_verification", "disable_redaction", "permissions", "allowed_tools"):
+            with self.subTest(key):
+                self.assertTrue(any(key.replace("_", "-") in n for n in names), key)
 
 
 if __name__ == "__main__":

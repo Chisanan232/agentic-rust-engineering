@@ -1,0 +1,22 @@
+{
+  "schema": "are.policy/v1",
+  "scope": {
+    "level": "repository",
+    "label": "demo-repo"
+  },
+  "invariants_ack": {
+    "does_not_loosen_invariants": true,
+    "does_not_grant_permissions": true,
+    "does_not_replace_final_verification": true
+  },
+  "hard_constraints": [
+    {
+      "id": "c1",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75.",
+      "applies_to": [
+        "/etc/passwd"
+      ]
+    }
+  ]
+}
