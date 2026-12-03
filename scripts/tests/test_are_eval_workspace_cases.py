@@ -77,7 +77,7 @@ class WorkspaceCaseTest(unittest.TestCase):
         self.h.assert_clean()
 
     def test_schema_invalid_workspace_case(self) -> None:
-        self.case(self.build_workspace(), family=14)
+        self.case(self.build_workspace(), family=16)
         self.finding("case-schema-invalid")
 
     def test_unknown_workspace(self) -> None:

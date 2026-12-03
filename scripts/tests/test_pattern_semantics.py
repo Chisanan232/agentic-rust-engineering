@@ -13,7 +13,17 @@ import re
 import unittest
 from pathlib import Path
 
-PATTERNS = Path(__file__).resolve().parents[2] / "skills" / "rust-engineering" / "references" / "patterns"
+REPO = Path(__file__).resolve().parents[2]
+# Every skill's pattern directory is scanned so a second skill cannot ship unchecked patterns.
+PATTERN_DIRS = sorted(REPO.glob("skills/*/references/patterns"))
+PATTERN_FILES = sorted(f for d in PATTERN_DIRS for f in d.glob("*.md"))
+
+
+def pattern_path(pattern_id: str) -> Path:
+    matches = [f for f in PATTERN_FILES if f.stem == pattern_id]
+    if len(matches) != 1:
+        raise AssertionError(f"pattern {pattern_id!r} found {len(matches)} times")
+    return matches[0]
 
 
 TOKEN = re.compile(r"\s*(?:(?P<num>\d+)|(?P<op>!=|>=|<=|=|>|<)|(?P<par>[()])|(?P<word>[A-Za-z_][A-Za-z0-9_]*))")
@@ -82,7 +92,7 @@ def holds(cond: str, fields: dict) -> bool:
 
 
 def rules_of(pattern_id: str) -> list[tuple[str, str]]:
-    text = (PATTERNS / f"{pattern_id}.md").read_text(encoding="utf-8")
+    text = pattern_path(pattern_id).read_text(encoding="utf-8")
     body = text.split("## Verification\n", 1)[1].split("\n## ", 1)[0].strip().splitlines()
     rules = []
     for line in body:
@@ -470,6 +480,11 @@ SCENARIOS = {
 
 
 class PatternSemanticsTest(unittest.TestCase):
+    def test_discovery_finds_the_current_patterns_and_never_scans_zero_files(self) -> None:
+        self.assertIn(REPO / "skills" / "rust-engineering" / "references" / "patterns", PATTERN_DIRS)
+        self.assertTrue(PATTERN_FILES)
+        self.assertIn("verify-empty-test-selection", {f.stem for f in PATTERN_FILES})
+
     def test_scenarios(self) -> None:
         for pattern_id, scenarios in SCENARIOS.items():
             for label, (fields, want) in scenarios.items():
@@ -478,11 +493,11 @@ class PatternSemanticsTest(unittest.TestCase):
 
     def test_every_pattern_has_scenarios_or_its_own_semantic_test(self) -> None:
         covered = set(SCENARIOS) | {"verify-empty-test-selection"}  # the latter is walked in test_check_patterns
-        on_disk = {p.stem for p in PATTERNS.glob("*.md")}
+        on_disk = {p.stem for p in PATTERN_FILES}
         self.assertEqual(on_disk - covered, set(), "a pattern without semantic scenarios")
 
     def test_every_list_ends_with_the_catch_all_and_never_passes_on_it(self) -> None:
-        for path in sorted(PATTERNS.glob("*.md")):
+        for path in PATTERN_FILES:
             with self.subTest(path.stem):
                 rules = rules_of(path.stem)
                 self.assertEqual(rules[-1], ("otherwise", "NOT_VERIFIED"))
