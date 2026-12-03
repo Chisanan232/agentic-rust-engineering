@@ -79,6 +79,7 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [keep-queue-order-unless-a-recorded-rule-allows-moving-ahead](references/patterns/keep-queue-order-unless-a-recorded-rule-allows-moving-ahead.md) | build-scheduling: an agent chooses, proposes or changes the order in which queued heavy builds start |
 | [admit-a-heavy-build-only-within-measured-headroom](references/patterns/admit-a-heavy-build-only-within-measured-headroom.md) | build-admission: about to start a workspace build, full test run or first build on a machine other agents also use |
 | [scope-iteration-verification-to-impact](references/patterns/scope-iteration-verification-to-impact.md) | verification-scope: a claim says tests pass for an iteration step, a merge or a release in a multi-package workspace |
+| [widen-verification-on-feature-doc-or-abi-change](references/patterns/widen-verification-on-feature-doc-or-abi-change.md) | verification-widening: a change touched features, docs, public API or ABI, build scripts or workspace files and a narrower run is cited; planning in [verification-planning](references/verification-planning.md) |
 
 ## Optional utilities
 
