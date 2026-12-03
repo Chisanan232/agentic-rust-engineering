@@ -88,7 +88,7 @@ class ClaudeParseTest(unittest.TestCase):
 
     def test_usage_per_message_id_missing_components_are_none(self) -> None:
         usage = [e for e in self.ev if e["kind"] == "usage"]
-        self.assertEqual([u["id"] for u in usage], ["msg_01", "msg_01", "msg_02", "msg_03"])
+        self.assertEqual([u["id"] for u in usage], ["msg_01", "msg_01", "msg_02", "msg_03", "result-remainder"])
         self.assertEqual(usage[2]["components"], {"input": 80, "cache_creation": 0, "cache_read": 4000, "output": 55})  # unknown field tolerated
         self.assertEqual(usage[3]["components"], {"input": 50, "cache_creation": None, "cache_read": None, "output": 20})
 
@@ -97,8 +97,26 @@ class ClaudeParseTest(unittest.TestCase):
         for e in self.ev:
             if e["kind"] == "usage":
                 calls[e["id"]] = e["components"]  # the launcher's rule: a repeated id replaces
-        self.assertEqual(len(calls), 3)
-        self.assertEqual(launcher.TokenDefinition(["input", "output"]).total([c for c in calls.values() if None not in (c["input"], c["output"])]), 120 + 30 + 80 + 55 + 50 + 20)
+        self.assertEqual(len(calls), 4)  # three messages and the result-total remainder
+        self.assertEqual(launcher.TokenDefinition(["input", "output"]).total([c for c in calls.values() if None not in (c["input"], c["output"])]), 250 + 120)
+
+    def test_the_terminal_result_usage_corrects_a_partial_stream_total(self) -> None:
+        rest = [e for e in self.ev if e["kind"] == "usage" and e["id"] == "result-remainder"][0]["components"]
+        self.assertEqual(rest, {"input": 0, "cache_creation": None, "cache_read": None, "output": 15})  # stream output 105, result 120; unknown parts stay unknown
+
+    def test_a_result_total_smaller_than_the_stream_is_flagged_and_adds_nothing(self) -> None:
+        a = ada.ClaudeCodeAgent(settings("claude-settings.json"))
+        a.parse(json.dumps({"type": "assistant", "message": {"id": "m", "usage": {"input_tokens": 10, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 50}}}).encode())
+        out = a.parse(json.dumps({"type": "result", "usage": {"input_tokens": 10, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 40}}).encode())
+        self.assertEqual([e for e in out if e["kind"] == "usage"], [])
+        self.assertTrue(a.usage_mismatch)
+        b = ada.ClaudeCodeAgent(settings("claude-settings.json"))
+        self.assertEqual(b.parse(json.dumps({"type": "result", "usage": "not a dict"}).encode()), [])
+        self.assertFalse(b.usage_mismatch)
+
+    def test_the_sample_fixtures_say_they_are_synthetic(self) -> None:
+        for name in ("claude-stream.jsonl", "codex-events.jsonl"):
+            self.assertIn("synthetic_sample", (FIX / name).read_text().splitlines()[0])
 
     def test_tool_use_counted_once_and_rate_limit_retry_noted(self) -> None:
         kinds = [e["kind"] for e in self.ev]
@@ -216,6 +234,54 @@ class SettingsAllowlistTest(unittest.TestCase):
             self.claude(allowed_tools=["Bash\u0000"])
 
 
+class ScalarAndToolValidationTest(unittest.TestCase):
+    BASE = json.loads((FIX / "claude-settings.json").read_text())
+
+    def build(self, family_cls=ada.ClaudeCodeAgent, **kw):
+        base = json.loads((FIX / ("claude-settings.json" if family_cls is ada.ClaudeCodeAgent else "codex-settings.json")).read_text())
+        return family_cls(ada.PinnedSettings.from_json({**base, **kw}))
+
+    def test_a_scalar_that_starts_with_a_dash_is_refused_for_both_families(self) -> None:
+        for cls in (ada.ClaudeCodeAgent, ada.CodexAgent):
+            for key in ("prompt", "model", "effort", "cli_path", "cli_version"):
+                with self.assertRaises(ValueError, msg=(cls.__name__, key)):
+                    self.build(cls, **{key: "--dangerously-skip-permissions"})
+        for key in ("schema_json", "schema_path"):
+            with self.assertRaises(ValueError, msg=key):
+                self.build(ada.ClaudeCodeAgent, **{key: "-x"}) if key == "schema_json" else self.build(ada.CodexAgent, schema_path="-x")
+        with self.assertRaises(ValueError):
+            self.build(prompt="text\u0000more")
+        self.build(prompt="Fix the bug -- it hurts")  # a dash inside the text is fine
+
+    def test_tool_names_are_plain_names(self) -> None:
+        for bad in ("Read,Bash", "Read Bash", "Bash(*)", "", "-x", "Re\nad"):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                self.build(tools=[bad])
+        self.build(tools=["Read", "Edit", "Bash", "mcp_tool_1"])
+
+    def test_allowed_tool_entries_may_not_widen_to_every_command(self) -> None:
+        for bad in ("Bash", "Bash(*)", "Bash(**)", "Bash(:*)", "Bash( * )", "Bash()", "Read,Edit", "Bash(git *),Edit", "Bash(a(b))", "-x", "Bash(git\nstatus)"):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                self.build(allowed_tools=[bad])
+        for good in ("Bash(git status)", "Bash(git *)", "Read", "Edit"):
+            self.build(allowed_tools=[good])
+
+    def test_append_system_prompt_file_is_not_allowlisted(self) -> None:
+        with self.assertRaises(ValueError):
+            self.build(extra_args=["--append-system-prompt-file", "notes.txt"])
+        self.build(extra_args=["--append-system-prompt", "text"])
+
+    def test_print_argv_refuses_a_deeply_nested_settings_file_cleanly(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        p = Path(tmp.name) / "s.json"
+        p.write_text("[" * 200_000 + "]" * 200_000)
+        r = subprocess.run([sys.executable, "-B", "-I", str(HARNESS / "launcher.py"), "print-argv", "--family", "codex", "--settings", str(p)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("launcher:", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
+
 class RobustParsingTest(unittest.TestCase):
     DEEP = b"[" * 200_000 + b"]" * 200_000
 
@@ -266,6 +332,8 @@ class RobustParsingTest(unittest.TestCase):
         res = lambda **kw: json.dumps({"type": "result", **kw}).encode()  # noqa: E731
         self.assertEqual(a.parse(res(is_error=True, subtype="error_during_execution", result="API Error: 429 rate limit exceeded")), [{"kind": "rate_limit"}])
         self.assertEqual(a.parse(res(is_error=True, result="Rate_Limit reached")), [{"kind": "rate_limit"}])
+        for text in ("usage limit reached", "Overloaded", "HTTP 529"):
+            self.assertEqual(a.parse(res(is_error=True, result=text)), [{"kind": "rate_limit"}], text)
         self.assertEqual(a.parse(res(is_error=True, result="something else broke")), [])
         self.assertEqual(a.parse(res(is_error=True, structured_output={"tasks": [], "files_changed": []})), [])  # an error result is never a final report
         self.assertEqual(a.parse(res(is_error=False, result="rate limit is a topic here")), [])

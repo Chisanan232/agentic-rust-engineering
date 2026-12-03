@@ -1,4 +1,4 @@
-{"type":"thread.started","thread_id":"thread-1"}
+{"type":"thread.started","thread_id":"thread-1","synthetic_sample":"hand-written from the public documentation, not captured output"}
 {"type":"turn.started"}
 {"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"ls","status":"in_progress"}}
 {"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"ls","status":"completed"}}
