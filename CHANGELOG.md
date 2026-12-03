@@ -37,9 +37,16 @@ is NOT_RUN and unsupported; the highest evidence class reached is static.
   workspace cases for eleven of thirteen case families, a coverage matrix, an
   arms runbook, system-metrics documentation and an integrated acceptance report
   whose verdict is NOT_VERIFIED, not release-ready.
+- Plugin manifests (`.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`
+  and a root `plugin.json`) with offline distribution tests and
+  `docs/quickstart.md`. Nothing is published; Codex acceptance of the
+  marketplace file is UNVERIFIED.
 
 ### Changed
 
+- `eval-result` v2 gained the outcome `INVALID` (a cohort the harness checklist excluded; it carries a
+  reason and no scores). A reader written before this change must handle it. The runner gained
+  `grade-team`, which grades a simulated or real two-agent cohort; no real cohort exists.
 - The license is Apache-2.0 only.
 - Evaluation result and case schemas gained a second version with team and
   primary-metric support and system metrics; every system metric is currently
@@ -52,5 +59,6 @@ is NOT_RUN and unsupported; the highest evidence class reached is static.
 - Context discovery utility, `rust-performance` entrypoint and its compiler and
   runtime references, adaptive verification planning and the trade-off
   framework are planned, not shipped.
-- Case families for generic code bloat and hardware-aware decisions have no
-  oracle.
+- The case family for hardware-aware decisions has no oracle. The generic
+  code bloat family has a counted oracle; its measured cross-check over emitted
+  IR is opt-in and has not been run in CI.

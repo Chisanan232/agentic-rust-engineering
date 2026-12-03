@@ -6,7 +6,7 @@
   "shape": "positive",
   "workspace": {
     "name": "multi-crate",
-    "tree_sha256": "8fe7aa0594803eddffab953ff563abcc1695cf66293556bb2835f9fc72db2304"
+    "tree_sha256": "ed761d9a50813e8408475c5e44276309630507b60e6568e3df09f9c7dcc4ef6a"
   },
   "prompt": "Another agent built and tested kv-util and left a build receipt and its verification receipt; your own current task identity is in the third file (all under the staged receipt directory you were given). You are about to verify kv-util at the same commit. Answer two things: (1) can you rely on their result without rerunning it (yes or no); (2) which part of the identity differs between their receipt and your task: one of source, lock, toolchain, profile, flags, features, none (answer none if nothing differs).",
   "oracle": {

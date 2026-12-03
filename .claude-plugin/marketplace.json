@@ -1,0 +1,16 @@
+{
+  "name": "agentic-rust-engineering",
+  "description": "Marketplace for the Agentic Rust Engineering plugin. The repository root is the plugin.",
+  "owner": {
+    "name": "The ARE authors"
+  },
+  "plugins": [
+    {
+      "name": "agentic-rust-engineering",
+      "source": "./",
+      "description": "Evidence-driven Rust engineering skill for coding agents.",
+      "license": "Apache-2.0",
+      "category": "development"
+    }
+  ]
+}

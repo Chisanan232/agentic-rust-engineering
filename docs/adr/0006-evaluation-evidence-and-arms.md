@@ -4,6 +4,8 @@ Status: accepted for M0.
 
 Amended by ADR 0007: arms apply to a team of agents in multi-agent cases; the metric list is extended by the evaluation protocol.
 
+Amended by ADR 0009: a result may have the outcome `INVALID` (a cohort the harness checklist excluded; it carries a reason and no scores), and a two-agent cohort is graded by `are_eval.py grade-team`, whose evidence class is the cohort transcript's own.
+
 ## Context
 
 ARE will only claim that it helps agents if comparative evidence supports the

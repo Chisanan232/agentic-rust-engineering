@@ -1,0 +1,9 @@
+{
+  "name": "agentic-rust-engineering",
+  "description": "Evidence-driven Rust engineering skill for coding agents: discover the project, weigh alternatives under constraints, verify with counted evidence.",
+  "author": {
+    "name": "The ARE authors"
+  },
+  "license": "Apache-2.0",
+  "keywords": ["rust", "cargo", "agent-skills", "verification"]
+}
