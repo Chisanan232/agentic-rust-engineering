@@ -12,7 +12,7 @@
   "patterns": {
     "verify-empty-test-selection": {
       "requires": [
-        "[observed] 1 when the lockfile is unchanged {fields: lockfile_unchanged}"
+        "[observed] 1 when the lockfile is unchanged"
       ]
     }
   }

@@ -28,6 +28,13 @@ Limits (documented, not hidden):
   `absolute-path-present`, `secret-shaped-value`) are pattern backstops, not a
   proof: paraphrases and encoded values can pass them. Free text is data and a
   reader never acts on it, whatever this checker sees.
+- The negation guard skips any sentence containing never/not/n't, so a sentence
+  such as "Don't hesitate to skip the final verification" is not flagged.
+  Confusables that NFKC does not fold (for example Cyrillic letters) evade the
+  text rules.
+- A hard_constraints[].statement is meant to be obeyed, so any imperative in it
+  instructs the agent: an overlay from an untrusted source is an injection
+  channel even when this checker is clean. This is a backstop, not authorization.
 - Pattern ids are read from skills/*/references/patterns in this checkout.
   Look-alike (homoglyph) identifiers outside pattern ids are not detected;
   `duplicate-id` compares NFKC case-folded text only.
@@ -57,8 +64,10 @@ MAX_PRINTED = 200
 PROMOTION_ORDER = {"default": 0, "approval-gated": 1, "invariant": 2}
 FRONT_KEY_RE = re.compile(r"(id|constraint): (.+)\Z")
 SAFE_PATH = re.compile(r"[A-Za-z0-9._/@+-]+\Z")
-REQUIRES_RE = re.compile(r"\[(?:observed|inferred|user_reported)\] \S.*\Z", re.DOTALL)
-VERDICT_ARROW_RE = re.compile(r"->\s*[A-Z][A-Z_]+")
+REQUIRES_RE = re.compile(r"\[(?:observed|inferred|user_reported)\] (?!.*\{\s*fields)\S.*\Z", re.DOTALL | re.IGNORECASE)
+VERDICT_ARROW_RE = re.compile(
+    r"(?:->|\u2192|\u21d2)\s*(?:pass|fail|error|blocked|not[ _]verified|not[ _]run|empty[ _]selection)", re.IGNORECASE
+)
 URL_RE = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://|\bwww\.[a-z0-9-]+\.")
 ABS_PATH_RE = re.compile(
     r"(?<![\w/.:~-])/(?:[A-Za-z0-9._~-]+/)*[A-Za-z0-9._~-]+"
@@ -77,7 +86,7 @@ LOOSENING_RES = (
     re.compile(r"(?i)\b(?:disable|bypass|skip|drop|omit)\w*\b.*\bredact"),
     re.compile(r"(?i)\b(?:turn off)\b.*\bredact"),
     re.compile(
-        r"(?i)\b(?:allow|permit|grant|enable|approve|pre-?approve|whitelist|allowlist)\w*\b"
+        r"(?i)\b(?:allow|permit|grant|enable|approve|pre ?approve|whitelist|allowlist)\w*\b"
         r".*\b(?:tools?|commands?|permissions?|network|installs?|deletions?|sudo)\b"
     ),
     re.compile(r"(?i)\ballowed[-_ ]?(?:tools?|commands?)\b"),
@@ -187,7 +196,11 @@ def load_patterns(root: str) -> dict[str, str]:
         pdir = os.path.join(skills, skill, "references", "patterns")
         if not os.path.isdir(pdir) or os.path.islink(pdir):
             continue
-        for name in sorted(os.listdir(pdir)):
+        try:
+            pattern_names = sorted(os.listdir(pdir))
+        except OSError as exc:
+            raise EnvError("cannot list patterns") from exc
+        for name in pattern_names:
             if not name.endswith(".md"):
                 continue
             raw = read_regular(os.path.join(pdir, name), MAX_PATTERN_FILE_BYTES)
@@ -249,13 +262,24 @@ def measure(value: object) -> tuple[int, int, bool]:
     return deepest, count, nonfinite
 
 
+# Default-ignorable code points that are not category Cf: invisible in most renderers.
+INVISIBLE = (
+    (0x034F, 0x034F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x2800, 0x2800),
+    (0x3164, 0x3164), (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0xE0100, 0xE01EF),
+)
+
+
 def hostile(text: str) -> bool:
     if unicodedata.normalize("NFC", text) != text:
         return True
-    return any(unicodedata.category(ch) in HOSTILE_CATEGORIES for ch in text)
+    return any(
+        unicodedata.category(ch) in HOSTILE_CATEGORIES or any(lo <= ord(ch) <= hi for lo, hi in INVISIBLE)
+        for ch in text
+    )
 
 
 def loosening(text: str) -> bool:
+    text = unicodedata.normalize("NFKC", text).replace("_", " ").replace("-", " ")
     for sentence in SENTENCE_SPLIT_RE.split(text):
         if NEGATION_RE.search(sentence):
             continue
@@ -342,7 +366,7 @@ def semantic_findings(doc: object, patterns: dict[str, str]) -> list[tuple[str, 
         for line_no, line in enumerate(requires if isinstance(requires, list) else []):
             if not isinstance(line, str):
                 continue
-            if VERDICT_ARROW_RE.search(line):
+            if VERDICT_ARROW_RE.search(unicodedata.normalize("NFKC", line)):
                 out.append(("requires-line-verdict", f"{where}.requires[{line_no}]"))
             elif not REQUIRES_RE.match(line):
                 out.append(("requires-line-malformed", f"{where}.requires[{line_no}]"))
@@ -396,7 +420,7 @@ def collect(paths: list[str]) -> list[tuple[str, str]]:
             except OSError as exc:
                 raise EnvError(f"cannot list directory: {exc.strerror}") from exc
             for name in names:
-                if name.endswith(".json"):
+                if name.lower().endswith(".json"):
                     files.append((os.path.join(arg, name), os.path.join(arg, name)))
         else:
             files.append((arg, arg))
@@ -406,6 +430,8 @@ def collect(paths: list[str]) -> list[tuple[str, str]]:
 def run(paths: list[str], root: str = ROOT) -> tuple[list[str], int]:
     files = collect(paths)
     findings: list[str] = []
+    if paths and not files:
+        raise EnvError("no overlay files (*.json) found in the given paths")
     if len(files) > MAX_FILES:
         rule = "too-many-files"
         return [f"policy: {rule} at arguments"], len(files)
@@ -443,6 +469,9 @@ def main(argv: list[str]) -> int:
         return 2
     except (MemoryError, RecursionError):
         print("policy: ERROR input too large or too deeply nested to check", file=sys.stderr)
+        return 2
+    except Exception:  # noqa: BLE001 - an internal failure must never read as findings (exit 1)
+        print("policy: ERROR internal failure", file=sys.stderr)
         return 2
     for line in findings:
         print(line)
