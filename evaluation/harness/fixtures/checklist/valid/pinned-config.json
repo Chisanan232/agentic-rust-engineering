@@ -1,0 +1,8 @@
+{
+  "model_id": "model-x.1",
+  "tools": [
+    "Read",
+    "Bash"
+  ],
+  "skills": []
+}

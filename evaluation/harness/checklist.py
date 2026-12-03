@@ -93,8 +93,11 @@ MAX_FILE_BYTES = 64 * 1024 * 1024
 MAX_ARTIFACT_FILES = 5000
 MIN_CANARY_LENGTH = 8
 SHA256_RE = re.compile(r"[0-9a-f]{64}")
-# Exact repository-relative paths whose content may hold the canary (the repository's own oracle files).
+# Exact repository-relative paths whose content may hold the canary: the repository's own oracle files
+# and the pre-registration that records it (ADR 0009 section 9). Where the canary is finally written is
+# undecided; extend this tuple only before the first run, and bump VERSION when you do.
 CANARY_ALLOWED_PATHS = (
+    "docs/adr/0009-preregistration-of-the-comparative-experiment.md",
     "evaluation/workspaces/generic-bloat/oracle/spec.json",
     "evaluation/workspaces/multi-crate/oracle/spec.json",
 )
@@ -490,7 +493,7 @@ def recorded_matches(ctx: Context, computed: dict) -> bool:
         return False
     got = recorded[0]
     return (got.get("checklist_version") == want["checklist_version"] and got.get("result") == want["result"]
-            and sorted(got.get("reasons", [])) == want["reasons"])
+            and set(got.get("reasons", [])) == set(want["reasons"]))
 
 
 def run_check(args: argparse.Namespace) -> tuple[dict, int]:

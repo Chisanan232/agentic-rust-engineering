@@ -338,9 +338,46 @@ class VerifyRecordedTest(unittest.TestCase):
         code, out, _ = run_cli(mutated(f), extra=["--verify-recorded"])
         self.assertEqual((code, out["recorded_matches"]), (1, False))
 
+    def test_record_order_of_reasons_does_not_matter(self) -> None:
+        def f(i):
+            set_exit_reason("rate_limit")(i)
+            agent_exit_failed(i)
+            self.recorded("harness_invalid", ["rate_limit", "abnormal_exit"])(i)
+        code, out, _ = run_cli(mutated(f), extra=["--verify-recorded"])
+        self.assertEqual((code, out["recorded_matches"], out["reasons"]), (1, True, ["abnormal_exit", "rate_limit"]))
+
     def test_valid_but_unrecorded_fails_verification(self) -> None:
         code, out, _ = run_cli(valid_inputs(), extra=["--verify-recorded"])
         self.assertEqual((code, out["recorded_matches"]), (1, False))
+
+
+class OnDiskFixtureTest(unittest.TestCase):
+    """The stored valid cohort is what the builder produces, and the CLI accepts it from disk."""
+
+    DIR = REPO / "evaluation/harness/fixtures/checklist/valid"
+
+    def test_stored_cohort_matches_builder_and_is_valid(self) -> None:
+        inputs = valid_inputs()
+        for name, doc in (("ledger.json", inputs["ledger"]), ("transcript.json", inputs["transcript"]),
+                          ("access-log.json", inputs["access"]), ("environment.json", inputs["environment"]),
+                          ("effective-config.json", inputs["effective"]), ("pinned-config.json", inputs["pinned"])):
+            self.assertEqual(json.loads((self.DIR / name).read_text()), doc, name)
+        for lb in LABELS:
+            self.assertEqual((self.DIR / f"stream-{lb}.jsonl").read_bytes(), inputs["streams"][lb])
+        self.assertEqual((self.DIR / "canary.txt").read_text(), inputs["canary"])
+        self.assertEqual((self.DIR / "produced-files.json").read_text().strip(), json.dumps(inputs["produced"]))
+        out = io.StringIO()
+        argv = ["check", "--ledger", str(self.DIR / "ledger.json"), "--transcript", str(self.DIR / "transcript.json"),
+                "--canary-file", str(self.DIR / "canary.txt"), "--produced-files", str(self.DIR / "produced-files.json"),
+                "--artifacts", str(self.DIR / "artifacts"), "--access-log", str(self.DIR / "access-log.json"),
+                "--environment", str(self.DIR / "environment.json"),
+                "--effective-config", str(self.DIR / "effective-config.json"),
+                "--pinned-config", str(self.DIR / "pinned-config.json")]
+        for lb in LABELS:
+            argv += ["--stream", str(self.DIR / f"stream-{lb}.jsonl")]
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cl.main(argv), 0)
+        self.assertEqual(json.loads(out.getvalue())["result"], "harness_valid")
 
 
 class FrozenScriptTest(unittest.TestCase):
