@@ -192,10 +192,16 @@ class CheckerInputsTest(unittest.TestCase):
         self.assertIsNone(c.access_paths(text, "rustc-wrapper", "ag7k2m"))
 
     def test_access_log_doc_drops_malformed_rows_and_refuses_relative_roots(self) -> None:
-        doc = c.access_log_doc("/run", ["/tool"], [{"agent_label": "ag7k2m", "path": "/run/x"}, {"agent_label": "BAD", "path": "/y"}, 3])
-        self.assertEqual(doc, {"run_dir": "/run", "toolchain_roots": ["/tool"], "accesses": [{"agent_label": "ag7k2m", "path": "/run/x"}]})
+        doc = c.access_log_doc("/run", ["/tool"], [{"agent_label": "ag7k2m", "path": "/run/x"}, {"agent_label": "BAD", "path": "/y"}, 3], ["ag7k2m"], True)
+        self.assertEqual(doc, {"collected": True, "run_dir": "/run", "toolchain_roots": ["/tool"], "agents": {"ag7k2m": {"collected": True}},
+                               "accesses": [{"agent_label": "ag7k2m", "path": "/run/x"}]})
         with self.assertRaises(ValueError):
-            c.access_log_doc("run", [], [])
+            c.access_log_doc("run", [], [], [], True)
+        with self.assertRaises(ValueError):
+            c.access_log_doc("/run", [], [], ["BAD"], True)
+
+    def test_an_uncollected_log_says_so_and_carries_no_rows(self) -> None:
+        self.assertEqual(c.access_log_doc("/run", [], [{"agent_label": "ag7k2m", "path": "/x"}], ["ag7k2m"], False), {"collected": False})
 
     def diff(self, tmp: str, mutate, **kw) -> dict:
         before = c.snapshot_tree(tmp, **kw)
