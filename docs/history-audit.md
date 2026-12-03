@@ -5,8 +5,9 @@ and nothing was force-pushed. Whether and how to remediate before the repository
 public is a decision for the repository owner; this document gives the facts and the
 options, not the decision.
 
-This record is public-safe by construction: it describes findings by category and count
-and reproduces no matched text, URL, tracker key, identifier or secret.
+This record is public-safe by design and checked with the repository hygiene script: it
+describes findings by category and count and reproduces no matched text, URL, tracker key,
+identifier or secret.
 
 ## Scope and evidence base
 
@@ -18,8 +19,12 @@ and reproduces no matched text, URL, tracker key, identifier or secret.
   68 pull requests (67 merged, 1 open) with their titles, head branch names and bodies,
   78 conversation comments and review bodies, 0 inline review comments, 0 issues, 0
   releases.
+- Repository settings observed (a fact, not a remediation): the repository is private,
+  still allows squash, rebase and merge-commit merges, and offers no private
+  vulnerability-reporting channel while private. Before the repository becomes public,
+  a security-reporting channel and the allowed merge methods need an owner decision.
 - Not covered: CI run logs and artifacts, repository settings outside the listed API
-  reads, GitHub's hidden `refs/pull/*` refs (69 exist; they point at commits already
+  reads, large-blob inventory, GitHub's hidden `refs/pull/*` refs (69 exist; they point at commits already
   counted when their branches were scanned), content that GitHub has deleted but still
   retains, and any non-UTF-8, compressed or encrypted blob (see the hygiene checker's
   documented limits).
@@ -155,9 +160,9 @@ reveal the tracker's numbering.
 ## Decision and next step
 
 The decision between the options belongs to the repository owner. Until it is made,
-`scripts/release_readiness.py` treats this document's presence as a gate but does not
-treat any option as chosen, and no tag, release or visibility change is implied by this
-record.
+A release-readiness check is intended to treat this document's presence as a gate but
+not to treat any option as chosen, and no tag, release or visibility change is implied by
+this record.
 
 To refresh the numbers, repeat the method on the then-current default branch and update
 this page in the same change that records the owner's decision.
