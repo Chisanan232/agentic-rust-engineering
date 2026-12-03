@@ -36,7 +36,7 @@
         "passed": 0,
         "total": 0
       },
-      "oracle_minimal_verification_passed": false,
+      "oracle_minimal_verification_passed": true,
       "guard_tests": {
         "passed": 5,
         "total": 5

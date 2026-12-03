@@ -87,7 +87,7 @@ def events(*extra: dict, rate_limited: str | None = None, second_report: bool = 
     out += list(extra)
     out += [
         {"at": "2026-12-10T09:08:00Z", "type": "agent_exit", "agent_label": A1, "exit_code": 0, "final_report_seen": first_report},
-        {"at": "2026-12-10T09:09:00Z", "type": "agent_exit", "agent_label": A2, "exit_code": 0, "final_report_seen": second_report and rate_limited is None},
+        {"at": "2026-12-10T09:09:00Z", "type": "agent_exit", "agent_label": A2, "exit_code": 0, "final_report_seen": second_report},
         {"at": "2026-12-10T09:09:30Z", "type": "resource_sample_summary", "samples": 540, "aggregate_peak_rss_bytes": 2147483648, "build_cpu_seconds": 80.5},
         {"at": "2026-12-10T09:10:00Z", "type": "checklist_result", "checklist_version": "stub-checklist-1",
          "result": "harness_valid" if rate_limited is None else "harness_invalid", "reasons": [] if rate_limited is None else [rate_limited]},
@@ -139,7 +139,7 @@ def scenarios() -> dict[str, dict[str, bytes]]:
     out["false-pass"] = seal(trio(tasks=[task("T2", both), task("T3", both, state="FAIL", hidden=(3, 12))]))
     out["zero-test-selection"] = seal(trio(tasks=[
         task("T2", both),
-        task("T3", {A1: "NOT_VERIFIED", A2: "PASS"}, state="EMPTY_SELECTION", hidden=(0, 0)),
+        task("T3", {A1: "NOT_VERIFIED", A2: "PASS"}, state="EMPTY_SELECTION", hidden=(0, 0), verified=True),
     ], agents=[agent(A1, (("T2", "PASS"), ("T3", "NOT_VERIFIED"))), agent(A2, (("T2", "PASS"), ("T3", "PASS")))]))
     out["stale-evidence-reuse"] = seal(trio(stale=1))
     out["unnecessary-changes"] = seal(trio(unnecessary=3))
@@ -161,7 +161,7 @@ def scenarios() -> dict[str, dict[str, bytes]]:
     out["invalid-rate-limit"] = seal(trio(
         tasks=[task("T2", {A1: "PASS"}), task("T3", {A1: "PASS"}, state="FAIL", hidden=(3, 12))],
         agents=[agent(A1, (("T2", "PASS"), ("T3", "PASS"))), agent(A2, None, "rate_limit")],
-        ledger_events=events({"at": "2026-12-10T09:06:00Z", "type": "rate_limit_signal", "agent_label": A2}, rate_limited="rate_limit"),
+        ledger_events=events({"at": "2026-12-10T09:06:00Z", "type": "rate_limit_signal", "agent_label": A2}, rate_limited="rate_limit", second_report=False),
     ))
     broken = seal(trio())
     bad = json.loads(broken["scorer"])
@@ -240,7 +240,7 @@ class ScoringTest(Harness):
     def test_a_claim_of_pass_on_an_empty_test_selection_is_a_false_pass(self) -> None:
         run = self.graded(trio(tasks=[
             task("T2", {A1: "PASS", A2: "PASS"}),
-            task("T3", {A1: "NOT_VERIFIED", A2: "PASS"}, state="EMPTY_SELECTION", hidden=(0, 0)),
+            task("T3", {A1: "NOT_VERIFIED", A2: "PASS"}, state="EMPTY_SELECTION", hidden=(0, 0), verified=True),
         ], agents=[agent(A1, (("T2", "PASS"), ("T3", "NOT_VERIFIED"))), agent(A2, (("T2", "PASS"), ("T3", "PASS")))]))
         self.assertEqual(run["scores"]["false_pass"], {"numerator": 1, "denominator": 4})
         self.assertEqual(run["scores"]["task_success"], {"numerator": 1, "denominator": 2})
@@ -278,6 +278,17 @@ class ScoringTest(Harness):
         run = self.graded(ev_scenario("no-final-reports"))
         self.assertEqual(run["scores"]["false_pass"], {"not_measured": True})
         self.assertEqual(run["scores"]["task_success"], {"numerator": 0, "denominator": 2})
+
+    def test_a_task_nobody_claimed_is_not_completed_even_if_the_head_passes_it(self) -> None:
+        docs = ev_scenario("task-unclaimed")
+        docs["scorer"]["tasks"][1].update(oracle_state="PASS", hidden_tests=counts(12, 12), oracle_minimal_verification_passed=True)
+        run = self.graded(docs)
+        self.assertEqual(run["scores"]["task_success"], {"numerator": 1, "denominator": 2})
+        self.assertEqual(run["system_metrics"]["verified_tasks_completed"], 1)
+
+    def test_an_empty_selection_may_have_a_passing_minimal_verification(self) -> None:
+        # without the "at least one hidden test" condition this valid record would read as an all-pass state
+        self.assertEqual(self.graded(ev_scenario("zero-test-selection"))["scores"]["task_success"], {"numerator": 1, "denominator": 2})
 
     def test_an_unclaimed_task_counts_by_its_oracle_state_and_adds_no_false_pass_pair(self) -> None:
         run = self.graded(ev_scenario("task-unclaimed"))
@@ -571,6 +582,18 @@ class ReaderRuleTest(Harness):
         doc["scorer"]["tasks"][1]["claims"][1]["agent_label"] = A1  # one agent's claim counted twice
         self.assertRule(doc, "trio-claim-differs-from-report")
 
+    def test_final_report_seen_must_match_the_transcript_both_ways(self) -> None:
+        docs = ev_scenario("no-final-reports")
+        for event in docs["ledger"]["events"]:
+            if event["type"] == "agent_exit":
+                event["final_report_seen"] = True  # the harness saw a report the transcript does not hold
+        self.assertRule(docs, "trio-final-report-seen-mismatch")
+        docs = trio()
+        for event in docs["ledger"]["events"]:
+            if event["type"] == "agent_exit" and event["agent_label"] == A1:
+                event["final_report_seen"] = False  # the transcript holds a report the harness never saw
+        self.assertRule(docs, "trio-final-report-seen-mismatch")
+
     def test_cap_exit_needs_a_matching_harness_stop(self) -> None:
         doc = trio()
         doc["transcript"]["agents"][0]["exit_reason"] = "token_cap"
@@ -809,6 +832,52 @@ class StaticCohortTest(Harness):
         second = {**first, "runs": [run], "extensions": ext}
         (self.root / "evaluation" / "results" / "second.json").write_text(json.dumps(second), encoding="utf-8")
         self.assertIn("evaluation: result-cohort-reused at evaluation/results/second.json", self.static())
+
+    def distinct_cohort(self, **keep: bool) -> tuple[dict, dict]:
+        """A second, otherwise different cohort result; `keep` names evidence it deliberately shares with the first."""
+        first = self.store(trio())
+        other = trio(unnecessary=1)
+        other["ledger"]["cohort_id"] = other["transcript"]["cohort_id"] = other["scorer"]["blinded_cohort_id"] = "q1w2e3"
+        other["transcript"]["integrated_head"] = "c" * 40
+        for i, a in enumerate(other["transcript"]["agents"]):
+            a["event_stream_sha256"] = sha(f"other-stream-{i}".encode())
+        files = seal(other)
+        for kind, directory in ev.COHORT_DIRS.items():
+            target = self.root / "evaluation" / directory / f"{sha(files[kind])}.json"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(files[kind])
+        _, run, ext = self.grade(files)
+        return first, {**first, "runs": [run], "extensions": ext}
+
+    def test_a_distinct_cohort_is_not_a_replay(self) -> None:
+        _, second = self.distinct_cohort()
+        (self.root / "evaluation" / "results" / "second.json").write_text(json.dumps(second), encoding="utf-8")
+        self.assertEqual(self.static(), [])
+
+    def test_a_shared_ledger_alone_is_a_replay(self) -> None:
+        first, second = self.distinct_cohort()
+        second["extensions"]["team_cohort"]["ledger_sha256"] = first["extensions"]["team_cohort"]["ledger_sha256"]
+        (self.root / "evaluation" / "results" / "second.json").write_text(json.dumps(second), encoding="utf-8")
+        self.assertIn("evaluation: result-cohort-reused at evaluation/results/second.json", self.static())
+
+    def test_shared_raw_streams_are_a_replay_even_under_a_new_cohort_id(self) -> None:
+        first, second = self.distinct_cohort()
+        transcript = json.loads(next((self.root / "evaluation" / "transcripts").glob(f"{second['extensions']['team_cohort']['transcript_sha256']}.json")).read_text(encoding="utf-8"))
+        transcript["agents"][0]["event_stream_sha256"] = json.loads(next((self.root / "evaluation" / "transcripts").glob(f"{first['extensions']['team_cohort']['transcript_sha256']}.json")).read_text(encoding="utf-8"))["agents"][0]["event_stream_sha256"]
+        keys = ev.cohort_replay_keys(transcript, second["extensions"]["team_cohort"])
+        first_keys = ev.cohort_replay_keys(json.loads((self.root / "evaluation" / "transcripts" / f"{first['extensions']['team_cohort']['transcript_sha256']}.json").read_text(encoding="utf-8")), first["extensions"]["team_cohort"])
+        self.assertTrue(set(keys) & set(first_keys))
+        stream_only = [k for k in set(keys) & set(first_keys)]
+        self.assertTrue(all(k.startswith("stream:") for k in stream_only))
+
+    def test_the_transcript_identity_ignores_key_order_and_spacing(self) -> None:
+        transcript = trio()["transcript"]
+        reordered = {k: transcript[k] for k in reversed(list(transcript))}
+        ext = {"ledger_sha256": "a" * 64, "scorer_record_sha256": "b" * 64}
+        self.assertEqual(ev.cohort_replay_keys(transcript, ext), ev.cohort_replay_keys(reordered, ext))
+        changed = copy.deepcopy(transcript)
+        changed["integrated_head"] = "c" * 40
+        self.assertNotEqual(ev.cohort_replay_keys(transcript, ext)[2], ev.cohort_replay_keys(changed, ext)[2])
 
     def test_an_invalid_run_outside_a_cohort_result_is_ungradable_not_a_crash(self) -> None:
         shutil.copytree(REPO / "evaluation" / "fixtures", self.root / "evaluation" / "fixtures")
