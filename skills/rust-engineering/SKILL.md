@@ -91,6 +91,8 @@ APPLICABLE, STALE, INCOMPLETE or INVALID with reasons; run it with `--help`
 semantics in its header. It never prints APPLICABLE without the verification
 receipt. Without it, apply the cross-agent evidence pattern by hand.
 `scripts/discover_context.py` prints project facts (no archetype verdict); see context-discovery.
+`scripts/compare_benchmarks.py` compares two benchmark records by sample range
+(IMPROVED, REGRESSED, INCONCLUSIVE or INCOMPARABLE); see the trade-offs reference.
 
 ## Without optional tools
 
