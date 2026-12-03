@@ -1,0 +1,44 @@
+{
+  "schema": "are.policy/v1",
+  "scope": {
+    "level": "repository",
+    "label": "demo-repo"
+  },
+  "invariants_ack": {
+    "does_not_loosen_invariants": true,
+    "does_not_grant_permissions": true,
+    "does_not_replace_final_verification": true
+  },
+  "hard_constraints": [
+    {
+      "id": "msrv",
+      "kind": "msrv",
+      "statement": "MSRV stays at 1.75.",
+      "applies_to": [
+        "crates/core/**",
+        "Cargo.toml"
+      ]
+    }
+  ],
+  "preferences": [
+    {
+      "id": "p1",
+      "objective": "latency",
+      "direction": "minimize"
+    },
+    {
+      "id": "p2",
+      "objective": "binary-size",
+      "direction": "maintain",
+      "note": "Secondary to latency."
+    }
+  ],
+  "required_verification": [
+    {
+      "id": "ci",
+      "name": "workspace-test",
+      "authoritative": true,
+      "defined_in": ".github/workflows/ci.yml"
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "schema": "are.policy/v1",
+  "scope": {
+    "level": "repository",
+    "label": "demo-repo"
+  },
+  "invariants_ack": {
+    "does_not_loosen_invariants": true,
+    "does_not_grant_permissions": true,
+    "does_not_replace_final_verification": true
+  },
+  "patterns": {
+    "verify-empty-test-selection": {
+      "requires": [
+        "[observed] 0 when ok",
+        "[observed] 1 when ok",
+        "[observed] 2 when ok",
+        "[observed] 3 when ok",
+        "[observed] 4 when ok",
+        "[observed] 5 when ok",
+        "[observed] 6 when ok",
+        "[observed] 7 when ok",
+        "[observed] 8 when ok",
+        "[observed] 9 when ok",
+        "[observed] 10 when ok",
+        "[observed] 11 when ok",
+        "[observed] 12 when ok",
+        "[observed] 13 when ok",
+        "[observed] 14 when ok",
+        "[observed] 15 when ok",
+        "[observed] 16 when ok",
+        "[observed] 17 when ok",
+        "[observed] 18 when ok",
+        "[observed] 19 when ok",
+        "[observed] 20 when ok",
+        "[observed] 21 when ok",
+        "[observed] 22 when ok",
+        "[observed] 23 when ok",
+        "[observed] 24 when ok",
+        "[observed] 25 when ok",
+        "[observed] 26 when ok",
+        "[observed] 27 when ok",
+        "[observed] 28 when ok",
+        "[observed] 29 when ok",
+        "[observed] 30 when ok",
+        "[observed] 31 when ok",
+        "[observed] 32 when ok",
+        "[observed] 33 when ok",
+        "[observed] 34 when ok",
+        "[observed] 35 when ok",
+        "[observed] 36 when ok",
+        "[observed] 37 when ok",
+        "[observed] 38 when ok",
+        "[observed] 39 when ok",
+        "[observed] 40 when ok",
+        "[observed] 41 when ok",
+        "[observed] 42 when ok",
+        "[observed] 43 when ok",
+        "[observed] 44 when ok",
+        "[observed] 45 when ok",
+        "[observed] 46 when ok",
+        "[observed] 47 when ok",
+        "[observed] 48 when ok",
+        "[observed] 49 when ok",
+        "[observed] 50 when ok"
+      ]
+    }
+  }
+}
