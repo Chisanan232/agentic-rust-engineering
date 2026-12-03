@@ -313,12 +313,14 @@ class LedgerError(ValueError):
 
 
 def utc_text(moment: dt.datetime) -> str:
+    if moment.tzinfo is None or moment.utcoffset() is None:
+        raise LedgerError("clock: a naive datetime would be read as local time")
     return moment.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _is_measure(value: object) -> bool:
     if isinstance(value, dict):
-        return value == NOT_MEASURED
+        return len(value) == 1 and value.get("not_measured") is True  # `==` would accept 1 and 1.0, which equal True
     return not isinstance(value, bool) and isinstance(value, (int, float)) and _number(value) is not None
 
 
@@ -593,6 +595,8 @@ def access_log_doc(run_dir: str, toolchain_roots: list[str], rows: list[dict], c
     out: list[dict] = []
 
     def add(label: object, path: object) -> None:
+        if len(out) > MAX_ACCESS_ROWS:
+            return  # over the cap already: the log is not collected, and no further row is built or multiplied by the covered agents
         shown = path if valid_path(path) else UNREPRESENTABLE_PATH
         for who in ([label] if isinstance(label, str) and label in covered else covered):  # an unknown label is every agent's
             out.append({"agent_label": who, "path": shown})
