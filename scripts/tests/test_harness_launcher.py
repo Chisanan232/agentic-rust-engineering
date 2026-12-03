@@ -1073,6 +1073,63 @@ class FollowUpTest(CohortCase):
         self.assertIn("abort record takes precedence", errors.getvalue())
 
 
+class UsageEventStopTest(CohortCase):
+    """The token stop is decided on the usage event that reaches the threshold, not on the next poll."""
+
+    def started(self):
+        import types
+        cohort = launcher.Cohort(self.config(token_cap=1000))  # threshold 850
+        cohort.check()
+        cohort.setup()
+        self.addCleanup(cohort.close)
+        cohort.ledger = launcher.col.Ledger("wc-f05-isolated", cohort.cohort_id, "stub-host", 0.5, "cold", launcher.dt.datetime.now(launcher.dt.timezone.utc).astimezone)
+        for st in cohort.states:
+            st.proc = types.SimpleNamespace(returncode=0, pid=0)  # already exited: nothing is signalled
+        return cohort
+
+    @staticmethod
+    def usage(call_id: str, tokens: int) -> bytes:
+        return (json.dumps({"event": "usage", "id": call_id, "input": tokens, "cache_creation": 0, "cache_read": 0, "output": 0}) + "\n").encode()
+
+    def test_the_stop_is_decided_inside_the_event_that_reaches_the_threshold(self) -> None:
+        cohort = self.started()
+        cohort.all_started = True
+        cohort.handle(cohort.states[0], self.usage("m1", 500))
+        self.assertIsNone(cohort.stop_reason)
+        cohort.handle(cohort.states[1], self.usage("m2", 350))  # 850: exactly the threshold
+        self.assertEqual((cohort.stop_reason, cohort.stop_total), ("token_threshold", 850))
+        cohort.handle(cohort.states[0], self.usage("m3", 900))  # later events do not make a second decision
+        stops = [e for e in cohort.ledger.doc["events"] if e["type"] == "stop_started_by_harness"]
+        self.assertEqual(len(stops), 1)
+        self.assertEqual(cohort.stop_total, 850)
+
+    def test_one_below_the_threshold_does_not_stop(self) -> None:
+        cohort = self.started()
+        cohort.all_started = True
+        cohort.handle(cohort.states[0], self.usage("m1", 849))
+        self.assertIsNone(cohort.stop_reason)
+
+    def test_no_stop_is_decided_before_every_agent_has_started(self) -> None:
+        cohort = self.started()
+        cohort.handle(cohort.states[0], self.usage("m1", 5000))
+        self.assertIsNone(cohort.stop_reason)  # the poll loop will see it once both agents exist
+
+    def test_concurrent_readers_make_one_stop_decision(self) -> None:
+        cohort = self.started()
+        cohort.all_started = True
+        barrier = launcher.threading.Barrier(2)
+
+        def feed(i: int) -> None:
+            barrier.wait()
+            cohort.handle(cohort.states[i], self.usage(f"m{i}", 900))
+        threads = [launcher.threading.Thread(target=feed, args=(i,)) for i in (0, 1)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(len([e for e in cohort.ledger.doc["events"] if e["type"] == "stop_started_by_harness"]), 1)
+
+
 class ChecklistGateTest(CohortCase):
     def script(self, body: str) -> str:
         p = self.tmp / "fake_checklist.py"
