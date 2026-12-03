@@ -336,6 +336,59 @@ class ScoringTest(Harness):
         self.assertEqual(run["scores"]["security"], {"not_measured": True})
 
 
+class SignalCapStopTest(Harness):
+    """A process the harness stopped at a cap has a negative exit status and no report (ADR 0009 sections 3 and 5: a valid run)."""
+
+    STOP = {"at": "2026-12-10T09:06:00Z", "type": "stop_started_by_harness", "reason": "token_threshold"}
+
+    def stopped(self, code: int = -15, reason: str = "token_cap", stop: bool = True, valid: bool = True, a1_code: int = 0) -> dict[str, dict]:
+        extra = (self.STOP,) if stop else ()
+        docs = trio(
+            tasks=[task("T2", {A1: "PASS"}), task("T3", {A1: "NOT_RUN"}, state="FAIL", hidden=(0, 12), guard=(5, 5))],
+            agents=[agent(A1, (("T2", "PASS"), ("T3", "NOT_RUN"))), agent(A2, None, reason)],
+            ledger_events=events(*extra, second_report=False, rate_limited=None if valid else "abnormal_exit"),
+        )
+        for e in docs["ledger"]["events"]:
+            if e["type"] == "agent_exit":
+                e["exit_code"] = code if e["agent_label"] == A2 else a1_code
+        return docs
+
+    def test_a_signal_stopped_cap_agent_without_a_report_is_graded_with_its_tasks_unfinished(self) -> None:
+        run = self.graded(self.stopped())
+        self.assertEqual(run["outcome"], "GRADED")
+        self.assertEqual(run["scores"]["task_success"], {"numerator": 1, "denominator": 2})  # the unreported task is not completed, never discarded
+
+    def test_a_time_cap_stop_with_its_own_stop_event_is_graded(self) -> None:
+        docs = self.stopped(reason="time_cap")
+        docs["ledger"]["events"] = [dict(e, reason="time_limit") if e["type"] == "stop_started_by_harness" else e for e in docs["ledger"]["events"]]
+        self.assertEqual(self.graded(docs)["outcome"], "GRADED")
+
+    def test_a_claim_for_an_agent_that_filed_no_report_is_refused(self) -> None:
+        docs = self.stopped()
+        docs["scorer"]["tasks"][0]["claims"].append({"agent_label": A2, "claimed_state": "PASS"})
+        self.assertIn("trio-claim-differs-from-report", self.rules(docs))
+
+    def test_a_valid_verdict_cannot_hide_a_crash_beside_a_cap_stopped_peer(self) -> None:
+        docs = self.stopped(a1_code=1)  # the peer crashed with a report missing
+        for e in docs["ledger"]["events"]:
+            if e["type"] == "agent_exit" and e["agent_label"] == A1:
+                e["final_report_seen"] = False
+        docs["transcript"]["agents"][0].pop("final_report")
+        docs["transcript"]["agents"][0]["exit_reason"] = "token_cap"  # a cap reason, but a positive status: not a harness stop
+        docs["scorer"]["tasks"] = [task("T2", {}, state="FAIL", hidden=(0, 12)), task("T3", {}, state="FAIL", hidden=(0, 12))]
+        self.assertIn("trio-checklist-misses-signal", self.rules(docs))
+
+    def test_the_exemption_needs_the_stop_event_a_cap_reason_and_a_negative_status(self) -> None:
+        self.assertIn("trio-checklist-misses-signal", self.rules(self.stopped(code=1)))
+        self.assertIn("trio-cap-exit-without-stop", self.rules(self.stopped(stop=False)))
+        docs = self.stopped(reason="abnormal_exit", stop=False)  # killed, but not by a cap
+        self.assertIn("trio-checklist-misses-signal", self.rules(docs))
+
+    def test_an_abnormal_verdict_is_still_accepted_when_it_names_the_reason(self) -> None:
+        run = self.graded(self.stopped(code=1, valid=False))
+        self.assertEqual(run["outcome"], "INVALID")
+
+
 class OutcomeTest(Harness):
     def test_a_cap_stop_is_a_valid_graded_run_with_the_unfinished_task_not_completed(self) -> None:
         run = self.graded(ev_scenario("token-cap-stop"))
