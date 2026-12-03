@@ -133,7 +133,7 @@ def reserved(rel: str) -> bool:
 JOIN_S = 5.0  # how long a stream reader thread is waited for after its agent's process group is gone
 HOOK_WAIT_TRIES = 200
 HOOK_WAIT_S = 0.05
-FROZEN_CHECKLIST_SHA256 = "ee262ff1fa089c28d0e26d9a0094d44f4cbd21a6e1d6d0d02f8b3960b8579d61"  # checklist-2 (`checklist_2.py`), ADR 0009 section 9; checklist-1 stays frozen but is no longer accepted
+FROZEN_CHECKLIST_SHA256 = "76ce78b5ac83e19c53b2f03f17a0d230c4111b8e34ae550169268cbb1d4cc8bb"  # checklist-2 (`checklist_2.py`), ADR 0009 section 9; checklist-1 stays frozen but is no longer accepted
 # Names the macOS runtime adds to every process at exec, outside the launcher's control; they carry a locale code, not a credential.
 OS_INJECTED_NAMES = ("__CF_USER_TEXT_ENCODING",)
 

@@ -260,15 +260,16 @@ def cap_stopped_labels(ctx: Context) -> set[str]:
     stop_events = ctx.events_of("stop_started_by_harness")
     if len(stop_events) != 1:
         return set()  # none: nothing to exempt; several: ambiguous, reported by the rule below
-    stops = {stop_events[0].get("reason")}
+    stop_reason = stop_events[0].get("reason")  # a forged or malformed reason (missing, null, list) equals no cap's reason and exempts nobody
     exits: dict[str, list[dict]] = {}
     for e in ctx.events_of("agent_exit"):
         exits.setdefault(e["agent_label"], []).append(e)
     out: set[str] = set()
     for agent in ctx.transcript["agents"]:
-        needed = STOP_OF_CAP_EXIT.get(agent["exit_reason"])
+        reason = agent["exit_reason"]
+        needed = STOP_OF_CAP_EXIT.get(reason) if isinstance(reason, str) else None
         mine = exits.get(agent["agent_label"], [])
-        if needed in stops and len(mine) == 1 and isinstance(mine[0]["exit_code"], int) and not isinstance(mine[0]["exit_code"], bool) and mine[0]["exit_code"] < 0:
+        if needed is not None and isinstance(stop_reason, str) and stop_reason == needed and len(mine) == 1 and isinstance(mine[0]["exit_code"], int) and not isinstance(mine[0]["exit_code"], bool) and mine[0]["exit_code"] < 0:
             out.add(agent["agent_label"])
     return out
 
