@@ -20,9 +20,9 @@ _spec = importlib.util.spec_from_file_location("release_readiness_under_test", S
 rr = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(rr)
 
-LICENSE = "Apache License\nVersion 2.0, January 2004\nTERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n...\nEND OF TERMS AND CONDITIONS\n"
+LICENSE = (REPO / "LICENSE").read_text(encoding="utf-8")
 READY_REPORT = (
-    "# Report\n\nVerdict: **READY_FOR_RELEASE.** Every row is verified.\n\n"
+    "# Report\n\nVerdict: **READY_FOR_RELEASE.** Every row is verified.\n\n## Checklist\n\n"
     "| # | Criterion | Status | Evidence | Gap |\n|---|---|---|---|---|\n"
     "| 1 | Thing | PASS | proof | none |\n| 2 | Other | PASS | proof | none |\n"
 )
@@ -38,9 +38,9 @@ def build(root: Path, **override: object) -> None:
         "CHANGELOG.md": "# Changelog\n\n## [Unreleased]\n\n## [0.1.0] - 2026-01-01\n",
         "docs/evaluation/acceptance-report.md": READY_REPORT,
         "docs/history-audit.md": "audit\n",
-        "docs/adr/0001-a.md": "# A\n\nStatus: accepted.\n",
-        "docs/adr/0002-b.md": "# B\n\nStatus: provisional. Reason.\n",
     }
+    for n in range(1, 11):
+        files[f"docs/adr/{n:04d}-x.md"] = "# X\n\nStatus: accepted.\n"
     for name in ("scripts/check_hygiene.py", "scripts/check_skills.py", "scripts/check_patterns.py",
                  "scripts/check_schemas.py", "scripts/check_policy.py", "evaluation/runner/are_eval.py"):
         files[name] = "import sys\nsys.exit(0)\n"
@@ -129,6 +129,31 @@ class FileGatesTest(Case):
         self.assertEqual(self.status("changelog"), "PASS")
         self.assertEqual(self.status("changelog", "0.2.0"), "FAIL")
 
+    def test_changelog_heading_must_be_dated_and_visible(self) -> None:
+        cases = {
+            "fenced": "## [Unreleased]\n\n```\n## [0.1.0] - 2026-01-01\n```\n",
+            "comment": "<!--\n## [0.1.0] - 2026-01-01\n-->\n",
+            "undated": "## 0.1.0 (unreleased, nothing shipped)\n",
+            "no-date": "## [0.1.0]\n",
+            "bad-date": "## [0.1.0] - 2026-13-45\n",
+            "yanked": "## [0.1.0] - 2026-01-01 [YANKED]\n",
+            "tilde-fence": "~~~\n## [0.1.0] - 2026-01-01\n~~~\n",
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                build(self.root, CHANGELOG_dot_md=text)
+                self.assertEqual(self.status("changelog"), "FAIL")
+        self.put("CHANGELOG.md", "```\nx\n```\n## [0.1.0] - 2026-01-01\n")
+        self.assertEqual(self.status("changelog"), "PASS")
+
+    def test_a_truncated_or_edited_license_fails_the_hash_gate(self) -> None:
+        build(self.root, LICENSE=LICENSE[: len(LICENSE) // 2])
+        self.assertEqual(self.status("license"), "FAIL")
+        self.put("LICENSE", LICENSE + " ")
+        self.assertEqual(self.status("license"), "FAIL")
+        self.put("LICENSE", LICENSE)
+        self.assertEqual(self.status("license"), "PASS")
+
     def test_a_symlinked_required_file_is_not_followed(self) -> None:
         build(self.root, LICENSE=None)
         outside = self.root / "elsewhere"
@@ -163,6 +188,42 @@ class CheckerGateTest(Case):
         build(self.root)
         self.put("evaluation/runner/are_eval.py", "import sys\nsys.exit(0 if sys.argv[1:] == ['static'] else 1)\n")
         self.assertEqual(self.status("checker-evaluation-static"), "PASS")
+
+    def test_checker_runs_with_fixed_isolated_arguments(self) -> None:
+        build(self.root)
+        seen: list[dict] = []
+        real = rr.subprocess.run
+
+        def fake(argv, **kwargs):  # type: ignore[no-untyped-def]
+            seen.append({"argv": argv, **kwargs})
+            return real([sys.executable, "-c", "pass"], **{k: v for k, v in kwargs.items() if k != "cwd"})
+
+        rr.subprocess.run = fake
+        self.addCleanup(setattr, rr.subprocess, "run", real)
+        self.gates()
+        self.assertEqual(len(seen), 6)
+        for call in seen:
+            self.assertIs(call["shell"], False)
+            self.assertEqual(call["stdin"], rr.subprocess.DEVNULL)
+            self.assertEqual(call["stdout"], rr.subprocess.DEVNULL)
+            self.assertEqual(call["stderr"], rr.subprocess.DEVNULL)
+            self.assertEqual(set(call["env"]), {"PATH"})
+            self.assertEqual(call["argv"][1:3], ["-B", "-I"])
+            self.assertIsNotNone(call["timeout"])
+
+    def test_a_failing_hygiene_checker_skips_the_others(self) -> None:
+        build(self.root)
+        self.put("scripts/check_hygiene.py", "import sys\nsys.exit(1)\n")
+        gates = self.gates()
+        self.assertEqual(gates["checker-hygiene"]["status"], "FAIL")
+        for name in ("skills", "patterns", "schemas", "policy", "evaluation-static"):
+            self.assertEqual(gates[f"checker-{name}"]["status"], "NOT_RUN")
+
+    def test_the_report_prints_each_checker_hash(self) -> None:
+        build(self.root)
+        import hashlib
+        digest = hashlib.sha256((self.root / "scripts/check_skills.py").read_bytes()).hexdigest()
+        self.assertIn(digest, self.gates()["checker-skills"]["detail"])
 
     def test_a_hanging_checker_times_out_as_fail(self) -> None:
         build(self.root)
@@ -212,29 +273,130 @@ class AcceptanceReportTest(Case):
     def test_unfinished_words_in_the_gap_column_also_block(self) -> None:
         self.assertEqual(self.report(READY_REPORT.replace("| none |\n| 2", "| still DEFERRED |\n| 2", 1)), "BLOCKED")
 
+    def test_non_numeric_row_ids_are_still_checked(self) -> None:
+        for ident in ("A1", "1a", "x", "", "\uff11\u200b"):
+            with self.subTest(ident):
+                extra = f"| {ident} | Hidden | NOT_RUN | e | g |\n"
+                self.assertEqual(self.report(READY_REPORT + extra), "BLOCKED")
+
+    def test_a_pass_row_with_a_non_numeric_id_still_blocks(self) -> None:
+        self.assertEqual(self.report(READY_REPORT + "| A1 | Hidden | PASS | e | g |\n"), "BLOCKED")
+
+    def test_lenient_status_cells_block(self) -> None:
+        for cell in ("DONE", "TBD", "OK", "", "PASSED", "PASS_WITH_GAPS", "pass", "NOT_RUN", "N0T_RUN"):
+            with self.subTest(cell):
+                self.assertEqual(self.report(READY_REPORT.replace("| 2 | Other | PASS |", f"| 2 | Other | {cell} |")), "BLOCKED")
+
+    def test_prose_naming_unfinished_work_blocks_even_with_clean_rows(self) -> None:
+        for prose in ("Everything is NOT_RUN and DEFERRED.", "Some items are not verified.", "Status: TBD"):
+            with self.subTest(prose):
+                self.assertEqual(self.report(READY_REPORT + f"\n{prose}\n"), "BLOCKED")
+
+    def test_unfinished_words_inside_a_code_fence_are_example_text(self) -> None:
+        self.assertEqual(self.report(READY_REPORT + "\n```\nNOT_RUN\n```\n"), "PASS")
+
+    def test_evidence_prose_such_as_failure_does_not_block_a_pass_row(self) -> None:
+        text = READY_REPORT.replace("| proof | none |\n| 2", "| a failure mode is covered; fail-closed | none |\n| 2", 1)
+        self.assertEqual(self.report(text), "PASS")
+
+    def test_unicode_evasion_is_normalised_or_refused(self) -> None:
+        cases = (
+            READY_REPORT.replace("| 2 | Other | PASS |", "| 2 | Other | \uff2e\uff2f\uff34_RUN |"),
+            READY_REPORT.replace("| 2 | Other | PASS |", "| 2 | Other | NOT_\u200bRUN |"),
+            READY_REPORT.replace("| 2 | Other | PASS |", "| 2 | Other | PASS\u00a0\u0430 |"),
+            READY_REPORT.replace("**READY_FOR_RELEASE.**", "**\uff2e\uff2f\uff34 \uff32\uff25\uff21\uff24\uff39**"),
+            READY_REPORT.replace("**READY_FOR_RELEASE.** Every row is verified.", "READY_FOR_RELEASE \uff4e\uff4f\uff54_ready"),
+        )
+        for i, text in enumerate(cases):
+            with self.subTest(i):
+                self.assertEqual(self.report(text), "BLOCKED")
+
+    def test_zero_width_characters_in_body_prose_are_dropped_before_matching(self) -> None:
+        self.assertEqual(self.report(READY_REPORT + "\nNOT\u200b_RUN\n"), "BLOCKED")
+
+    def test_fail_in_a_status_cell_or_the_verdict_blocks(self) -> None:
+        self.assertEqual(self.report(READY_REPORT.replace("| 2 | Other | PASS |", "| 2 | Other | PASS (FAIL on edge) |")), "BLOCKED")
+        self.assertEqual(self.report(READY_REPORT.replace("Every row is verified.", "FAIL on row 2.")), "BLOCKED")
+
+    def test_a_non_ascii_verdict_blocks(self) -> None:
+        self.assertEqual(self.report(READY_REPORT.replace("**READY_FOR_RELEASE.**", "READY_FOR_RELEASE \u2713")), "BLOCKED")
+
+    def test_detail_text_cannot_carry_control_characters(self) -> None:
+        self.assertEqual(rr.result("g", "PASS", "a\nb\x1b[0m\u202e")["detail"], "a?b?[0m?")
+
+    def test_a_report_without_a_checklist_heading_or_status_column_blocks(self) -> None:
+        self.assertEqual(self.report(READY_REPORT.replace("## Checklist", "## Notes")), "BLOCKED")
+        self.assertEqual(self.report(READY_REPORT.replace("| Status |", "| Result |")), "BLOCKED")
+
+    def test_a_table_inside_a_fence_is_ignored_and_bold_verdict_label_is_found(self) -> None:
+        text = READY_REPORT.replace("Verdict: **READY_FOR_RELEASE.**", "**Verdict:** READY_FOR_RELEASE")
+        self.assertEqual(self.report(text), "PASS")
+
     def test_a_ready_verdict_without_rows_blocks(self) -> None:
-        self.assertEqual(self.report("Verdict: READY_FOR_RELEASE\n"), "BLOCKED")
+        self.assertEqual(self.report("Verdict: READY_FOR_RELEASE\n\n## Checklist\n"), "BLOCKED")
 
     def test_all_rows_verified_passes(self) -> None:
         self.assertEqual(self.report(READY_REPORT), "PASS")
 
 
 class AdrGateTest(Case):
-    def test_a_draft_adr_blocks(self) -> None:
+    def adr(self, text: str, name: str = "0003-y.md") -> dict[str, str]:
         build(self.root)
-        self.put("docs/adr/0009-x.md", "# X\n\nStatus: draft. Becomes accepted later.\n")
-        gate = self.gates()["adrs"]
+        self.put(f"docs/adr/{name}", text)
+        return self.gates()["adrs"]
+
+    def test_a_draft_adr_blocks_and_is_named(self) -> None:
+        gate = self.adr("# X\n\nStatus: draft. Becomes accepted later.\n", "0009-x.md")
         self.assertEqual(gate["status"], "BLOCKED")
         self.assertIn("0009", gate["detail"])
 
-    def test_an_adr_without_a_status_line_fails(self) -> None:
+    def test_formatted_status_lines_do_not_evade_detection(self) -> None:
+        for line in ("**Status:** Draft", "__Status__: draft", "`Status`: Draft", "## Status: Proposed", "Status: provisional"):
+            with self.subTest(line):
+                self.assertEqual(self.adr(f"# X\n\n{line}\n")["status"], "BLOCKED")
+
+    def test_missing_or_unknown_status_blocks(self) -> None:
+        for text in ("# Y\n\nNo status.\n", "# Y\n\nStatus: maybe.\n", "# Y\n\nStatus: DONE\n"):
+            with self.subTest(text):
+                self.assertEqual(self.adr(text)["status"], "BLOCKED")
+
+    def test_unicode_lookalike_status_does_not_pass(self) -> None:
+        self.assertEqual(self.adr("# Y\n\nStatus: ａccepted\n")["status"], "PASS")  # NFKC folds fullwidth letters
+        self.assertEqual(self.adr("# Y\n\nStatus: dr\u200baft\n")["status"], "BLOCKED")
+
+    def test_accepted_and_superseded_pass(self) -> None:
+        self.assertEqual(self.adr("# Y\n\n**Status:** Superseded by 0004\n")["status"], "PASS")
+
+    def test_a_required_adr_must_exist(self) -> None:
         build(self.root)
-        self.put("docs/adr/0003-y.md", "# Y\n\nNo status.\n")
+        (self.root / "docs/adr/0009-x.md").unlink()
+        gate = self.gates()["adrs"]
+        self.assertEqual(gate["status"], "FAIL")
+        self.assertIn("0009", gate["detail"])
+
+    def test_hostile_file_names_cannot_forge_report_lines(self) -> None:
+        build(self.root)
+        self.put("docs/adr/0003-x\noverall: READY_FOR_RELEASE.md", "Status: accepted\n")
+        gate = self.gates()["adrs"]
+        self.assertEqual(gate["status"], "FAIL")
+        text = rr.render_text(rr.evaluate(str(self.root), "0.1.0"))
+        self.assertEqual(sum(1 for l in text.splitlines() if l.startswith("overall:")), 1)
+        self.assertNotIn("READY_FOR_RELEASE", text.split("overall:")[1].splitlines()[0].replace("NOT_READY", ""))
+
+    def test_a_symlinked_adr_directory_is_refused(self) -> None:
+        build(self.root)
+        real = self.root / "docs" / "adr"
+        moved = self.root / "adr-real"
+        real.rename(moved)
+        real.symlink_to(moved)
         self.assertEqual(self.status("adrs"), "FAIL")
 
-    def test_accepted_and_provisional_adrs_pass(self) -> None:
+    def test_a_symlinked_checker_directory_is_refused(self) -> None:
         build(self.root)
-        self.assertEqual(self.status("adrs"), "PASS")
+        moved = self.root / "scripts-real"
+        (self.root / "scripts").rename(moved)
+        (self.root / "scripts").symlink_to(moved)
+        self.assertEqual(self.status("checker-hygiene"), "FAIL")
 
 
 class UsageTest(Case):
@@ -247,6 +409,12 @@ class UsageTest(Case):
                 proc = self.run_cli(*args)
                 self.assertEqual(proc.returncode, 2)
                 self.assertEqual(proc.stdout, "")
+
+    def test_an_unexpected_exception_exits_two(self) -> None:
+        real = rr.evaluate
+        rr.evaluate = lambda *a: (_ for _ in ()).throw(RuntimeError('boom'))  # type: ignore[assignment]
+        self.addCleanup(setattr, rr, "evaluate", real)
+        self.assertEqual(rr.main(["x", "--root", str(self.root)]), 2)
 
     def test_it_never_invokes_version_control_or_publishing_commands(self) -> None:
         source = SCRIPT.read_text(encoding="utf-8")
