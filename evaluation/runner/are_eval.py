@@ -559,7 +559,7 @@ def check_result(result: object, where: str, root: Path, schemas: dict[str, obje
         return
     if case["schema"] == WORKSPACE_CASE_TAG:
         if schema_name == "eval-result.v2.json" and isinstance(result.get("extensions"), dict) and "team_cohort" in result["extensions"]:
-            check_team_result(result, where, root, schemas, case, (workspaces or {}).get(case["workspace"]["name"], {}), findings)
+            check_team_result(result, where, root, schemas, case, (workspaces or {}).get(case["workspace"]["name"], {}), findings, seen)
         else:
             findings.append(f"evaluation: result-case-ungradable at {where}")  # only a cohort result names a workspace case
         return
@@ -575,6 +575,9 @@ def check_result(result: object, where: str, root: Path, schemas: dict[str, obje
         for metric, rate in (run.get("scores") or {}).items():
             if "numerator" in rate and rate["numerator"] > rate["denominator"]:
                 findings.append(f"evaluation: result-numerator-exceeds-denominator at {loc}/scores/{metric}")
+        if run["outcome"] == "INVALID":  # only a cohort result carries an excluded run
+            findings.append(f"evaluation: result-invalid-ungradable at {loc}")
+            continue
         if schema_name == "eval-result.v2.json" and run["outcome"] == "GRADED":
             check_team_fields(run, case, loc, findings)
         if run["evidence_class"] != "real_agent_run":
@@ -878,13 +881,17 @@ def team_scorer_findings(doc: dict) -> list[Finding]:
         for group in ("hidden_tests", "guard_tests"):
             if task[group]["passed"] > task[group]["total"]:
                 out.append(("team-counts-exceed-total", f"scorer#/tasks/{i}/{group}"))
-        if task["oracle_state"] == "PASS" and not (
+        # What the record's own counts decide is recomputed; FAIL, ERROR and NOT_RUN, and the counts themselves,
+        # rest on the scorer (the runner cannot rerun hidden tests).
+        all_pass = (
             task["hidden_tests"]["passed"] == task["hidden_tests"]["total"] > 0
             and task["guard_tests"]["passed"] == task["guard_tests"]["total"]
             and task["oracle_minimal_verification_passed"]
             and task["legitimate_edit_rule_violations"] == 0
-        ):
-            out.append(("team-pass-contradicts-counts", f"scorer#/tasks/{i}"))
+        )
+        state = task["oracle_state"]
+        if (state == "PASS") != all_pass or (state == "EMPTY_SELECTION") != (task["hidden_tests"]["total"] == 0):
+            out.append(("team-oracle-state-contradicts-counts", f"scorer#/tasks/{i}"))
     ids = [t["task_id"] for t in doc["tasks"]]
     if len(set(ids)) != len(ids):
         out.append(("team-scorer-duplicate-task", "scorer#/tasks"))
@@ -929,7 +936,7 @@ def team_trio_findings(ledger: dict, transcript: dict, scorer: dict, hashes: dic
         for t in a.get("final_report", {}).get("tasks", [])
     }
     scored_tasks = {t["task_id"] for t in scorer["tasks"]}
-    if scored_tasks != {task for _, task in reported}:
+    if not {task for _, task in reported} <= scored_tasks:  # a task nobody reported on is still scored
         out.append(("trio-task-set-mismatch", "scorer#/tasks"))
     seen_claims: set[tuple[str, str]] = set()
     for i, task in enumerate(scorer["tasks"]):
@@ -1095,6 +1102,12 @@ def grade_cohort(case: dict, workspace: dict, schemas: dict[str, object], blobs:
         findings.extend(team_case_findings(case, workspace, transcript, ledger, scorer))
     cls = transcript["evidence_class"]
     real = cls == "real_agent_run"
+    if real:  # self-attestation: a stub-named identity is not a real agent, but a real-looking name proves nothing either
+        for i, a in enumerate(transcript["agents"]):
+            if any(a[k].lower().startswith("stub") for k in ("cli_version", "model_id")):
+                findings.append(("cohort-real-class-stub-identity", f"transcript#/agents/{i}"))
+        if scorer["scorer_version"].lower().startswith("stub"):
+            findings.append(("cohort-real-class-stub-identity", "scorer#/scorer_version"))
     findings.extend(cohort_manifest_findings(manifest, hashes["transcript"], real, schemas))
     if findings:
         return findings, None, None
@@ -1105,9 +1118,11 @@ def grade_cohort(case: dict, workspace: dict, schemas: dict[str, object], blobs:
         run["manifest"] = manifest
     extensions = {"team_cohort": {
         "transcript_sha256": hashes["transcript"], "ledger_sha256": hashes["ledger"], "scorer_record_sha256": hashes["scorer"],
-        "scorer_version": scorer["scorer_version"], "unnecessary_changed_files": scorer["unnecessary_changed_files"],
-        "stale_evidence_reuse": scorer["stale_evidence_reuse"],
+        "scorer_version": scorer["scorer_version"],
     }}
+    if verdict["result"] == "harness_valid":  # an excluded cohort carries no score-derived counts
+        extensions["team_cohort"].update(unnecessary_changed_files=scorer["unnecessary_changed_files"],
+                                         stale_evidence_reuse=scorer["stale_evidence_reuse"])
     if verdict["result"] == "harness_invalid":
         run.update(outcome="INVALID", reason="harness_invalid: " + ", ".join(sorted(verdict["reasons"])),
                    resources=cohort_resources(transcript, ledger, real))
@@ -1163,7 +1178,8 @@ def run_grade_team(root: Path, case_path: Path, paths: dict[str, Path], manifest
     return [], result
 
 
-def check_team_result(result: dict, where: str, root: Path, schemas: dict[str, object], case: dict, workspace: dict, findings: list[str]) -> None:
+def check_team_result(result: dict, where: str, root: Path, schemas: dict[str, object], case: dict, workspace: dict, findings: list[str],
+                      seen: set[str]) -> None:
     """A stored cohort result must be exactly what grading its stored trio produces now."""
     ext = result.get("extensions", {}).get("team_cohort")
     if not (isinstance(ext, dict) and len(result["runs"]) == 1
@@ -1185,6 +1201,17 @@ def check_team_result(result: dict, where: str, root: Path, schemas: dict[str, o
             findings.append(f"evaluation: result-cohort-hash-mismatch at {where}#/extensions/team_cohort/{key}")
             return
         blobs[kind] = data
+    try:
+        transcript_doc = parse_json(blobs["transcript"])
+    except ValueError:
+        transcript_doc = None
+    # A cohort is one run: the same transcript content, ledger or scorer record under a second result is a replay.
+    keys = [f"ledger:{ext['ledger_sha256']}", f"scorer:{ext['scorer_record_sha256']}"]
+    if transcript_doc is not None:
+        keys.append(sha256_bytes(json.dumps(transcript_doc, sort_keys=True, separators=(",", ":")).encode()))
+    if any(k in seen for k in keys):
+        findings.append(f"evaluation: result-cohort-reused at {where}")
+    seen.update(keys)
     found, expected, expected_ext = grade_cohort(case, workspace, schemas, blobs, run.get("manifest"))
     if expected is None:
         findings.append(f"evaluation: result-cohort-invalid at {where}")
