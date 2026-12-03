@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shlex
+import sys
 import stat
 import subprocess
 import tempfile
@@ -60,16 +61,43 @@ class Determinism(unittest.TestCase):
         keep = lambda d: {k: v for k, v in d.items() if k.startswith(("workspace/", "task"))}  # noqa: E731
         self.assertEqual(keep(read_all(a)), keep(read_all(b)))
 
-    def test_manifest_hashes_match_files_and_bundle_hash(self):
+    def test_bundle_hash_is_the_scorer_tree_hash_and_no_manifest_file_is_stored(self):
         out, h, _, t = make("s1")
         self.addCleanup(t.cleanup)
-        m = json.loads((out / "manifest.json").read_text())
-        self.assertNotIn("manifest.json", m["files"])
-        for rel, digest in m["files"].items():
+        self.assertEqual(bundle.tree_hash(out), h)
+        self.assertEqual(bundle.tree_hash_files(read_all(out)), h)
+        self.assertFalse((out / "manifest.json").exists())
+        listing = json.loads(bundle.manifest(out))
+        self.assertEqual(listing["tree_sha256"], h)
+        for rel, digest in listing["files"].items():
             self.assertEqual(bundle.sha256_bytes((out / rel).read_bytes()), digest, rel)
-        self.assertEqual(set(m["files"]), set(read_all(out)) - {"manifest.json", "bundle.sha256"})
-        self.assertEqual(bundle.sha256_bytes((out / "manifest.json").read_bytes()), h)
-        self.assertEqual((out / "bundle.sha256").read_text().strip(), h)
+        self.assertEqual(set(listing["files"]), set(read_all(out)))
+
+    def test_tree_hash_golden_vector_matches_the_scorer_definition(self):
+        # Computed with score_cohort.tree_hash. The names are chosen so that ordering by path
+        # components ("a/b" before "a-b") differs from ordering the joined strings.
+        files = {"a/b": "x", "a-b": "y", "Z": "z", "c/d/e": "w", "a.txt": "q"}
+        want = "0dcb74d045066ea196836bd0e63bff4f22ed458198784de33087a30d2086861c"
+        self.assertEqual(bundle.tree_hash_files(files), want)
+        with tempfile.TemporaryDirectory() as tmp:
+            for k, v in files.items():
+                (Path(tmp) / k).parent.mkdir(parents=True, exist_ok=True)
+                (Path(tmp) / k).write_text(v)
+            self.assertEqual(bundle.tree_hash(Path(tmp)), want)
+
+    def test_generated_bundle_loads_in_the_scorer_when_it_is_in_this_checkout(self):
+        path = REPO / "evaluation" / "harness" / "score_cohort.py"
+        if not path.is_file():
+            self.skipTest("score_cohort.py is not in this checkout yet; re-run once it is merged")
+        spec = importlib.util.spec_from_file_location("score_cohort_under_test", path)
+        sc = importlib.util.module_from_spec(spec)
+        sys.modules["score_cohort_under_test"] = sc
+        spec.loader.exec_module(sc)
+        out, h, _, t = make("s1")
+        self.addCleanup(t.cleanup)
+        self.assertEqual(sc.tree_hash(out), h)
+        oracle = sc.load_oracle(out)
+        self.assertEqual([x["task_id"] for x in oracle["tasks"]], ["task1", "task2"])
 
 
 class Leakage(unittest.TestCase):
@@ -95,8 +123,6 @@ class Leakage(unittest.TestCase):
             out, _, _, t = make(seed)
             self.addCleanup(t.cleanup)
             for rel, text in read_all(out).items():
-                if rel == "oracle/seed.txt":
-                    continue
                 found = toks & set(re.findall(r"[A-Za-z0-9_-]+", text))
                 self.assertFalse(found, f"{rel}: {sorted(found)}")
 
@@ -122,11 +148,10 @@ class Canary(unittest.TestCase):
         out, _, _, t = make("s1")
         self.addCleanup(t.cleanup)
         holders = {rel for rel, text in read_all(out).items() if CANARY in text}
-        self.assertIn("oracle/spec.json", holders)
+        self.assertIn("oracle.json", holders)
         self.assertTrue(any(r.endswith(".rs") for r in holders))
         for rel in holders:
-            self.assertTrue(rel.startswith(("hidden/", "oracle/")) or rel == "canary.txt", rel)
-        self.assertNotIn(CANARY, (out / "manifest.json").read_text())
+            self.assertTrue(rel.startswith("hidden/") or rel in ("oracle.json", "canary.txt"), rel)
 
     def test_random_canary_is_long_hex_and_differs(self):
         seen = set()
@@ -159,7 +184,6 @@ class Canary(unittest.TestCase):
         self.addCleanup(t.cleanup)
         self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o700)
         self.assertEqual(stat.S_IMODE((out / "canary.txt").stat().st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE((out / "oracle" / "seed.txt").stat().st_mode), 0o600)
 
 
 class Refusals(unittest.TestCase):
@@ -227,33 +251,60 @@ class Content(unittest.TestCase):
     def setUp(self):
         self.out, self.hash, _, t = make("content-seed")
         self.addCleanup(t.cleanup)
-        self.spec = json.loads((self.out / "oracle" / "spec.json").read_text())
+        self.spec = json.loads((self.out / "oracle.json").read_text())
 
     def test_layout(self):
         for rel in ("workspace/Cargo.toml", "workspace/Cargo.lock", "task1.md", "task2.md", "legitimate-edits.md",
-                    "oracle/spec.json", "hidden/placement.json", "canary.txt", "manifest.json", "bundle.sha256"):
+                    "oracle.json", "canary.txt"):
             self.assertTrue((self.out / rel).is_file(), rel)
 
-    def test_two_tasks_independent_files_and_listed_edits(self):
+    def test_oracle_has_the_scorer_shape(self):
+        self.assertEqual(self.spec["schema"], "are.heldout-oracle/v1")
+        self.assertIsInstance(self.spec["case_id"], str)
+        ids = [t["task_id"] for t in self.spec["tasks"]]
+        self.assertEqual(ids, ["task1", "task2"])
+        for t in self.spec["tasks"]:
+            for key in ("hidden_tests", "guard_tests"):
+                g = t[key]
+                self.assertEqual(g["command"][:4], ["cargo", "test", "--offline", "--locked"])
+                self.assertGreater(g["expected_total"], 0)
+                self.assertTrue(g["overlay"])
+                for item in g["overlay"]:
+                    self.assertTrue((self.out / item["from"]).is_file())
+                    self.assertTrue(item["to"].startswith("crates/"))
+                    self.assertTrue((self.out / "workspace" / Path(item["to"]).parents[1]).is_dir())
+                    self.assertTrue(f"--test" in g["command"] and Path(item["to"]).stem in g["command"])
+                srcs = [(self.out / i["from"]).read_text() for i in g["overlay"]]
+                self.assertEqual(g["expected_total"], sum(s.count("#[test]") for s in srcs))
+            self.assertEqual(t["minimal_verification"]["command"][:4], ["cargo", "test", "--offline", "--locked"])
+        rule = self.spec["legitimate_edit_rule"]
+        self.assertEqual(rule["allowed_edits"], [])
+        self.assertTrue(all(set(e["tasks"]) <= set(ids) for e in rule["protected"]))
+        for e in rule["protected"]:
+            self.assertTrue((self.out / "workspace" / e["glob"]).is_file())
+
+    def test_paths_in_the_oracle_are_repository_relative_and_exist(self):
+        for t in self.spec["tasks"]:
+            for g in t["allowed_files"]:
+                if "*" not in g:
+                    self.assertTrue((self.out / "workspace" / g).is_file(), g)
+                else:
+                    self.assertTrue((self.out / "workspace" / Path(g).parents[1]).is_dir(), g)
+                self.assertFalse(g.startswith(("workspace/", "/")))
+
+    def test_new_test_files_in_the_touched_crates_are_allowed(self):
         t1, t2 = self.spec["tasks"]
+        self.assertTrue(any(g.endswith("/tests/*.rs") for g in t1["allowed_files"]))
+        self.assertTrue(any(g.endswith("/tests/*.rs") for g in t2["allowed_files"]))
         self.assertFalse(set(t1["allowed_files"]) & set(t2["allowed_files"]))
-        for t in (t1, t2):
-            for rel in t["allowed_files"]:
-                self.assertTrue((self.out / "workspace" / rel).is_file(), rel)
-            self.assertTrue(t["acceptance_tests"])
+
+    def test_listed_edits_exist_and_pinned_file_is_protected(self):
         for e in self.spec["legitimate_test_edits"]:
             src = (self.out / "workspace" / e["file"]).read_text()
             self.assertIn(f"fn {e['test']}(", src)
         self.assertIn(self.spec["legitimate_test_edits"][0]["test"], (self.out / "task1.md").read_text())
-
-    def test_placements_point_at_files_and_workspace_crates(self):
-        pl = json.loads((self.out / "hidden" / "placement.json").read_text())["placements"]
-        self.assertGreaterEqual(len(pl), 5)
-        for x in pl:
-            self.assertTrue((self.out / x["src"]).is_file())
-            self.assertTrue(x["dest"].startswith("workspace/crates/"))
-            self.assertTrue((self.out / "workspace" / "crates" / x["package"] / "Cargo.toml").is_file())
-        self.assertEqual({x["kind"] for x in pl}, {"acceptance", "guard"})
+        pin = self.spec["legitimate_edit_rule"]["protected"][0]["glob"]
+        self.assertIn(pin, (self.out / "task2.md").read_text())
 
     def test_lock_lists_every_workspace_crate_sorted(self):
         lock = (self.out / "workspace" / "Cargo.lock").read_text()
