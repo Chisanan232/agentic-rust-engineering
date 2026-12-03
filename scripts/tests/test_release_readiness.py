@@ -146,6 +146,10 @@ class FileGatesTest(Case):
         self.put("CHANGELOG.md", "```\nx\n```\n## [0.1.0] - 2026-01-01\n")
         self.assertEqual(self.status("changelog"), "PASS")
 
+    def test_an_unclosed_changelog_fence_fails(self) -> None:
+        build(self.root, CHANGELOG_dot_md="## [0.1.0] - 2026-01-01\n\n```\nnever closed\n")
+        self.assertEqual(self.status("changelog"), "FAIL")
+
     def test_a_truncated_or_edited_license_fails_the_hash_gate(self) -> None:
         build(self.root, LICENSE=LICENSE[: len(LICENSE) // 2])
         self.assertEqual(self.status("license"), "FAIL")
@@ -318,6 +322,22 @@ class AcceptanceReportTest(Case):
         self.assertEqual(self.report(READY_REPORT.replace("| 2 | Other | PASS |", "| 2 | Other | PASS (FAIL on edge) |")), "BLOCKED")
         self.assertEqual(self.report(READY_REPORT.replace("Every row is verified.", "FAIL on row 2.")), "BLOCKED")
 
+    def test_a_negation_next_to_the_ready_literal_blocks(self) -> None:
+        for verdict in ("not READY_FOR_RELEASE", "NOT READY_FOR_RELEASE", "never READY_FOR_RELEASE",
+                        "no READY_FOR_RELEASE yet", "READY_FOR_RELEASE: not", "unready READY_FOR_RELEASE"):
+            with self.subTest(verdict):
+                text = READY_REPORT.replace("**READY_FOR_RELEASE.** Every row is verified.", verdict)
+                self.assertEqual(self.report(text), "BLOCKED")
+
+    def test_exactly_one_verdict_line_is_required(self) -> None:
+        extra = "\nVerdict: not READY_FOR_RELEASE\n"
+        self.assertEqual(self.report(READY_REPORT + extra), "BLOCKED")
+        self.assertEqual(self.report(READY_REPORT.replace("Verdict:", "Verdict: READY_FOR_RELEASE\nVerdict:", 1)), "BLOCKED")
+        self.assertEqual(self.report(READY_REPORT.replace("Verdict:", "Summary:", 1)), "FAIL")
+
+    def test_an_unclosed_code_fence_blocks_the_report(self) -> None:
+        self.assertEqual(self.report(READY_REPORT + "\n```\nNOT_RUN everything\n"), "BLOCKED")
+
     def test_a_non_ascii_verdict_blocks(self) -> None:
         self.assertEqual(self.report(READY_REPORT.replace("**READY_FOR_RELEASE.**", "READY_FOR_RELEASE \u2713")), "BLOCKED")
 
@@ -363,6 +383,12 @@ class AdrGateTest(Case):
     def test_unicode_lookalike_status_does_not_pass(self) -> None:
         self.assertEqual(self.adr("# Y\n\nStatus: ａccepted\n")["status"], "PASS")  # NFKC folds fullwidth letters
         self.assertEqual(self.adr("# Y\n\nStatus: dr\u200baft\n")["status"], "BLOCKED")
+
+    def test_a_qualified_accepted_status_does_not_pass(self) -> None:
+        for line in ("accepted (draft)", "accepted-then-withdrawn", "accepted, later rejected", "Accepted; proposed amendment"):
+            with self.subTest(line):
+                self.assertEqual(self.adr(f"# Y\n\nStatus: {line}\n")["status"], "BLOCKED")
+        self.assertEqual(self.adr("# Y\n\nStatus: accepted for M0. Revisit later.\n")["status"], "PASS")
 
     def test_accepted_and_superseded_pass(self) -> None:
         self.assertEqual(self.adr("# Y\n\n**Status:** Superseded by 0004\n")["status"], "PASS")
