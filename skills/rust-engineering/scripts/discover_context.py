@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Report facts about a Rust project's context; never decide what kind of project it is.
 
-Optional, local, read-only, standard library only; no network. Prints one bounded
-JSON object (format_version 1) with:
+Optional, local, standard library only; the script itself opens no network
+connection and writes no file. Its default modes (--metadata, --no-run) execute
+nothing. Prints one bounded JSON object (format_version 1) with:
 
   facts     list of {id, value, evidence_kind, source[, exit_status]}
             evidence_kind is `observed` (a command or file declares it) or
@@ -17,7 +18,10 @@ Choosing an archetype from these facts is the agent's job, under the pattern
 infer-archetype-only-from-evidence; unknown stays unknown.
 
 Usage:
-  discover_context.py [--manifest-dir DIR] [--metadata FILE] [--no-run]
+  discover_context.py [--manifest-dir DIR] [--metadata FILE | --no-run | --trust-checkout]
+
+SAFE BY DEFAULT: for a checkout you do not trust, use --metadata or --no-run. Only
+--trust-checkout runs commands, and it refuses to run without that flag (exit 2).
 
   --manifest-dir DIR  project directory (default: current directory). Only files
                       directly in DIR and its `.cargo/`, `.github/workflows/` are
@@ -26,22 +30,30 @@ Usage:
   --metadata FILE     read a recorded `cargo metadata --format-version 1` JSON
                       file and run nothing at all.
   --no-run            run no command; read files only.
+  --trust-checkout    live mode: run the two commands below in DIR. Cargo and
+                      rustc are started through rustup, which uses the toolchain
+                      the checkout pins (rust-toolchain(.toml), including a
+                      `path =` toolchain), and Cargo may run `rustc` wrappers and
+                      other tools the checkout configures. That executes code the
+                      checkout chooses. Use only on a checkout you already trust to
+                      build. For an untrusted checkout run, in a trusted context,
+                      `cargo metadata --format-version 1 --offline --locked
+                      --no-deps > m.json` and pass `--metadata m.json` here.
 
-Without --metadata or --no-run it runs, in DIR, with a hard timeout and bounded
+With --trust-checkout it runs, in DIR, with a hard timeout and bounded
 stdout capture, exactly:
   cargo metadata --format-version 1 --offline --locked --no-deps
   rustc -vV
 On any nonzero exit of the first it reports the exit status and falls back to
 reading Cargo.toml directly; lock-dependent facts are then `unknown`. stderr is
 discarded, so the reason for a failure is not reported, only its exit status.
-The script itself never writes files or opens a network connection. `--offline
---locked` ask Cargo not to use the network and not to change Cargo.lock. The child
-processes inherit the environment (PATH entries that are not absolute are dropped)
-and RUSTUP_AUTO_INSTALL=0 is set as a best effort against toolchain installation;
-whether rustup honours it is not verified here, so a pinned toolchain could still
-make rustup act. Use --metadata or --no-run to run nothing.
+`--offline --locked` ask Cargo not to use the network and not to change
+Cargo.lock; they do not sandbox it. The child processes inherit the environment
+(PATH entries that are not absolute are dropped) and RUSTUP_AUTO_INSTALL=0 is set
+as a best effort against toolchain installation; whether rustup honours it is not
+verified here. No environment scrubbing or isolation is attempted.
 
-Files are read, never executed: rust-toolchain(.toml), .cargo/config(.toml) (an
+The script itself only reads these files and never executes them: rust-toolchain(.toml), .cargo/config(.toml) (an
 allowlist of key names only; values only for build.jobs and a plain build.target
 triple), Cargo.toml, Cargo.lock (presence), CI configuration (file names only,
 never parsed) and README, CONTRIBUTING, CLAUDE.md, AGENTS.md (names and sizes
@@ -50,7 +62,8 @@ or read. Absolute paths are never printed. Free text from manifests (description
 is reported by length only; names are restricted to a safe character set.
 
 Exit: 0 facts produced and no command ERROR, 1 at least one command ERROR (the
-facts still printed are valid), 2 usage or environment error.
+facts still printed are valid), 2 usage or environment error (including live mode
+requested without --trust-checkout).
 
 Does NOT prove: that the declared targets are the ones built, that the recorded
 metadata matches the checkout, what CI really runs, the workload, or the
@@ -609,17 +622,20 @@ def discover(root: str, metadata_file, no_run: bool) -> tuple[dict, int]:
 
 
 def usage() -> int:
-    print("usage: discover_context.py [--manifest-dir DIR] [--metadata FILE] [--no-run]", file=sys.stderr)
+    print("usage: discover_context.py [--manifest-dir DIR] [--metadata FILE | --no-run | --trust-checkout]", file=sys.stderr)
     return 2
 
 
 def main(argv: list[str]) -> int:
-    manifest_dir, metadata, no_run = ".", None, False
+    manifest_dir, metadata, no_run, trust = ".", None, False, False
     i = 0
     while i < len(argv):
         a = argv[i]
         if a == "--no-run" and not no_run:
             no_run = True
+            i += 1
+        elif a == "--trust-checkout" and not trust:
+            trust = True
             i += 1
         elif a in ("--manifest-dir", "--metadata") and i + 1 < len(argv):
             if a == "--manifest-dir":
@@ -629,6 +645,10 @@ def main(argv: list[str]) -> int:
             i += 2
         else:
             return usage()
+    if metadata is None and not no_run and not trust:
+        print("error: live mode runs the checkout's own toolchain; pass --trust-checkout for a trusted "
+              "checkout, or use --metadata FILE or --no-run (these run nothing)", file=sys.stderr)
+        return 2
     if not os.path.isdir(manifest_dir):
         print("error: --manifest-dir is not a directory", file=sys.stderr)
         return 2

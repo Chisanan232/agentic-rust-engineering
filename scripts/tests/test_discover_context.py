@@ -313,7 +313,7 @@ class LiveModeTest(unittest.TestCase):
 
     def run_live(self, path: str | None = None):
         env = {"PATH": path if path is not None else str(self.bin)}
-        code, stdout, _ = run_cli("--manifest-dir", str(self.proj), env=env)
+        code, stdout, _ = run_cli("--manifest-dir", str(self.proj), "--trust-checkout", env=env)
         return code, json.loads(stdout)
 
     def test_success_records_commands_exit_status_and_rustc_facts(self) -> None:
@@ -368,6 +368,44 @@ class LiveModeTest(unittest.TestCase):
         self.assertEqual((res["status"], res["reason"]), ("ERROR", "timeout"))
 
 
+    def test_live_mode_refuses_without_trust_flag_and_runs_nothing(self) -> None:
+        self.fake("cargo", "ok")
+        self.fake("rustc", "rustc")
+        code, stdout, stderr = run_cli("--manifest-dir", str(self.proj), env={"PATH": str(self.bin)})
+        self.assertEqual((code, stdout), (2, ""))
+        self.assertIn("--trust-checkout", stderr)
+        self.assertFalse((self.bin / "cargo.log").exists())
+        self.assertFalse((self.bin / "rustc.log").exists())
+
+    def test_default_modes_execute_nothing_even_with_a_pinned_path_toolchain(self) -> None:
+        self.fake("cargo", "ok")
+        (self.proj / "rust-toolchain.toml").write_text(f'[toolchain]\npath = "{self.bin}"\n')
+        env = {"PATH": str(self.bin)}
+        for extra in (["--no-run"], ["--metadata", str(FIX / "library.metadata.json")]):
+            code, _, _ = run_cli("--manifest-dir", str(self.proj), *extra, env=env)
+            self.assertEqual(code, 0)
+        self.assertFalse((self.bin / "cargo.log").exists())
+
+    def test_group_kill_ends_a_run_whose_grandchild_holds_the_pipe(self) -> None:
+        # The grandchild inherits stdout. Killing only the leader would leave run_bounded
+        # blocked reading the pipe until the grandchild exits (about 30 s here), so a
+        # prompt return plus a dead grandchild shows the whole group was killed.
+        self.fake("cargo", "spawn")
+        mod = load()
+        started = time.monotonic()
+        mod.run_bounded([str(self.bin / "cargo")], str(self.proj), 1000, 1.0)
+        elapsed = time.monotonic() - started
+        pid = int((self.bin / "cargo.log.pid").read_text())
+        time.sleep(0.3)
+        try:
+            os.kill(pid, 0)
+            alive = True
+            os.kill(pid, 9)
+        except ProcessLookupError:
+            alive = False
+        self.assertLess(elapsed, 10)
+        self.assertFalse(alive)
+
     def test_hang_kills_the_whole_process_group(self) -> None:
         self.fake("cargo", "spawn")
         mod = load()
@@ -392,7 +430,7 @@ class LiveModeTest(unittest.TestCase):
                 shutil.copy(self.bin / "cargo", proj_bin / "cargo")
                 shutil.copy(self.bin / "rustc", proj_bin / "rustc")
                 (self.bin / "cargo.log").unlink(missing_ok=True)
-                code, stdout, _ = run_cli("--manifest-dir", str(self.proj), env={"PATH": path}, cwd=str(self.proj))
+                code, stdout, _ = run_cli("--manifest-dir", str(self.proj), "--trust-checkout", env={"PATH": path}, cwd=str(self.proj))
                 out = json.loads(stdout)
                 self.assertEqual([c["status"] for c in out["commands"]], ["NOT_RUN", "NOT_RUN"])
                 self.assertFalse((self.bin / "cargo.log").exists())
@@ -410,7 +448,7 @@ class RealCargoTest(unittest.TestCase):
             gen = subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=d, capture_output=True, timeout=60)
             if gen.returncode != 0:
                 self.skipTest("cargo could not create a lock file offline")
-            code, stdout, _ = run_cli("--manifest-dir", d, env=dict(os.environ))
+            code, stdout, _ = run_cli("--manifest-dir", d, "--trust-checkout", env=dict(os.environ))
         out = json.loads(stdout)
         f = facts(out)
         self.assertEqual(code, 0)
@@ -476,6 +514,11 @@ class RobustnessTest(unittest.TestCase):
         self.assertEqual(json.dumps(mod.bound(nested)).count("["), mod.MAX_DEPTH)
         wide = {f"k{i}": "y" * mod.MAX_STR for i in range(mod.MAX_ITEMS)}
         self.assertLessEqual(len(json.dumps(mod.bound(wide))), mod.MAX_VALUE_BYTES)
+        under = ["y" * mod.MAX_STR] * (mod.MAX_VALUE_BYTES // (mod.MAX_STR + 4) - 1)
+        self.assertEqual(mod.bound(under), under)  # below the cap: kept whole
+        over = ["y" * mod.MAX_STR] * mod.MAX_ITEMS
+        self.assertGreater(len(json.dumps(over)), mod.MAX_VALUE_BYTES)
+        self.assertEqual(mod.bound(over), "<value too large: omitted>")
 
 
 class NoVerdictTest(unittest.TestCase):
