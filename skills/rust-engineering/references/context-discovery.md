@@ -1,6 +1,6 @@
 # Context discovery
 
-Establish what the project is before choosing an archetype-dependent action. This reference lists the native commands and files to read and how to turn them into evidence. It has no classifier, no weights and no numeric confidence: confidence is the kind of evidence, using the `evidence_kind` values of `schemas/common.v1.json` (`observed`, `inferred`, `user_reported`, `assumed`, `unknown`). The decision gate is the pattern [infer-archetype-only-from-evidence](patterns/infer-archetype-only-from-evidence.md). An optional facts-only script is planned (ADR 0008); until it exists, run the commands by hand.
+Establish what the project is before choosing an archetype-dependent action. This reference lists the native commands and files to read and how to turn them into evidence. It has no classifier, no weights and no numeric confidence: confidence is the kind of evidence, using the `evidence_kind` values of `schemas/common.v1.json` (`observed`, `inferred`, `user_reported`, `assumed`, `unknown`). The decision gate is the pattern [infer-archetype-only-from-evidence](patterns/infer-archetype-only-from-evidence.md). The optional facts-only script `scripts/discover_context.py` runs the read-only commands below (or reads a recorded `cargo metadata` file) and prints facts with their evidence kind and never an archetype; without it, run the commands by hand.
 
 ## Native commands and files
 

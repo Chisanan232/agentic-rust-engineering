@@ -90,6 +90,7 @@ compares another agent's build receipt with your task identity and prints
 APPLICABLE, STALE, INCOMPLETE or INVALID with reasons; run it with `--help`
 semantics in its header. It never prints APPLICABLE without the verification
 receipt. Without it, apply the cross-agent evidence pattern by hand.
+`scripts/discover_context.py` prints project facts (no archetype verdict); see context-discovery.
 
 ## Without optional tools
 
