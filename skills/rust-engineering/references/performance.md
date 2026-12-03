@@ -2,10 +2,10 @@
 
 Use this when a task or claim is about speed, memory, binary size or build time.
 It is the by-hand workflow behind the patterns
-`profile-before-optimizing`,
-`accept-no-optimization-when-within-spread`,
-`diagnose-generic-bloat-by-instance-count` and
-`change-build-profile-only-with-measured-delta-and-compat-check`.
+[profile-before-optimizing](patterns/profile-before-optimizing.md),
+[accept-no-optimization-when-within-spread](patterns/accept-no-optimization-when-within-spread.md),
+[diagnose-generic-bloat-by-instance-count](patterns/diagnose-generic-bloat-by-instance-count.md) and
+[change-build-profile-only-with-measured-delta-and-compat-check](patterns/change-build-profile-only-with-measured-delta-and-compat-check.md).
 Deciding between candidates follows [tradeoffs](tradeoffs.md). No script is needed.
 
 ## Rules that outrank any speed-up
