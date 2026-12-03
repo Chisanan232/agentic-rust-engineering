@@ -21,6 +21,7 @@ UTILITIES = (
     "scripts/check_schemas.py",
     "scripts/check_hygiene.py",
     "scripts/check_patterns.py",
+    "scripts/check_policy.py",
     "scripts/check_skills.py",
 )
 NETWORK = {"socket", "ssl", "urllib", "http", "ftplib", "smtplib", "xmlrpc", "asyncio", "requests", "httpx"}

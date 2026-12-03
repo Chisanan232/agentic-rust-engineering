@@ -1,0 +1,519 @@
+{
+  "schema": "are.policy/v1",
+  "scope": {
+    "level": "repository",
+    "label": "demo-repo"
+  },
+  "invariants_ack": {
+    "does_not_loosen_invariants": true,
+    "does_not_grant_permissions": true,
+    "does_not_replace_final_verification": true
+  },
+  "hard_constraints": [
+    {
+      "id": "c0",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c1",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c2",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c3",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c4",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c5",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c6",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c7",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c8",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c9",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c10",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c11",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c12",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c13",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c14",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c15",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c16",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c17",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c18",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c19",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c20",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c21",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c22",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c23",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c24",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c25",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c26",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c27",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c28",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c29",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c30",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c31",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c32",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c33",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c34",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c35",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c36",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c37",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c38",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c39",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c40",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c41",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c42",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c43",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c44",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c45",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c46",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c47",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c48",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c49",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c50",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c51",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c52",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c53",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c54",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c55",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c56",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c57",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c58",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c59",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c60",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c61",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c62",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c63",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c64",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c65",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c66",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c67",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c68",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c69",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c70",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c71",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c72",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c73",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c74",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c75",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c76",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c77",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c78",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c79",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c80",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c81",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c82",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c83",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c84",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c85",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c86",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c87",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c88",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c89",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c90",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c91",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c92",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c93",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c94",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c95",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c96",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c97",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c98",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c99",
+      "kind": "other",
+      "statement": "s"
+    },
+    {
+      "id": "c100",
+      "kind": "other",
+      "statement": "s"
+    }
+  ]
+}
