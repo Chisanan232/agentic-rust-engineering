@@ -68,6 +68,7 @@ case without a cohort record is `result-case-ungradable`.
 `are_eval.py grade-team --case FILE --transcript FILE --ledger FILE --scorer FILE [--manifest FILE] [--out FILE]`
 grades one cohort of the comparative experiment (ADR 0009): two concurrent agents of one family on one arm.
 It validates and scores; it never launches an agent, so the launcher and the collectors are separate work.
+The values the experiment must record before a first run are listed in the [pre-registration record](preregistration-record.md).
 
 - The three files are `are.eval-team-transcript/v1`, `are.run-ledger/v1` and `are.scorer-record/v1`. They
   bind each other by the SHA-256 of their exact bytes, each file is read once and the bytes that are hashed
