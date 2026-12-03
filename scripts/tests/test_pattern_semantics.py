@@ -449,6 +449,23 @@ SCENARIOS = {
         "unchanged retries all fail": ({"attempts": 3, "changed_cause": 0, "exit": 101}, "FAIL"),
         "tool failure": ({"tool_error": True, "attempts": 2, "changed_cause": 1, "exit": 0}, "ERROR"),
     },
+    "compare-candidates-by-constraint-then-dominance": {
+        "single survivor strictly beyond no change on every objective": ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 0}, "PASS"),
+        "no-change fails a hard constraint, one change survives": ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'survivors': 1, 'no_change_hard_fail': 1}, "PASS"),
+        "several survive, priority stated and chosen best on it": ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'survivors': 2, 'priority_recorded': 1, 'best_on_priority': 1}, "PASS"),
+        "adopted candidate fails or has unknown hard constraint": ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 1, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 0}, "FAIL"),
+        "adopted candidate not beyond spread on one objective": ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 1}, "NOT_VERIFIED"),
+        "a missing measurement counts as not beyond": ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 1}, "NOT_VERIFIED"),
+        "no objective stated": ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'survivors': 1, 'objectives': 0, 'objectives_not_beyond': 0}, "NOT_VERIFIED"),
+        "several survive, no priority stated": ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'survivors': 2, 'priority_recorded': 0, 'best_on_priority': 1}, "NOT_VERIFIED"),
+        "priority stated but chosen not best on it": ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'survivors': 2, 'priority_recorded': 1, 'best_on_priority': 0}, "NOT_VERIFIED"),
+        "no-change candidate not listed": ({'record_valid': 1, 'no_change_listed': 0, 'chosen_hard_fail': 0, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 0}, "NOT_VERIFIED"),
+        "record violates schema or reader rules": ({'record_valid': 0, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 0}, "NOT_VERIFIED"),
+        "only no change survives, so nothing better was shown": ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 2}, "NOT_VERIFIED"),
+        "survivor count not reported": ({'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'objectives': 2, 'objectives_not_beyond': 0}, "NOT_VERIFIED"),
+        "hard-constraint count not reported": ({'record_valid': 1, 'no_change_listed': 1, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 0}, "NOT_VERIFIED"),
+        "tool failure": ({'tool_error': True, 'record_valid': 1, 'no_change_listed': 1, 'chosen_hard_fail': 0, 'survivors': 1, 'objectives': 2, 'objectives_not_beyond': 0}, "ERROR"),
+    },
 }
 
 
