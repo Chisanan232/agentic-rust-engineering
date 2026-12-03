@@ -14,6 +14,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent.parent
 UTILITIES = (
     "skills/rust-engineering/scripts/evidence_applicability.py",
+    "skills/rust-engineering/scripts/discover_context.py",
     "evaluation/runner/are_eval.py",
     "scripts/check_schemas.py",
     "scripts/check_hygiene.py",
