@@ -30,8 +30,11 @@ the maintainer's own checkout; CI should run it from a trusted base ref, not fro
 the change under review. The hygiene checker must exit 0 before any other
 checker is run. Text gates normalise Unicode (NFKC, format characters dropped)
 and refuse non-ASCII status cells, but they are conservative text checks, not a
-proof. The LICENSE gate compares the whole file's sha256 with the value
-embedded below, so a legitimate license edit must update that constant.
+proof: NFKC does not fold confusable lookalikes (for example Cyrillic letters) in
+prose outside status and verdict cells. The LICENSE gate compares the whole file's sha256 with the value
+embedded below, so a legitimate license edit must update that constant. The hash is byte-exact,
+so a checkout that converts line endings (autocrlf) fails the gate; that is the
+safe direction.
 
 What it does NOT prove: that the checkers are sufficient, that the license text
 is legally valid for the owner's purpose, that hosted CI passed, that real-agent
@@ -91,6 +94,13 @@ BODY_UNFINISHED_RE = re.compile(
     re.IGNORECASE,
 )
 NEGATED_READY_RE = re.compile(r"\bnot[ _-]+(?:release[ -]+)?ready\b|\bunready\b", re.IGNORECASE)
+# Any of these words in the verdict line rejects it, even next to the READY_FOR_RELEASE literal.
+VERDICT_NEGATION_RE = re.compile(r"\b(?:not|no|never|unready)\b", re.IGNORECASE)
+# Words that qualify an ADR status away from accepted.
+ADR_QUALIFIER_RE = re.compile(
+    r"(?<![A-Za-z])(?:draft|withdrawn|rejected|proposed|provisional|deprecated|pending|unverified|tbd)(?![A-Za-z])",
+    re.IGNORECASE,
+)
 READY_RE = re.compile(r"(?<![A-Za-z0-9_])READY_FOR_RELEASE(?![A-Za-z0-9_])")
 STATUS_PASS_RE = re.compile(r"PASS(?![A-Za-z0-9_])")
 FENCE_RE = re.compile(r"^[ ]{0,3}(`{3,}|~{3,})")
@@ -154,8 +164,8 @@ def unmark(line: str) -> str:
     return re.sub(r"(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])", "", line.replace("*", "").replace("`", ""))
 
 
-def strip_fences(text: str) -> str:
-    """Remove fenced code blocks and HTML comments, keeping everything else."""
+def strip_fences(text: str) -> tuple[str, bool]:
+    """Remove fenced code blocks and HTML comments; also report a fence that is never closed."""
     out: list[str] = []
     fence = ""
     for line in COMMENT_RE.sub("", text).splitlines():
@@ -168,7 +178,7 @@ def strip_fences(text: str) -> str:
             fence = match.group(1)
             continue
         out.append(line)
-    return "\n".join(out)
+    return "\n".join(out), bool(fence)
 
 
 def gate_license(root: str) -> dict[str, str]:
@@ -201,7 +211,9 @@ def gate_changelog(root: str, version: str) -> dict[str, str]:
     text = read_text(root, "CHANGELOG.md")
     if text is None:
         return result("changelog", "FAIL", "CHANGELOG.md is missing")
-    visible = strip_fences(normalize(text))
+    visible, unclosed = strip_fences(normalize(text))
+    if unclosed:
+        return result("changelog", "FAIL", "CHANGELOG.md has an unclosed code fence")
     heading = re.compile(r"^## \[" + re.escape(version) + r"\] - (\d{4}-\d{2}-\d{2})[ \t]*$", re.MULTILINE)
     for match in heading.finditer(visible):
         try:
@@ -247,14 +259,19 @@ def gate_acceptance_report(root: str) -> dict[str, str]:
     raw = read_text(root, ACCEPTANCE_REPORT)
     if raw is None:
         return result(gate, "FAIL", f"{ACCEPTANCE_REPORT} is missing")
-    body = strip_fences(normalize(raw))
+    body, unclosed = strip_fences(normalize(raw))
+    if unclosed:
+        return result(gate, "BLOCKED", "the report has an unclosed code fence")
     lines = body.splitlines()
-    verdict = next((ln for ln in (unmark(l).strip() for l in lines) if ln.lower().startswith("verdict:")), None)
-    if verdict is None:
+    verdicts = [ln for ln in (unmark(l).strip() for l in lines) if ln.lower().startswith("verdict:")]
+    if not verdicts:
         return result(gate, "FAIL", "no verdict line")
+    if len(verdicts) != 1:
+        return result(gate, "BLOCKED", f"expected exactly one verdict line, found {len(verdicts)}")
+    verdict = verdicts[0]
     if not verdict.isascii():
         return result(gate, "BLOCKED", "the verdict line contains non-ASCII text")
-    if NEGATED_READY_RE.search(verdict) or UNFINISHED_RE.search(verdict):
+    if NEGATED_READY_RE.search(verdict) or VERDICT_NEGATION_RE.search(verdict) or UNFINISHED_RE.search(verdict):
         return result(gate, "BLOCKED", "the verdict line does not claim release readiness")
     if not READY_RE.search(verdict):
         return result(gate, "BLOCKED", "the verdict line does not state READY_FOR_RELEASE")
@@ -297,10 +314,12 @@ def gate_history_audit(root: str) -> dict[str, str]:
 
 
 def adr_status(text: str) -> str | None:
+    """Return the status word, suffixed with '+qualified' if the rest of the line weakens it."""
     for line in normalize(text).splitlines()[:12]:
-        match = re.match(r"\s*Status\s*:\s*([A-Za-z]+)", unmark(line), re.IGNORECASE)
+        match = re.match(r"\s*Status\s*:\s*([A-Za-z]+)(.*)", unmark(line), re.IGNORECASE)
         if match:
-            return match.group(1).lower()
+            word = match.group(1).lower()
+            return word + "+qualified" if ADR_QUALIFIER_RE.search(match.group(2)) else word
     return None
 
 
