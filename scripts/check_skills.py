@@ -27,7 +27,7 @@ HOST_DIRS = {".claude", ".agents", ".codex"}
 # ADR 0002: allowlists, because hosts add auto-loading component locations over
 # time. Adding an entry means changing these sets and the ADR.
 ROOT_FILES = {
-    "README.md", "LICENSE-MIT", "LICENSE-APACHE", "SECURITY.md", "CONTRIBUTING.md",
+    "README.md", "LICENSE", "NOTICE", "SECURITY.md", "CONTRIBUTING.md",
     "CHANGELOG.md", ".gitignore", "plugin.json",
 }
 ROOT_DIRS = {".github", ".claude-plugin", "skills", "schemas", "evaluation", "docs", "scripts"}

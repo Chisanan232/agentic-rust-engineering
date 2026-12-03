@@ -53,8 +53,8 @@ ship to users. They are small inert text and a size cap is checked.
 
 - a `SKILL.md` outside `skills/<name>/`;
 - a tracked `.claude/`, `.agents/` or `.codex/` directory;
-- a root entry outside an explicit allowlist: `README.md`, `LICENSE-MIT`,
-  `LICENSE-APACHE`, `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`,
+- a root entry outside an explicit allowlist: `README.md`, `LICENSE`,
+  `NOTICE`, `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`,
   `.gitignore`, `.github/`, `.claude-plugin/`, `plugin.json`, `skills/`,
   `schemas/`, `evaluation/`, `docs/`, `scripts/`. An allowlist, not a denylist,
   because hosts add component locations over time (observed in the plugin
