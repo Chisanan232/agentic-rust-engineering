@@ -46,7 +46,8 @@
     "doc, public API and ABI changes are not detected here (references/verification-planning.md section 2)",
     "a path outside the workspace root, inside it but in no member (including a non-member crate nested in a member), or in the root package outside its src, tests, benches and examples, is unresolved, never guessed",
     "a path dependency matching no member is an unresolved edge (complete is false); a registry dependency named like a member is kept as an edge in case [patch] or [replace] redirects it",
-    "a symlink is resolved to its target before ownership, so it is attributed to the member that holds the target, not to the member that holds the link",
+    "a path with a symlink component below the workspace root is attributed to both the member holding the link and the member holding its target, and is unresolved (complete is false) because a retargeted link also changes what it used to point at",
+    "symlink detection is lexical below the workspace root (components that exist are lstat-ed; a `..` after a symlinked directory is collapsed textually)",
     "nested non-member crates are found from the metadata package list and from Cargo.toml files present in the checkout; without the checkout only the former applies"
   ],
   "metadata_source": {
@@ -71,6 +72,9 @@
       ],
       "index": 0,
       "kind": "package",
+      "owners": [
+        "kv-core"
+      ],
       "package": "kv-core",
       "path": "crates/kv-core/src/lib.rs",
       "path_truncated": false,
@@ -82,6 +86,7 @@
       ],
       "reverse_closure_count": 4,
       "reverse_closure_truncated": false,
+      "symlink": false,
       "widening": []
     },
     {
@@ -119,6 +124,9 @@
       ],
       "index": 1,
       "kind": "package",
+      "owners": [
+        "kv-tables"
+      ],
       "package": "kv-tables",
       "path": "crates/kv-tables/build.rs",
       "path_truncated": false,
@@ -128,6 +136,7 @@
       ],
       "reverse_closure_count": 2,
       "reverse_closure_truncated": false,
+      "symlink": false,
       "widening": [
         "build_script"
       ]
@@ -143,12 +152,14 @@
       ],
       "index": 2,
       "kind": "workspace_file",
+      "owners": [],
       "package": null,
       "path": "NOTES.md",
       "path_truncated": false,
       "reverse_closure": [],
       "reverse_closure_count": 0,
       "reverse_closure_truncated": false,
+      "symlink": false,
       "widening": []
     },
     {
@@ -162,12 +173,14 @@
       ],
       "index": 3,
       "kind": "outside",
+      "owners": [],
       "package": null,
       "path": "../outside.rs",
       "path_truncated": false,
       "reverse_closure": [],
       "reverse_closure_count": 0,
       "reverse_closure_truncated": false,
+      "symlink": false,
       "widening": []
     },
     {
@@ -187,12 +200,14 @@
       ],
       "index": 4,
       "kind": "workspace_file",
+      "owners": [],
       "package": null,
       "path": ".github/workflows/ci.yml",
       "path_truncated": false,
       "reverse_closure": [],
       "reverse_closure_count": 0,
       "reverse_closure_truncated": false,
+      "symlink": false,
       "widening": [
         "ci_workflow"
       ]

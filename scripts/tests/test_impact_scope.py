@@ -444,14 +444,60 @@ class SymlinkTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual([e["package"] for e in out["paths"]], ["kv-core", "kv-core"])
 
-    def test_symlink_inside_the_workspace_pointing_outside_is_outside(self) -> None:
+    def mkfile(self, env: Env, rel: str) -> None:
+        path = env.dir / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x", encoding="utf-8")
+
+    def test_symlink_to_outside_the_root_belongs_to_the_member_holding_the_link(self) -> None:
         env = Env(self)
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
         (env.dir / "crates" / "kv-core").mkdir(parents=True)
         os.symlink(outside.name, env.dir / "crates" / "kv-core" / "escape")
-        _, out, _ = env.run("crates/kv-core/escape/file.rs")
-        self.assertEqual(out["paths"][0]["kind"], "outside")
+        code, out, _ = env.run("crates/kv-core/escape/file.rs")
+        entry = out["paths"][0]
+        self.assertEqual((code, entry["symlink"], entry["owners"]), (1, True, ["kv-core"]))
+        link = [f for f in entry["facts"] if f["fact"] == "symlink_in_path"][0]
+        self.assertEqual(link["value"], {"link_held_by": "kv-core", "target_held_by": "outside the workspace root"})
+        self.assertFalse(out["candidate_scope"]["complete"])
+        self.assertEqual(out["candidate_scope"]["packages"], ["kv-app", "kv-core", "kv-gen", "kv-util"])
+
+    def test_cross_member_file_symlink_counts_both_members(self) -> None:
+        env = Env(self, {"inh": [], "b": ["c"], "c": [], "d": ["b"]}, proc_macro=(), build_script=())
+        self.mkfile(env, "crates/b/src/lib.rs")
+        (env.dir / "crates" / "inh" / "src").mkdir(parents=True)
+        os.symlink("../../b/src/lib.rs", env.dir / "crates" / "inh" / "src" / "link.rs")
+        code, out, _ = env.run("crates/inh/src/link.rs")
+        entry = out["paths"][0]
+        self.assertEqual((code, entry["package"], entry["owners"]), (1, "inh", ["inh", "b"]))
+        self.assertEqual(out["candidate_scope"]["packages"], ["b", "d", "inh"])
+        self.assertFalse(out["candidate_scope"]["complete"])
+        self.assertEqual(out["candidate_scope"]["unresolved_path_indexes"], [0])
+
+    def test_symlinked_directory_component_counts_both_members(self) -> None:
+        env = Env(self, {"inh": [], "b": ["c"], "c": [], "d": ["b"]}, proc_macro=(), build_script=())
+        self.mkfile(env, "crates/b/src/lib.rs")
+        (env.dir / "crates" / "inh").mkdir(parents=True)
+        os.symlink("../b/src", env.dir / "crates" / "inh" / "shared")
+        code, out, _ = env.run("crates/inh/shared/lib.rs", "crates/inh/shared/not-yet-created.rs")
+        for entry in out["paths"]:
+            self.assertEqual((entry["symlink"], entry["owners"]), (True, ["inh", "b"]))
+        self.assertEqual((code, out["candidate_scope"]["packages"]), (1, ["b", "d", "inh"]))
+
+    def test_plain_files_are_not_flagged_as_symlinks(self) -> None:
+        env = Env(self)
+        self.mkfile(env, "crates/kv-core/src/lib.rs")
+        code, out, _ = env.run("crates/kv-core/src/lib.rs", "crates/kv-core/src/missing.rs")
+        self.assertEqual((code, [e["symlink"] for e in out["paths"]]), (0, [False, False]))
+
+    def test_workflow_class_and_nextest_paths_widen(self) -> None:
+        env = Env(self)
+        for path, reason in ((".github/actions/setup/action.yml", "ci_workflow"),
+                             (".config/nextest.toml", "tool_config_or_task_runner_file")):
+            with self.subTest(path):
+                _, out, _ = env.run(path)
+                self.assertEqual(out["candidate_scope"]["widening_reasons"], [reason])
 
     def test_dotdot_cannot_escape_into_a_member(self) -> None:
         _, out, _ = Env(self).run("crates/kv-gen/../kv-core/src/lib.rs")

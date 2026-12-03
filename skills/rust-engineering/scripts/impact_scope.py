@@ -12,7 +12,7 @@ JSON file (`--metadata`) and a list of changed paths (`--changed`, repeatable, a
     depends on it, directly or transitively, over normal, build AND dev edges; all three
     are stated in `edges_considered`),
   - widening facts when the path is a Cargo.toml, Cargo.lock, build script, rust-toolchain
-    file, `.cargo/config(.toml)`, a file under `.github/workflows/`, or lies in a
+    file, `.cargo/config(.toml)`, a file under `.github/workflows/` or `.github/actions/`, `.config/nextest.toml`, or lies in a
     proc-macro package or a package with a `links` key,
 
 and a `candidate_scope`: the union of the closures, or the whole workspace with the
@@ -44,6 +44,10 @@ The root package, when there is one, owns only paths under its src, tests, bench
 directories and its target sources; other root files are `workspace_file`. Paths under a custom-build
 target's own directory widen the scope; other non-src files of a package with a build script carry an
 `unknown` fact.
+
+A path with a symlink component below the workspace root is attributed to the member that holds the
+link and the member that holds the target (union of both closures); it is always unresolved, with a
+`symlink_in_path` fact, because retargeting a link also changes what it pointed at before.
 
 Bounds: inputs are refused over 64 MiB (metadata) or 4 MiB (changed-file), more than 500
 changed paths, a path over 4096 characters, more than 2000 workspace members. Echoed paths
@@ -206,7 +210,7 @@ def load_workspace(meta) -> dict:
     if len(set(names)) != len(names):
         fail("member names are not unique")
     dependents, unresolved_edges, name_matched = build_edges(meta.get("resolve"), members)
-    return {"root": real(root), "members": members, "dependents": dependents, "nonmember_dirs": nonmember_dirs,
+    return {"root": real(root), "raw_root": os.path.normpath(root), "members": members, "dependents": dependents, "nonmember_dirs": nonmember_dirs,
             "unresolved_edges": unresolved_edges, "name_matched_edges": name_matched,
             "edge_source": "cargo_metadata resolve graph united with package dependency entries"}
 
@@ -286,8 +290,10 @@ def path_rule_reasons(rel_parts: list[str]) -> list[str]:
         reasons.append("cargo_config")
     if base in TOOL_CONFIG_NAMES:
         reasons.append("tool_config_or_task_runner_file")
-    if len(rel_parts) >= 3 and rel_parts[0] == ".github" and rel_parts[1] == "workflows":
+    if len(rel_parts) >= 3 and rel_parts[0] == ".github" and rel_parts[1] in ("workflows", "actions"):
         reasons.append("ci_workflow")
+    if len(rel_parts) >= 2 and rel_parts[-2] == ".config" and base == "nextest.toml":
+        reasons.append("tool_config_or_task_runner_file")
     return reasons
 
 
@@ -318,39 +324,84 @@ def nested_nonmember(resolved: str, owner_dir: str, model: dict) -> bool:
     return False
 
 
+def find_owner(path: str, model: dict):
+    """Member id owning a real-style path inside the workspace root, or None (also None for a nested non-member crate)."""
+    root, members = model["root"], model["members"]
+    rel_parts = [p for p in os.path.relpath(path, root).split(os.sep) if p not in ("", ".")]
+    owner = None
+    for ident, m in members.items():
+        if contains(m["dir"], path) and (owner is None or len(m["dir"]) > len(members[owner]["dir"])):
+            if m["dir"] == root and not root_package_owns(m, path, rel_parts):
+                continue
+            owner = ident
+    if owner is not None and nested_nonmember(path, members[owner]["dir"], model):
+        return None, True
+    return owner, False
+
+
+def lexical_parts(raw: str, model: dict):
+    """Components of the path relative to the workspace root, without resolving symlinks, or None."""
+    if os.path.isabs(raw):
+        norm = os.path.normpath(raw)
+        for base in (model["root"], model["raw_root"]):
+            if contains(base, norm):
+                rel = os.path.relpath(norm, base)
+                break
+        else:
+            return None
+    else:
+        rel = os.path.normpath(raw)
+    parts = [p for p in rel.split(os.sep) if p not in ("", ".")]
+    return parts if parts and parts[0] != ".." else None
+
+
+def first_symlink(parts: list[str], root: str):
+    """The first path component, from the workspace root down, that is itself a symlink, or None."""
+    cur = root
+    for part in parts:
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            return cur
+        if not os.path.lexists(cur):
+            return None
+    return None
+
+
 def analyse_path(index: int, raw: str, model: dict) -> dict:
     root, members = model["root"], model["members"]
     dependents = model["dependents"]
     text, truncated = echo(raw)
-    entry = {"index": index, "path": text, "path_truncated": truncated}
+    entry = {"index": index, "path": text, "path_truncated": truncated, "symlink": False, "owners": []}
     joined = raw if os.path.isabs(raw) else os.path.join(root, raw)
     resolved = real(joined)
-    if not contains(root, resolved):
+    lex = lexical_parts(raw, model)
+    link = first_symlink(lex, root) if lex else None
+    inside = contains(root, resolved)
+    if not inside and link is None:
         entry.update(kind="outside", package=None, reverse_closure=[], reverse_closure_count=0,
                      reverse_closure_truncated=False, widening=[])
         entry["facts"] = [fact("outside_workspace_root", True, "path containment", "inferred")]
-        if set(path_rule_reasons(resolved.split(os.sep)[-3:])) & ANCESTOR_REASONS:
+        parts = resolved.split(os.sep)
+        parts = parts[parts.index(".github"):] if ".github" in parts else parts[-3:]
+        if set(path_rule_reasons(parts)) & ANCESTOR_REASONS:
             entry["facts"].append(fact(
                 "ancestor_config_may_apply", "toolchain, cargo config or workflow files above the workspace root can affect it",
                 "path rule", "unknown"))
         return entry
-    rel_parts = [p for p in os.path.relpath(resolved, root).split(os.sep) if p not in ("", ".")]
-    owner = None
-    for ident, m in members.items():
-        if contains(m["dir"], resolved) and (owner is None or len(m["dir"]) > len(members[owner]["dir"])):
-            if m["dir"] == root and not root_package_owns(m, resolved, rel_parts):
-                continue
-            owner = ident
-    nested = owner is not None and nested_nonmember(resolved, members[owner]["dir"], model)
-    if nested:
-        owner = None
+    rel_parts = [p for p in os.path.relpath(resolved, root).split(os.sep) if p not in ("", ".")] if inside else []
+    target_owner, nested = find_owner(resolved, model) if inside else (None, False)
+    link_owner = find_owner(link, model)[0] if link else None
+    owners = [i for i in dict.fromkeys([link_owner, target_owner]) if i is not None]
+    owner = owners[0] if owners else None
     reasons = [(r, "path rule", "observed") for r in path_rule_reasons(rel_parts)]
+    if link is not None:
+        reasons += [(r, "path rule", "observed") for r in path_rule_reasons(lex) if r not in {x[0] for x in reasons}]
     if resolved in {m["manifest"] for m in members.values()} and not reasons:
         reasons.append(("manifest_or_feature_change", "cargo_metadata manifest_path", "observed"))
     if any(resolved in m["build_scripts"] for m in members.values()):
         reasons.append(("build_script", "cargo_metadata custom-build target", "observed"))
     facts = []
-    closure_names: list[str] = []
+    closure_names: set[str] = set()
     if owner is None:
         entry.update(kind="workspace_file", package=None)
         facts.append(fact("owning_package", None, "cargo_metadata manifest_path containment", "unknown"))
@@ -358,26 +409,37 @@ def analyse_path(index: int, raw: str, model: dict) -> dict:
             facts.append(fact("inside_non_member_package_directory", True,
                               "package list or Cargo.toml present in the checkout", "inferred"))
     else:
-        m = members[owner]
-        entry.update(kind="package", package=m["name"])
-        facts.append(fact("owning_package", m["name"], "cargo_metadata manifest_path containment", "inferred"))
-        closure_names = sorted(members[i]["name"] for i in closure(owner, dependents))
+        entry.update(kind="package", package=members[owner]["name"])
+        facts.append(fact("owning_package", members[owner]["name"], "cargo_metadata manifest_path containment", "inferred"))
+    if link is not None:
+        entry["symlink"] = True
+        held = "a member" if target_owner else ("outside the workspace root" if not inside else "no member")
+        facts.append(fact("symlink_in_path", {
+            "link_held_by": members[link_owner]["name"] if link_owner else None,
+            "target_held_by": members[target_owner]["name"] if target_owner else held,
+        }, "lstat of the path components below the workspace root", "observed"))
+    for own in owners:
+        m = members[own]
+        closure_names |= {members[i]["name"] for i in closure(own, dependents)}
+        entry["owners"].append(m["name"])
         if m["proc_macro"]:
             reasons.append(("proc_macro_package", "cargo_metadata targets", "observed"))
         if m["links"]:
             reasons.append(("links_key_package", "cargo_metadata links", "observed"))
         if m["build_scripts"]:
+            where = link if (own == link_owner and link) else resolved
             reasons_dir = [os.path.dirname(b) for b in m["build_scripts"] if os.path.dirname(b) != m["dir"]]
-            if any(contains(d, resolved) for d in reasons_dir):
+            if any(contains(d, where) for d in reasons_dir):
                 reasons.append(("build_script_dir", "cargo_metadata custom-build target directory", "observed"))
-            elif not contains(os.path.join(m["dir"], "src"), resolved):
+            elif not contains(os.path.join(m["dir"], "src"), where):
                 facts.append(fact("may_be_build_script_input",
                                   "the package has a build script; files outside src can be its inputs",
                                   "cargo_metadata custom-build target", "unknown"))
+    closure_names = sorted(closure_names)
     entry["reverse_closure"] = closure_names[:CLOSURE_LISTED]
     entry["reverse_closure_count"] = len(closure_names)
     entry["reverse_closure_truncated"] = len(closure_names) > CLOSURE_LISTED
-    if owner is not None:
+    if owners:
         facts.append(fact("reverse_closure_count", len(closure_names),
                           "reverse dependency walk over normal, build and dev edges", "inferred"))
     for code, source, status in dict.fromkeys(reasons):
@@ -391,7 +453,7 @@ def build_output(model: dict, entries: list[dict], metadata_source: str, edge_so
     members = model["members"]
     all_names = sorted(m["name"] for m in members.values())
     reasons = sorted({r for e in entries for r in e["widening"]})
-    unresolved = [e["index"] for e in entries if e["kind"] != "package" and not e["widening"]]
+    unresolved = [e["index"] for e in entries if (e["kind"] != "package" or e["symlink"]) and not e["widening"]]
     widened = [e["index"] for e in entries if e["widening"]]
     if reasons:
         packages = all_names
@@ -400,8 +462,8 @@ def build_output(model: dict, entries: list[dict], metadata_source: str, edge_so
         by_name = {m["name"]: i for i, m in members.items()}
         union: set[str] = set()
         for e in entries:
-            if e["package"] is not None:
-                union |= {members[i]["name"] for i in closure(by_name[e["package"]], model["dependents"])}
+            for owner_name in e["owners"]:
+                union |= {members[i]["name"] for i in closure(by_name[owner_name], model["dependents"])}
         packages = sorted(union)
         basis = "union of reverse-dependency closures of the owning members"
     unresolved_edges = model["unresolved_edges"]
@@ -434,7 +496,8 @@ def build_output(model: dict, entries: list[dict], metadata_source: str, edge_so
             "doc, public API and ABI changes are not detected here (references/verification-planning.md section 2)",
             "a path outside the workspace root, inside it but in no member (including a non-member crate nested in a member), or in the root package outside its src, tests, benches and examples, is unresolved, never guessed",
             "a path dependency matching no member is an unresolved edge (complete is false); a registry dependency named like a member is kept as an edge in case [patch] or [replace] redirects it",
-            "a symlink is resolved to its target before ownership, so it is attributed to the member that holds the target, not to the member that holds the link",
+            "a path with a symlink component below the workspace root is attributed to both the member holding the link and the member holding its target, and is unresolved (complete is false) because a retargeted link also changes what it used to point at",
+            "symlink detection is lexical below the workspace root (components that exist are lstat-ed; a `..` after a symlinked directory is collapsed textually)",
             "nested non-member crates are found from the metadata package list and from Cargo.toml files present in the checkout; without the checkout only the former applies",
         ],
     }

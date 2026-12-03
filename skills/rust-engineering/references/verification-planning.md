@@ -105,9 +105,11 @@ prints, per changed path, the owning member, the reverse-dependency closure and 
 widening facts of section 2 that a path alone shows (manifests, lock file, build
 scripts, toolchain file, Cargo configuration, workflow files, proc-macro or `links`
 packages), and a candidate scope that is the whole workspace when any such fact
-exists. Paths in no member or outside the workspace are reported as unresolved
-(exit 1), never guessed; a path dependency matching no member makes the scope incomplete. It never runs cargo, does not detect documentation, public
-API or ABI changes, and is not a plan: it states facts with their source and status.
+exists. Paths in no member, outside the workspace, or reached through a symlink are
+reported as unresolved (exit 1), never guessed; a symlink is attributed to the members
+holding both the link and its target. A path dependency matching no member also makes the
+scope incomplete. It never runs cargo, does not detect documentation, public API or ABI
+changes, and is not a plan: it states facts with their source and status.
 
 The optional `scripts/test_receipt.py` writes the receipt from an exit status
 and saved output, and reports ERROR for output it cannot read.
