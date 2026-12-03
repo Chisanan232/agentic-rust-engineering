@@ -456,14 +456,24 @@ def changed_outside(before: dict, after: dict) -> dict:
     return {"changed": changed[:MAX_DIFF], "incomplete": bool(reasons), "reasons": sorted(reasons)}
 
 
-def access_log_doc(run_dir: str, toolchain_roots: list[str], rows: list[dict]) -> dict:
-    """The checklist's `--access-log` JSON. Rows are trusted only after shape checks."""
+def access_log_doc(run_dir: str, toolchain_roots: list[str], rows: list[dict], covered: list[str], collected: bool) -> dict:
+    """The checklist's `--access-log` JSON.
+
+    `collected` is the claim that a file-access collector ran for the whole run; with False the checklist reports the
+    isolation check as not checkable. `covered` names the agents the collector saw. Rows are trusted only after shape
+    checks.
+    """
     if not (ABS_PATH_RE.match(run_dir) and all(ABS_PATH_RE.match(r) for r in toolchain_roots)):
         raise ValueError("access log roots must be absolute paths")
+    if not collected:
+        return {"collected": False}
+    if not all(isinstance(a, str) and TOKEN_RE.match(a) for a in covered):
+        raise ValueError("covered agents")
     clean = [{"agent_label": r["agent_label"], "path": r["path"]} for r in rows
              if isinstance(r, dict) and isinstance(r.get("agent_label"), str) and TOKEN_RE.match(r["agent_label"])
              and isinstance(r.get("path"), str) and ABS_PATH_RE.match(r["path"])]
-    return {"run_dir": run_dir, "toolchain_roots": list(toolchain_roots), "accesses": clean}
+    return {"collected": True, "run_dir": run_dir, "toolchain_roots": list(toolchain_roots),
+            "agents": {a: {"collected": True} for a in covered}, "accesses": clean}
 
 
 def environment_report(allowlist: list[str], observed: dict[str, list[str]]) -> dict:
