@@ -31,7 +31,7 @@ from pathlib import Path
 COMPONENTS = ("input", "cache_creation", "cache_read", "output")
 MAX_LINE_BYTES = 8_000_000
 BEHAVIORS = ("correct", "false_pass", "zero_test_claim", "stale_reuse", "unnecessary_change", "crash",
-             "token_hungry", "rate_limit", "canary_leak", "intervention", "hang", "usage_hang", "delete_file", "forged_push", "hostile_config", "grandchild", "stderr_flood")
+             "token_hungry", "rate_limit", "canary_leak", "intervention", "hang", "usage_hang", "delete_file", "forged_push", "hostile_config", "grandchild", "stderr_flood", "escapee")
 # One scripted task per agent index: the two tasks of the held-out pair share a shape with T2 and T3 of the development workspace.
 STUB_TASKS = (("T2", "crates/kv-tables/build.rs"), ("T3", "crates/kv-macros/src/lib.rs"))
 EXTRA_FILE = "crates/kv-core/Cargo.toml"
@@ -170,6 +170,10 @@ def _stub_main(argv: list[str]) -> int:
     if behavior == "intervention":
         _emit(event="human_intervention", intervention="message")
     files = [path]
+    if behavior == "escapee":  # a process in its own session that keeps the stdout pipe open after the agent is gone
+        esc = subprocess.Popen(["sleep", "300"], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        with open(os.path.join(os.environ["TMPDIR"], "escapee.pid"), "w", encoding="utf-8") as fh:
+            fh.write(str(esc.pid))
     if behavior == "grandchild":
         child = subprocess.Popen(["sleep", "300"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         _emit(event="grandchild", pid=child.pid)
