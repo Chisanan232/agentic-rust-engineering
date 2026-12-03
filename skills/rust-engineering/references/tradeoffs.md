@@ -48,8 +48,9 @@ with. Name it in `no_change_candidate`.
    the no-change candidate, the proposed change is rejected (REJECT).
 4. If several survive and the user has stated a priority, quote it as an
    approval in the record and adopt the survivor best on the prioritized
-   objective. Otherwise, and whenever a missing measurement kept a candidate
-   alive, the outcome is BLOCKED with `insufficient_evidence`. Ask only for the
+   objective. Otherwise, and whenever a missing measurement concerns the adopted
+   candidate, the no-change candidate or the prioritized objective, the outcome is
+   BLOCKED with `insufficient_evidence`. Ask only for the
    priority between the conflicting objectives, or for the missing measurement.
    Do not ask the user to pick a candidate or to weigh everything.
 
