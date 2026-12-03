@@ -52,6 +52,10 @@ It is offered as `collected` only when the caller passes the explicit `accept_pa
 mtime, ctime and a content hash, and treats any cap, unreadable entry, swapped entry or unhashed large file as incomplete, which leaves
 the isolation check not checkable instead of clean.
 
+The ledger writer is strict about what it stores: `not_measured` is the exact marker `{"not_measured": true}` (`1`, `1.0` and extra keys are refused),
+and the harness clock must be timezone-aware (a naive time would be read as local time) and is written in UTC. The access-log builder stops
+building rows once the row cap is passed, before a directory-diff row is repeated for every covered agent, and then reports the log as not collected.
+
 ## Adapters
 
 | Adapter | Started with | Usage | Notes |
@@ -109,6 +113,13 @@ the commit's committer agree and the already-seen part of the ref log is unchang
 forgery; it does not stop an agent that deliberately rewrites both logs. The enforcing token definition and the caps are fingerprinted
 into the ledger header's host class (`+pins-<hash>`) because the records have no field for them; a schema field is the recommended fix.
 The launcher also checks that the checklist script is the frozen one by SHA-256 and cross-checks its verdict against its exit status.
+
+Sealing and failure. The launcher reads a clone by walking its files and treats a clone it cannot read completely as unverifiable: an unreadable
+directory, file or root, a root `.git` that is a link or a file, more than 20,000 directories or 50,000 files, a symlink or a special file. It
+writes `transcript.json` and then `ledger.json` through a temporary file and a rename, as the last step after every step that can fail, so a
+`ledger.json` beside a `transcript.json` marks a sealed cohort. On any abort it writes `abort-record.json` first, then removes a sealed-looking
+`ledger.json` and `transcript.json` as best effort; the abort record takes precedence over those files even when a removal fails, and a reader
+must treat any directory that holds an abort record as not recorded.
 
 ## Known conflict (open decision)
 
