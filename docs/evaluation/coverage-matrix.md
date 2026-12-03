@@ -47,6 +47,6 @@ single-agent evidence-state cases and are not counted in this matrix.
   changes the Result column.
 - Families with no case are planned work, not failures. They are listed so a gap
   cannot be mistaken for coverage. A case file existing is not coverage of the family in the
-  sense of an agent result: nothing grades an agent against a workspace case yet.
+  sense of an agent result: only `grade-team` grades an agent against a workspace case (a two-agent cohort, family 5 cases only), and every cohort in this repository is a simulated stub trio.
 - Several families can share one workspace fixture; coverage is counted per family,
   not per fixture.
