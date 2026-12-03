@@ -11,8 +11,7 @@ count, min, median, max, unit and direction, and a `comparison` verdict:
   INCONCLUSIVE  either side has fewer than 2 samples (one sample is ALWAYS
                 inconclusive), or the ranges overlap or touch (min == max of the
                 other side counts as touching).
-  INCOMPARABLE  the records do not measure the same thing (see below) or a
-                record has no samples.
+  INCOMPARABLE  the records do not measure the same thing (see below).
 
 Precedence: INCOMPARABLE > INCONCLUSIVE > IMPROVED / REGRESSED.
 
@@ -46,8 +45,8 @@ script reads (message on stderr, nothing on stdout). Never 1.
 
 Validation is by hand and covers every field of the schema (shape, enums, patterns, bounds); full schema validation is
 `scripts/check_schemas.py` in the ARE repository. Duplicate keys, NaN,
-Infinity, booleans or non-numbers as samples, negative samples, more than 1000
-samples and files over 4 MiB are rejected. Free text of the records is never
+Infinity, booleans or non-numbers as samples, negative samples, an empty or
+more than 1000-long sample list and files over 4 MiB are rejected. Free text of the records is never
 echoed; only `benchmark_id` is, and only when it is a short plain identifier.
 
 What it does NOT prove: that either measurement was run, that the collector or
@@ -78,8 +77,15 @@ METRIC_UNIT = {
     "disk_size_bytes": "bytes",
     "disk_write_bytes": "bytes",
 }
-# Every sampleable metric is a cost; extend this table if a higher-is-better metric is added.
-DIRECTION = {m: "lower_is_better" for m in METRIC_UNIT}
+# Every sampleable metric is a cost. Explicit on purpose: a new metric must be given a direction here.
+DIRECTION = {
+    "elapsed_seconds": "lower_is_better",
+    "total_build_cpu_seconds": "lower_is_better",
+    "queue_wait_seconds": "lower_is_better",
+    "aggregate_peak_memory_bytes": "lower_is_better",
+    "disk_size_bytes": "lower_is_better",
+    "disk_write_bytes": "lower_is_better",
+}
 
 TOP_REQUIRED = (
     "schema", "benchmark_id", "agent_id", "task_id", "source", "subject", "metric", "unit",
@@ -186,7 +192,7 @@ def check_record(rec) -> None:
     if rec["unit"] != METRIC_UNIT[metric]:
         fail("unit")
     samples = rec["samples"]
-    if not isinstance(samples, list) or len(samples) > MAX_SAMPLES:
+    if not isinstance(samples, list) or not 1 <= len(samples) <= MAX_SAMPLES:
         fail("samples")
     if not all(is_number(s) for s in samples):
         fail("samples must be finite non-negative numbers")
@@ -247,7 +253,7 @@ def check_record(rec) -> None:
     if not keys_ok(lim, {"jobs", "memory_cap_bytes"}, {"jobs", "memory_cap_bytes"}):
         fail("environment.limits")
     cap = lim["memory_cap_bytes"]
-    if not (is_int(lim["jobs"], 1, 4096) and (is_int(cap, 1) or cap == {"none": True})):
+    if not (is_int(lim["jobs"], 1, 4096) and (is_int(cap, 1) or (isinstance(cap, dict) and set(cap) == {"none"} and cap["none"] is True))):
         fail("environment.limits values")
 
 
@@ -291,9 +297,6 @@ def summary(rec) -> dict:
 
 def compare(base, cand) -> tuple[str, list[dict]]:
     reasons: list[dict] = []
-    for name, rec in (("baseline", base), ("candidate", cand)):
-        if not rec["samples"]:
-            reasons.append({"code": "no_samples", "record": name})
     for field in differing(identity_view(base), identity_view(cand)):
         reasons.append({"code": "identity_field_differs", "field": field})
     if reasons:
@@ -325,7 +328,7 @@ def build(base, cand) -> dict:
             "verdict": verdict,
             "reasons": reasons,
             "rule": (
-                "INCOMPARABLE if a record has no samples or an identity field differs; "
+                "INCOMPARABLE if an identity field differs; "
                 "else INCONCLUSIVE if either side has fewer than 2 samples or the sample "
                 "ranges [min,max] overlap or touch; else IMPROVED or REGRESSED by range "
                 "separation in the metric's direction. No percentage, statistic or p-value."

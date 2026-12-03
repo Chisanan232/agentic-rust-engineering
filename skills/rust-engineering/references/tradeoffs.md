@@ -80,9 +80,9 @@ count, min, median and max plus a comparison verdict. IMPROVED or REGRESSED
 means the two sample ranges are strictly separated (not even touching) in the
 metric's direction, with at least 2 samples on each side and identical
 environment identity. INCONCLUSIVE means one side has fewer than 2 samples or
-the ranges overlap or touch. INCOMPARABLE means a record has no samples or the
+the ranges overlap or touch. INCOMPARABLE means the
 task, subject, metric, unit, cache state or environment differ. The verdict is
-a comparison of two sample sets, not a decision outcome and not a significance
+a comparison of two sample sets (a record with no samples is refused), not a decision outcome and not a significance
 claim. Without the script, compare the `[min, max]` of the two sample lists
 yourself under the same rules.
 

@@ -51,7 +51,6 @@ class VerdictTest(unittest.TestCase):
             "overlapping.json": "INCONCLUSIVE",
             "touching.json": "INCONCLUSIVE",
             "single-sample.json": "INCONCLUSIVE",
-            "empty-samples.json": "INCOMPARABLE",
             "mixed-units.json": "INCOMPARABLE",
             "differing-environment.json": "INCOMPARABLE",
             "label-only-toolchain-difference.json": "IMPROVED",
@@ -114,7 +113,7 @@ class VerdictTest(unittest.TestCase):
 class RefusalTest(unittest.TestCase):
     def test_hostile_inputs_are_rejected_with_exit_2_and_no_stdout(self) -> None:
         for name in ("nan-samples.json", "infinity-samples.json", "overflow-samples.json",
-                     "boolean-samples.json", "duplicate-keys.json"):
+                     "boolean-samples.json", "duplicate-keys.json", "empty-samples.json"):
             for pair in ((name, "baseline.json"), ("baseline.json", name)):
                 with self.subTest(pair):
                     code, out, err = run(FIX / pair[0], FIX / pair[1])
@@ -184,8 +183,7 @@ class SchemaFixtureTest(unittest.TestCase):
                         if v is not None:
                             accepted.append(f.name)
                             self.assertNotIn(v, {"IMPROVED", "REGRESSED"})
-        # An empty sample list is the one schema-invalid shape the tool accepts: it reports INCOMPARABLE.
-        self.assertEqual(set(accepted), {"samples-empty.json"})
+        self.assertEqual(accepted, [])
 
     def test_invalid_fixtures_with_sample_defects_are_refused(self) -> None:
         for name in ("samples-negative", "samples-string", "samples-null", "samples-not-a-list",
