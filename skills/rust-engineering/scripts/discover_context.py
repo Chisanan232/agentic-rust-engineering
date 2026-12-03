@@ -34,8 +34,12 @@ stdout capture, exactly:
 On any nonzero exit of the first it reports the exit status and falls back to
 reading Cargo.toml directly; lock-dependent facts are then `unknown`. stderr is
 discarded, so the reason for a failure is not reported, only its exit status.
-Nothing is ever downloaded or written; `--offline --locked` forbid network use and
-lock-file changes. Cargo or rustup may still read the toolchain file in DIR.
+The script itself never writes files or opens a network connection. `--offline
+--locked` ask Cargo not to use the network and not to change Cargo.lock. The child
+processes inherit the environment (PATH entries that are not absolute are dropped)
+and RUSTUP_AUTO_INSTALL=0 is set as a best effort against toolchain installation;
+whether rustup honours it is not verified here, so a pinned toolchain could still
+make rustup act. Use --metadata or --no-run to run nothing.
 
 Files are read, never executed: rust-toolchain(.toml), .cargo/config(.toml) (an
 allowlist of key names only; values only for build.jobs and a plain build.target
@@ -58,6 +62,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -78,6 +84,8 @@ MAX_PACKAGES = 100
 MAX_TARGETS = 16
 MAX_ITEMS = 50
 MAX_STR = 120
+MAX_DEPTH = 4
+MAX_VALUE_BYTES = 4096
 
 CARGO_ARGV = ["cargo", "metadata", "--format-version", "1", "--offline", "--locked", "--no-deps"]
 RUSTC_ARGV = ["rustc", "-vV"]
@@ -121,17 +129,27 @@ def clean(text) -> str:
     return s if len(s) <= MAX_STR else s[:MAX_STR] + "..."
 
 
-def bound(value):
+def bound(value, depth: int = 0):
+    """Bounded copy of a value: limited depth, items, string length and total size."""
+    out = _bound(value, depth)
+    if len(json.dumps(out)) > MAX_VALUE_BYTES:
+        return "<value too large: omitted>"
+    return out
+
+
+def _bound(value, depth: int):
     if isinstance(value, bool) or value is None or isinstance(value, (int, float)):
         return value
     if isinstance(value, str):
         return clean(value)
+    if depth >= MAX_DEPTH:
+        return "<nested too deeply: omitted>"
     if isinstance(value, (list, tuple)):
-        out = [bound(v) for v in value[:MAX_ITEMS]]
+        out = [_bound(v, depth + 1) for v in value[:MAX_ITEMS]]
         return out + [f"... {len(value) - MAX_ITEMS} more"] if len(value) > MAX_ITEMS else out
     if isinstance(value, dict):
         items = list(value.items())[:MAX_ITEMS]
-        out = {clean(k): bound(v) for k, v in items}
+        out = {clean(k): _bound(v, depth + 1) for k, v in items}
         if len(value) > MAX_ITEMS:
             out["..."] = f"{len(value) - MAX_ITEMS} more"
         return out
@@ -151,7 +169,7 @@ def rel(path, root: str) -> str:
     if not os.path.isabs(path):
         return clean(path)
     try:
-        r = os.path.relpath(path, root)
+        r = os.path.relpath(os.path.realpath(path), os.path.realpath(root))
     except ValueError:
         return "<outside-manifest-dir>"
     return "<outside-manifest-dir>" if r.startswith("..") else clean(r)
@@ -187,11 +205,16 @@ def read_toml(root: str, relpath: str):
         return None, "toml_unsupported_python"
     try:
         return tomllib.loads(data.decode("utf-8")), "ok"
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+    except (UnicodeDecodeError, ValueError, RecursionError):  # TOMLDecodeError is a ValueError
         return None, "unparsable"
 
 
 # --- commands ---------------------------------------------------------------
+
+def absolute_path_entries(path: str) -> str:
+    """PATH without empty or relative entries, which would resolve against the project."""
+    return os.pathsep.join(e for e in path.split(os.pathsep) if e and os.path.isabs(e))
+
 
 def run_bounded(argv: list[str], cwd: str, max_bytes: int, timeout: float) -> dict:
     """Run argv with a hard timeout and a stdout cap. Returns a result dict."""
@@ -199,10 +222,19 @@ def run_bounded(argv: list[str], cwd: str, max_bytes: int, timeout: float) -> di
     res = {"argv": " ".join(argv), "status": "OK", "exit_status": None, "truncated": False,
            "duration_s": 0.0, "stdout": b""}
     env = dict(os.environ)
+    path = absolute_path_entries(env.get("PATH", ""))
+    env["PATH"] = path
+    exe = argv[0] if os.sep in argv[0] else (shutil.which(argv[0], path=path) if path else None)
+    if exe is None:
+        res["status"] = "NOT_RUN"
+        res["reason"] = "tool_missing"
+        return res
+    argv = [exe] + argv[1:]
     env["RUSTUP_AUTO_INSTALL"] = "0"  # best effort: do not let rustup fetch a pinned toolchain
     try:
         proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
     except (FileNotFoundError, NotADirectoryError, PermissionError):
         res["status"] = "NOT_RUN"
         res["reason"] = "tool_missing"
@@ -211,7 +243,7 @@ def run_bounded(argv: list[str], cwd: str, max_bytes: int, timeout: float) -> di
 
     def kill() -> None:
         timed_out.append(True)
-        proc.kill()
+        kill_group(proc)
 
     timer = threading.Timer(timeout, kill)
     timer.start()
@@ -220,7 +252,7 @@ def run_bounded(argv: list[str], cwd: str, max_bytes: int, timeout: float) -> di
         if len(data) > max_bytes:
             res["truncated"] = True
             data = data[:max_bytes]
-            proc.kill()
+            kill_group(proc)
         proc.wait()
     finally:
         timer.cancel()
@@ -238,6 +270,14 @@ def run_bounded(argv: list[str], cwd: str, max_bytes: int, timeout: float) -> di
         res["status"] = "ERROR"
         res["reason"] = "nonzero_exit"
     return res
+
+
+def kill_group(proc) -> None:
+    """Kill the child and everything it started (it leads its own process group)."""
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError, OSError):
+        proc.kill()
 
 
 def command_entry(res: dict) -> dict:
@@ -413,7 +453,7 @@ def toolchain_facts(rep: Report, root: str) -> None:
     if tomllib is not None:
         try:
             table = tomllib.loads(text)
-        except tomllib.TOMLDecodeError:
+        except (ValueError, RecursionError):
             table = None
     if isinstance(table, dict) and isinstance(table.get("toolchain"), dict):
         t = table["toolchain"]
@@ -596,9 +636,12 @@ def main(argv: list[str]) -> int:
         print("error: --metadata is not a readable file", file=sys.stderr)
         return 2
     try:
-        out, code = discover(os.path.abspath(manifest_dir), metadata, no_run)
+        out, code = discover(os.path.realpath(manifest_dir), metadata, no_run)
     except OSError:
         print("error: could not read an input file", file=sys.stderr)
+        return 2
+    except Exception:  # an internal failure must not print a traceback or look like a finding
+        print("error: internal failure while discovering context", file=sys.stderr)
         return 2
     print(json.dumps(out, indent=2))
     return code
