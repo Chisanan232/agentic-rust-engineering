@@ -544,7 +544,10 @@ class ReviewFixTest(CohortCase):
             launcher.Cohort(self.config(adapters=(Real(), Real()))).check()
         with self.assertRaisesRegex(launcher.LauncherError, "NOT_RUN"):  # a record string alone is not enough: only the gate passes the gate object
             launcher.Cohort(self.config(adapters=(Real(), Real()), real_run_authorization="record-1")).check()
-        launcher.Cohort(self.config(adapters=(Real(), Real()), real_run_authorization="record-1", real_run_gate=launcher.REAL_RUN_GATE)).check()
+        with self.assertRaisesRegex(launcher.LauncherError, "NOT_RUN"):  # the gate object alone is not enough either: the gate's own hooks are required
+            launcher.Cohort(self.config(adapters=(Real(), Real()), real_run_authorization="record-1", real_run_gate=launcher.REAL_RUN_GATE)).check()
+        launcher.Cohort(self.config(adapters=(Real(), Real()), real_run_authorization="record-1", real_run_gate=launcher.REAL_RUN_GATE, before_start=lambda c: None,
+                                    observed_env_from_launcher=True)).check()
 
     def test_a_cleanup_failure_does_not_mask_the_result(self) -> None:
         orig = launcher.safe_rmtree

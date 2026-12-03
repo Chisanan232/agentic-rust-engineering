@@ -307,6 +307,7 @@ class Cohort:
         self.stop_at = 0.0
         self.stop_total: int | None = None  # the enforced aggregate at the moment the stop was decided
         self.all_started = False
+        self.input_problems: list[str] = []  # why a checklist input could not be supplied: named in the checklist record and the abort record, never silent
 
     # -- setup -------------------------------------------------------------------------------------------------
     def check(self) -> None:
@@ -317,7 +318,7 @@ class Cohort:
         if a0.host_family != a1.host_family or a0.evidence_class != a1.evidence_class:
             raise LauncherError("both agents of a cohort are of one family and one evidence class")
         if a0.evidence_class == "real_agent_run" and not (isinstance(cfg.real_run_authorization, str) and cfg.real_run_authorization.strip()
-                                                           and cfg.real_run_gate is REAL_RUN_GATE):
+                                                           and cfg.real_run_gate is REAL_RUN_GATE and cfg.before_start is not None and cfg.observed_env_from_launcher):
             raise LauncherError("NOT_RUN: a real agent run is started only through the real-run gate (real_run.py) with the owner's authorization record")
         for ad, behavior in zip(cfg.adapters, cfg.behaviors):
             if isinstance(ad, ada.StubAgent) and behavior not in ada.BEHAVIORS:
@@ -861,8 +862,8 @@ class Cohort:
             (inputs / "effective-config.json").write_text(json.dumps(eff), encoding="utf-8")
             (inputs / "pinned-config.json").write_text(json.dumps(cfg.pinned_config), encoding="utf-8")
             out["effective_config"], out["pinned_config"] = str(inputs / "effective-config.json"), str(inputs / "pinned-config.json")
-        except ValueError:
-            pass  # an agent that did not report its configuration leaves the check unverifiable
+        except ValueError:  # an agent that did not report its configuration leaves the check unverifiable, and says so
+            self.input_problems.append("effective-config: an agent's configuration report was missing a field or held a name outside the accepted shape")
         if "artifacts" in out:  # the agents' standard error is a log like any other: scanned for the canary and for secret shapes
             errs = {s.label: Path(self.run_dir) / "agents" / s.label / "stderr.log" for s in self.states}
             if any(e.exists() and e.stat().st_size > MAX_STDERR_BYTES for e in errs.values()):
@@ -914,7 +915,8 @@ class Cohort:
         (draft / "transcript.json").write_bytes(col.encode(transcript))
         checklist_record = {"pinned": getattr(cfg.checklist, "pinned", False), "frozen_sha256": FROZEN_CHECKLIST_SHA256,
                             "environment_names_from": "launcher_built_and_asserted" if cfg.observed_env_from_launcher else "agent_report",
-                            "instruction_files_from": "launcher_scan_against_pinned_list" if cfg.instruction_files_check is not None else "agent_report"}
+                            "instruction_files_from": "launcher_scan_against_pinned_list" if cfg.instruction_files_check is not None else "agent_report",
+                            "input_problems": list(self.input_problems)}
         verdict = cfg.checklist({**inputs_paths, "ledger": str(draft / "ledger.json"), "transcript": str(draft / "transcript.json")})
         checklist_record["executed_sha256"] = getattr(cfg.checklist, "executed_sha256", None)  # an unpinned or injected checklist says so, here
         (out_dir / "checklist-record.json").write_text(json.dumps(checklist_record, indent=2), encoding="utf-8")
@@ -941,7 +943,7 @@ class Cohort:
             out_dir.mkdir(parents=True, exist_ok=True)
             reason = str(exc)[:300] if isinstance(exc, LauncherError) else type(exc).__name__
             doc = {"kind": type(exc).__name__, "reason": reason, "agent_label": self.abort_label, "cohort_id": getattr(self, "cohort_id", None),
-                   "agent_labels": [s.label for s in getattr(self, "states", [])]}
+                   "agent_labels": [s.label for s in getattr(self, "states", [])], "input_problems": list(getattr(self, "input_problems", []))}
             write_atomic(out_dir / "abort-record.json", json.dumps(doc, indent=2).encode("utf-8"))  # first: a failed removal below must not lose it
         except OSError:
             print("launcher: could not write the abort record", file=sys.stderr)

@@ -500,10 +500,10 @@ class LaunchGateTest(CohortCase):
         a = ada.CodexAgent(settings("codex-settings.json"))
         (self.tmp / "home" / ".codex").mkdir()
         (self.tmp / "home" / ".codex" / "auth.json").write_text("login state, never read")
-        cfg = self.config(adapters=(a, ada.CodexAgent(settings("codex-settings.json"))), token_definition=launcher.TokenDefinition(["output"]), real_run_authorization="owner-record-1", real_run_gate=launcher.REAL_RUN_GATE)
+        cfg = self.config(adapters=(a, ada.CodexAgent(settings("codex-settings.json"))), token_definition=launcher.TokenDefinition(["output"]), real_run_authorization="owner-record-1", real_run_gate=launcher.REAL_RUN_GATE, before_start=lambda c: None, observed_env_from_launcher=True)
         with self.assertRaisesRegex(launcher.LauncherError, "mid-run"):
             launcher.Cohort(cfg).check()
-        wrong = self.config(adapters=(a, ada.CodexAgent(settings("codex-settings.json"))), token_definition=launcher.TokenDefinition(["input", "output"]), real_run_authorization="owner-record-1", real_run_gate=launcher.REAL_RUN_GATE)
+        wrong = self.config(adapters=(a, ada.CodexAgent(settings("codex-settings.json"))), token_definition=launcher.TokenDefinition(["input", "output"]), real_run_authorization="owner-record-1", real_run_gate=launcher.REAL_RUN_GATE, before_start=lambda c: None, observed_env_from_launcher=True)
         with self.assertRaisesRegex(launcher.LauncherError, "cannot measure"):
             launcher.Cohort(wrong).check()
 
@@ -512,7 +512,7 @@ class LaunchGateTest(CohortCase):
         a, b = ada.ClaudeCodeAgent(settings("claude-settings.json")), ada.ClaudeCodeAgent(settings("claude-settings.json"))
         with self.assertRaisesRegex(launcher.LauncherError, "NOT_RUN"):
             launcher.Cohort(self.config(adapters=(a, b))).check()
-        launcher.Cohort(self.config(adapters=(a, b), real_run_authorization="owner-record-1", real_run_gate=launcher.REAL_RUN_GATE)).check()  # authorized, measurable, logged in: allowed to start
+        launcher.Cohort(self.config(adapters=(a, b), real_run_authorization="owner-record-1", real_run_gate=launcher.REAL_RUN_GATE, before_start=lambda c: None, observed_env_from_launcher=True)).check()  # authorized, measurable, logged in: allowed to start
         with self.assertRaisesRegex(launcher.LauncherError, "NOT_RUN"):
             launcher.Cohort(self.config(adapters=(a, b), real_run_authorization="  ")).check()
 
