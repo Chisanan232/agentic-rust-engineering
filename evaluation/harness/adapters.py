@@ -169,6 +169,33 @@ class PinnedSettings:
         return PinnedSettings(**out)
 
 
+# Flags the owner may add per arm (the skill-loading mechanism), per family. Anything else is refused: an argument that widens the
+# permission model, adds directories or MCP servers, or replaces the pinned settings would change what the cohort measures.
+EXTRA_ARG_ALLOWLIST = {"claude_code": {"--plugin-dir": 1, "--append-system-prompt": 1, "--append-system-prompt-file": 1},
+                       "codex": {"--enable": 1}}
+PERMISSION_MODES = ("", "default", "acceptEdits", "dontAsk")
+
+
+def validate_settings(family: str, s: "PinnedSettings") -> None:
+    """Refuse pinned settings that widen the permission model or smuggle in a flag (ValueError)."""
+    if s.permission_mode not in PERMISSION_MODES or (family == "codex" and s.permission_mode):
+        raise ValueError("pinned settings: permission_mode not allowed")
+    allowed, args, i = EXTRA_ARG_ALLOWLIST[family], list(s.extra_args), 0
+    while i < len(args):
+        flag = args[i]
+        if flag not in allowed:  # the allowlist is complete: `--dangerously-skip-permissions`, `--add-dir`, `--mcp-config`, `--settings` and the like are simply absent
+            raise ValueError(f"pinned settings: extra argument {flag!r} is not allowed")
+        n = allowed[flag]
+        if i + n >= len(args):
+            raise ValueError("pinned settings: extra argument without its value")
+        if any(a.startswith("-") or "\0" in a for a in args[i + 1:i + 1 + n]):
+            raise ValueError("pinned settings: extra argument value")
+        i += 1 + n
+    for item in (*s.tools, *s.allowed_tools):
+        if item.startswith("-") or "\0" in item:
+            raise ValueError("pinned settings: tool entry")
+
+
 def _tool_name(item: object) -> str | None:
     if isinstance(item, str):
         return item
@@ -194,6 +221,7 @@ class ClaudeCodeAgent(Adapter):
     login_markers = (".claude.json",)  # existence only; where a given host keeps its login is unverified (see docs)
 
     def __init__(self, settings: PinnedSettings) -> None:
+        validate_settings("claude_code", settings)
         self.settings = settings
         self.cli_version, self.model_id, self.reasoning_effort = settings.cli_version, settings.model, settings.effort
         self._tools: set[str] = set()
@@ -215,7 +243,7 @@ class ClaudeCodeAgent(Adapter):
     def parse(self, line: bytes) -> list[dict]:
         try:
             doc = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             return []
         if not isinstance(doc, dict):
             return []
@@ -248,6 +276,11 @@ class ClaudeCodeAgent(Adapter):
                     out.append({"kind": "tool_call"})
             return out
         if kind == "result":
+            if doc.get("is_error") is True:
+                text = " ".join(str(doc.get(k, "")) for k in ("subtype", "error", "result")).lower()  # classified, never stored
+                if "rate limit" in text or "rate_limit" in text or "429" in text:
+                    return [{"kind": "rate_limit"}]
+                return []
             report = _report(doc.get("structured_output"))
             return [{"kind": "final_report", "report": report}] if report else []
         return []
@@ -258,11 +291,14 @@ class CodexAgent(Adapter):
 
     host_family = "codex"
     evidence_class = "real_agent_run"
-    measurable_components = frozenset({"input", "cache_read", "output"})  # no cache-creation figure is reported
+    # Whether `input_tokens` already includes `cached_input_tokens`, and whether reasoning tokens sit inside `output_tokens`, is not stated by the
+    # documentation, so neither input nor cache-read is recorded (counting both could double count under a definition that includes them).
+    measurable_components = frozenset({"output"})
     reports_usage_during_run = False
     login_markers = (".codex/auth.json",)  # existence only; unverified
 
     def __init__(self, settings: PinnedSettings) -> None:
+        validate_settings("codex", settings)
         self.settings = settings
         self.cli_version, self.model_id, self.reasoning_effort = settings.cli_version, settings.model, settings.effort
         self._turns = 0
@@ -282,15 +318,15 @@ class CodexAgent(Adapter):
     def parse(self, line: bytes) -> list[dict]:
         try:
             doc = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             return []
         if not isinstance(doc, dict):
             return []
         kind = doc.get("type")
         if kind == "turn.completed" and isinstance(doc.get("usage"), dict):
             self._turns += 1
-            comps = _ints(doc["usage"], {"input": "input_tokens", "cache_read": "cached_input_tokens", "output": "output_tokens"})
-            comps["cache_creation"] = None  # not reported by this host
+            comps = _ints(doc["usage"], {"output": "output_tokens"})
+            comps.update({"input": None, "cache_read": None, "cache_creation": None})  # not measured: see measurable_components
             return [{"kind": "usage", "id": f"turn-{self._turns}", "components": comps}]
         if kind in ("item.started", "item.completed") and isinstance(doc.get("item"), dict):
             item = doc["item"]
@@ -302,7 +338,7 @@ class CodexAgent(Adapter):
             if kind == "item.completed" and item.get("type") == "agent_message" and isinstance(item.get("text"), str):
                 try:
                     report = _report(json.loads(item["text"]))
-                except ValueError:
+                except (ValueError, RecursionError):
                     report = None
                 if report:
                     out.append({"kind": "final_report", "report": report})
