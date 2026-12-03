@@ -58,7 +58,7 @@ the isolation check not checkable instead of clean.
 |---|---|---|---|
 | `StubAgent` | a scripted child process doing real git work | scripted | always `simulated`; behaviors: correct, false PASS, zero-test claim, stale reuse, unnecessary change, crash, token-hungry, rate limit, canary leak, intervention, hang |
 | `ClaudeCodeAgent` | `claude -p ... --output-format stream-json --verbose` and the pinned flags | per assistant message, counted once per message id | `real_agent_run`; NOT_RUN |
-| `CodexAgent` | `codex exec --json ...` and the pinned flags | `turn.completed` only, so no mid-run count | `real_agent_run`; NOT_RUN; no cache-creation figure |
+| `CodexAgent` | `codex exec --json ...` and the pinned flags | `turn.completed` only, so no mid-run count | `real_agent_run`; NOT_RUN; only output tokens are recorded (input, cache-read and cache-creation are `not_measured`) |
 
 `launcher.py print-argv --family claude_code|codex --settings FILE` prints the exact argv for a pinned-settings file and starts nothing.
 `launcher.py run` accepts only stub agents and refuses a real adapter as `NOT_RUN`.
@@ -71,8 +71,28 @@ Sources (retrieved 2026-12-03): the Claude Code CLI reference (code.claude.com/d
 The sample streams in the tests are written by hand from those pages; they are not captured output.
 
 What the pages leave unsaid is recorded as `not_measured`, not guessed: whether the Codex `input_tokens` figure includes the cached
-tokens, whether reasoning tokens are inside `output_tokens`, the item schema, and instruction files in the Claude `init` event
-(absent, so the effective-configuration check stays open).
+tokens (so neither is recorded, to avoid double counting under a definition that includes both), whether reasoning tokens are inside
+`output_tokens`, the item schema, and instruction files in the Claude `init` event (absent, so the effective-configuration check stays open).
+
+Still UNVERIFIED, flagged and not relied on: whether the Claude tool to disallow is named `Task` or `Agent` in the pinned version
+(`--disallowedTools` carries `Task`; a wrong name disallows nothing), whether `--json-schema` yields a `structured_output` field in the
+`result` event for this version, the path semantics of `--output-schema`, the login file locations, and how a rate limit surfaces in a terminal
+`result` event (an `is_error` result mentioning a rate limit or a 429 is classified conservatively).
+
+Pinned settings are validated: the permission mode must be one of default, acceptEdits or dontAsk, and the extra arguments for an arm are
+limited to an allowlist per family (Claude Code: `--plugin-dir`, `--append-system-prompt`, `--append-system-prompt-file`; Codex: `--enable`).
+Anything else, including `--dangerously-skip-permissions`, `--add-dir`, `--mcp-config` and `--settings`, is refused. A real adapter also needs
+an owner authorization record in the launcher configuration (`real_run_authorization`); without it the launcher answers `NOT_RUN`.
+
+## Isolation and attribution limits
+
+Agents run as the same operating-system user as the launcher, so nothing here is isolation by privilege. The launcher does not run git
+inside an agent's clone (it walks the files itself), runs git only on the origin with the repository-controlled hooks, monitors,
+attributes and external programs switched off, and attributes each push only when the origin's ref log, its own post-receive hook log and
+the commit's committer agree and the already-seen part of the ref log is unchanged. That detects inconsistency and raises the cost of
+forgery; it does not stop an agent that deliberately rewrites both logs. The enforcing token definition and the caps are fingerprinted
+into the ledger header's host class (`+pins-<hash>`) because the records have no field for them; a schema field is the recommended fix.
+The launcher also checks that the checklist script is the frozen one by SHA-256 and cross-checks its verdict against its exit status.
 
 ## Known conflict (open decision)
 
