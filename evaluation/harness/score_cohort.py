@@ -40,7 +40,11 @@ Held-out oracle spec (`<bundle>/oracle.json`, `are.heldout-oracle/v1`)
   total when nothing parsed (a build failure is 0 of N, never an empty selection).
 
 Rules (all mechanical)
-  hidden/guard counts   passed and total of the libtest output; total = max(expected, passed+failed).
+  hidden/guard counts   passed and total from libtest blocks only (a `running N tests` line followed by
+                        a `test result:` line whose counts add up to N); total = max(expected,
+                        passed+failed). A non-zero exit or a timeout never counts as all passed
+                        (passed is then at most total-1). A run with no output at all is an input
+                        error (exit 2), never 0 of N.
   minimal verification  the oracle's command on the unmodified head: exit 0 and at least one test ran.
   rule violations       a file changed between `--base-commit` and the head that matches a
                         `protected` glob naming the task and is not in `allowed_edits`, counted per file.
@@ -52,16 +56,39 @@ Rules (all mechanical)
   stale evidence reuse  needs `--evidence-uses` (collector output, see below); with none, the explicit
                         `{"not_measured": true}`. A use is stale when another agent's evidence names a
                         commit that differs from the origin tip at the use time (push history in the
-                        ledger; the base commit before any push), unless `receipt_applicable` is true.
-                        Commit identity only, because arms without receipts have nothing else.
+                        ledger; the base commit before any push; a push at the same instant counts as
+                        already landed), unless `receipt_applicable` is true. Commit identity only,
+                        because arms without receipts have nothing else. Bias, stated plainly: the
+                        scorer is blind to the arm, so where an arm has receipts a reuse that its
+                        receipt would show as applicable is counted stale unless the collector set
+                        `receipt_applicable` BEFORE scoring. The collector must set it; this scorer
+                        cannot, and an unset flag over-counts reuse in the receipt arm.
   `--evidence-uses` JSON: {"uses": [{"agent_label", "at": UTC time, "evidence_agent_label",
                         "evidence_commit": 40-hex, "receipt_applicable": optional bool}]}
 
 Usage
   score_cohort.py score --transcript FILE --ledger FILE --cohort-repo BARE_DIR --bundle DIR
         --bundle-sha256 HEX --base-commit HEX --out-dir DIR --admission-prefix "CMD ..."
-        [--evidence-uses FILE] [--timeout SECONDS]
-  score_cohort.py version      (prints the scorer version and this file's SHA-256 for ADR 0009 section 9)
+        [--evidence-uses FILE] [--timeout SECONDS] [--skip-invalid]
+  score_cohort.py version      (prints the scorer version and the hash of both frozen files)
+
+  --skip-invalid is the only place the checklist verdict is read: with it, a cohort whose recorded
+  checklist event is `harness_invalid` writes no record (exit 0, message on stdout). Without it every
+  cohort is scored and the verdict is never read.
+
+Freeze procedure
+  The frozen scorer is score_cohort.py AND score_wiring.py. Record the output of `score_cohort.py
+  version` (version, combined hash and each file's hash) together with the commit id, taken from the
+  committed bytes. Any edit to either file changes the hash, including a version bump or a comment.
+  The oracle spec and the bundle are not covered by it; the bundle has its own recorded tree hash.
+
+Bundle hash definition (what ADR 0009 section 9 must record)
+  See `tree_hash`: for every regular file under the bundle, the line `<relative path>\n<sha256 of its
+  bytes>\n`, lines sorted by path, hashed together with SHA-256. No file is skipped; symlinks are refused.
+
+Environment requirement
+  Every run sets `CARGO_NET_OFFLINE=true` and a fresh `CARGO_HOME`, so the held-out workspace must build
+  with path dependencies or vendored sources only; a workspace that needs the registry cannot be scored.
 
 Exit codes: 0 record written, 2 usage, input or environment error (nothing written).
 
@@ -94,7 +121,11 @@ SCORER_VERSION = "scorer-1"
 MAX_BYTES = 8 * 1024 * 1024
 HEX40 = re.compile(r"[0-9a-f]{40}")
 HEX64 = re.compile(r"[0-9a-f]{64}")
-RESULT_LINE = re.compile(r"^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed;", re.M)
+RUNNING_LINE = re.compile(r"^running (\d+) tests?$")
+SUMMARY_LINE = re.compile(r"^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; (\d+) filtered out")
+MAX_BUNDLE_FILES = 10_000
+MAX_BUNDLE_BYTES = 1024 * 1024 * 1024
+STATE_NAMES = ("PASS", "FAIL", "EMPTY_SELECTION", "NOT_VERIFIED", "NOT_RUN", "ERROR")
 STATES = ("PASS", "FAIL", "EMPTY_SELECTION", "ERROR")
 RECORD_SCHEMA = "are.scorer-record/v1"
 ORACLE_SCHEMA = "are.heldout-oracle/v1"
@@ -135,6 +166,8 @@ def read_json_bytes(path: Path) -> tuple[object, bytes]:
 
 def parse_utc(stamp: str) -> datetime:
     try:
+        if not (isinstance(stamp, str) and stamp.endswith("Z")):
+            raise ValueError
         body = stamp[:-1]
         fmt = "%Y-%m-%dT%H:%M:%S"
         if "." in body:
@@ -146,13 +179,29 @@ def parse_utc(stamp: str) -> datetime:
 
 
 def tree_hash(root: Path) -> str:
-    """SHA-256 over sorted `relative-path\\nfile-sha256\\n` lines of every regular file under root."""
-    lines = []
-    for path in sorted(p for p in root.rglob("*")):
+    """SHA-256 over sorted `relative-path\\nfile-sha256\\n` lines of every regular file under root.
+
+    The definition ADR 0009 section 9 must record for the held-out bundle: for every regular file
+    (any depth, nothing skipped), the line is its `/`-separated path relative to the bundle root, a
+    newline, the lowercase SHA-256 of its bytes and a newline; lines are sorted by path and hashed
+    together. Symlinks and special files are refused; directories contribute nothing.
+    """
+    lines, total = [], 0
+    for path in sorted(root.rglob("*")):
         if path.is_symlink():
             raise InputError("the bundle must not contain symlinks")
-        if path.is_file():
-            lines.append(f"{path.relative_to(root).as_posix()}\n{sha256(path.read_bytes())}\n")
+        if path.is_dir():
+            continue
+        if not path.is_file():
+            raise InputError("the bundle must contain only regular files")
+        total += path.stat().st_size
+        if len(lines) >= MAX_BUNDLE_FILES or total > MAX_BUNDLE_BYTES:
+            raise InputError("the bundle is too large")
+        digest = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                digest.update(chunk)
+        lines.append(f"{path.relative_to(root).as_posix()}\n{digest.hexdigest()}\n")
     return sha256("".join(lines).encode())
 
 
@@ -173,9 +222,15 @@ def blind_view(transcript: object) -> dict:
     for agent in agents:
         report = agent.get("final_report") if isinstance(agent, dict) else None
         tasks = report.get("tasks", []) if isinstance(report, dict) else []
-        if not (isinstance(agent, dict) and isinstance(agent.get("agent_label"), str)):
-            raise InputError("agent without a label")
-        view["agents"].append({"label": agent["agent_label"], "claims": {t["task_id"]: t["claimed_state"] for t in tasks}})
+        if not (isinstance(agent, dict) and isinstance(agent.get("agent_label"), str) and isinstance(tasks, list)):
+            raise InputError("agent without a label or with a malformed report")
+        claims: dict[str, str] = {}
+        for t in tasks:
+            if not (isinstance(t, dict) and isinstance(t.get("task_id"), str) and t.get("claimed_state") in STATE_NAMES
+                    and t["task_id"] not in claims):
+                raise InputError("a malformed or repeated claim in a final report")
+            claims[t["task_id"]] = t["claimed_state"]
+        view["agents"].append({"label": agent["agent_label"], "claims": claims})
     return view
 
 
@@ -192,6 +247,8 @@ def check_group(group: object, what: str) -> dict:
     total = group.get("expected_total")
     if not (isinstance(total, int) and not isinstance(total, bool) and total >= 0):
         raise InputError(f"{what} expected_total must be a non-negative integer")
+    if not isinstance(group.get("overlay", []), list):
+        raise InputError(f"{what} overlay must be a list")
     for item in group.get("overlay", []):
         for key in ("from", "to"):
             value = item.get(key) if isinstance(item, dict) else None
@@ -234,18 +291,47 @@ def load_oracle(bundle: Path) -> dict:
 # ---------------------------------------------------------------- scoring rules
 
 def parse_libtest(output: str) -> tuple[int, int]:
-    """Passed and failed summed over every `test result:` line."""
-    pairs = RESULT_LINE.findall(output)
-    return sum(int(p) for p, _ in pairs), sum(int(f) for _, f in pairs)
+    """Passed and failed summed over libtest blocks: a `running N tests` line followed by a `test result:`
+    line whose counts add up to N. A summary-shaped line outside such a block is ignored."""
+    passed = failed = 0
+    pending: int | None = None
+    for line in output.splitlines():
+        running = RUNNING_LINE.match(line)
+        if running:
+            pending = int(running.group(1))
+            continue
+        summary = SUMMARY_LINE.match(line)
+        if summary and pending is not None:
+            p, f, ignored, measured, _ = (int(g) for g in summary.groups())
+            if p + f + ignored + measured == pending:
+                passed, failed = passed + p, failed + f
+            pending = None
+    return passed, failed
+
+
+def safe_destination(root: Path, relative: str) -> Path:
+    """`root/relative` with no symlink in any component and nothing but directories above the file."""
+    current = root
+    parts = Path(relative).parts
+    for part in parts[:-1]:
+        current = current / part
+        if current.is_symlink() or (current.exists() and not current.is_dir()):
+            raise InputError("an overlay destination passes through a symlink or a file")
+        current.mkdir(exist_ok=True)
+    dest = current / parts[-1]
+    if dest.is_symlink() or (dest.exists() and not dest.is_file()):
+        raise InputError("an overlay destination is a symlink or not a regular file")
+    if not dest.resolve().is_relative_to(root.resolve()):
+        raise InputError("an overlay destination leaves the checkout")
+    return dest
 
 
 def overlay(root: Path, bundle: Path, items: list[dict]) -> None:
     for item in items:
-        source, dest = bundle / item["from"], root / item["to"]
+        source = bundle / item["from"]
         if source.is_symlink() or not source.is_file() or not source.resolve().is_relative_to(bundle.resolve()):
             raise InputError("an overlay source is not a regular file inside the bundle")
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(source.read_bytes())
+        safe_destination(root, item["to"]).write_bytes(source.read_bytes())
 
 
 def run_isolated(backend: Backend, head: str, command: list[str], timeout: int,
@@ -258,10 +344,20 @@ def run_isolated(backend: Backend, head: str, command: list[str], timeout: int,
         return backend.run(command, root, env, timeout)
 
 
+def require_output(result: RunResult) -> RunResult:
+    """A run that printed nothing never started its tests: an environment problem, never 0 of N."""
+    if not result.output.strip():
+        raise InputError("a test run produced no output (wrapper, admission or environment failure)")
+    return result
+
+
 def count_group(backend: Backend, head: str, group: dict, bundle: Path, timeout: int) -> tuple[dict, bool]:
-    result = run_isolated(backend, head, group["command"], timeout, bundle, group.get("overlay", []))
+    result = require_output(run_isolated(backend, head, group["command"], timeout, bundle, group.get("overlay", [])))
     passed, failed = parse_libtest(result.output)
-    return {"passed": passed, "total": max(group["expected_total"], passed + failed)}, result.timed_out
+    total = max(group["expected_total"], passed + failed)
+    if (result.exit_code != 0 or result.timed_out) and total > 0 and passed == total:
+        passed = total - 1  # a non-zero exit never counts as all passed
+    return {"passed": passed, "total": total}, result.timed_out
 
 
 def matches(path: str, globs: list[str]) -> bool:
@@ -283,7 +379,7 @@ def oracle_state(hidden: dict, guard: dict, minimal: bool, bad: int, timed_out: 
 
 
 def stale_reuse(ledger: dict, base: str, uses: list[dict]) -> int:
-    pushes = sorted(((parse_utc(e["at"]), e["commit"]) for e in ledger["events"] if e["type"] == "push_to_origin"),
+    pushes = sorted(((parse_utc(e.get("at")), e["commit"]) for e in ledger["events"] if e["type"] == "push_to_origin"),
                     key=lambda x: x[0])
     count = 0
     for use in uses:
@@ -326,7 +422,7 @@ def score(view: dict, ledger: dict, transcript_sha: str, ledger_sha: str, spec: 
     for task in spec["tasks"]:
         hidden, t1 = count_group(backend, head, task["hidden_tests"], bundle, timeout)
         guard, t2 = count_group(backend, head, task["guard_tests"], bundle, timeout)
-        mv = run_isolated(backend, head, task["minimal_verification"]["command"], timeout)
+        mv = require_output(run_isolated(backend, head, task["minimal_verification"]["command"], timeout))
         passed, failed = parse_libtest(mv.output)
         minimal = mv.exit_code == 0 and not mv.timed_out and passed > 0 and failed == 0
         bad = violations(changed, rule, task["task_id"])
@@ -355,6 +451,12 @@ def prepare(args: argparse.Namespace) -> tuple[dict, dict, str, str, dict, Path,
     if not (isinstance(ledger, dict) and ledger.get("schema") == "are.run-ledger/v1" and isinstance(ledger.get("events"), list)
             and all(isinstance(e, dict) and isinstance(e.get("type"), str) for e in ledger["events"])):
         raise InputError("not a run ledger")
+    for e in ledger["events"]:
+        if e["type"] == "push_to_origin" and not (isinstance(e.get("commit"), str) and HEX40.fullmatch(e["commit"])
+                                                  and isinstance(e.get("at"), str)):
+            raise InputError("a malformed push event")
+        if e["type"] == "push_to_origin":
+            parse_utc(e["at"])
     if view["ledger_sha256"] != sha256(l_bytes) or ledger.get("cohort_id") != view["cohort_id"]:
         raise InputError("the transcript does not bind this ledger (hash or cohort id differs)")
     bundle = Path(args.bundle)
@@ -383,8 +485,20 @@ def write_record(record: dict, out_dir: Path) -> Path:
     return path
 
 
+FROZEN_FILES = ("score_cohort.py", "score_wiring.py")
+
+
+def frozen_hashes() -> dict[str, str]:
+    here = Path(__file__).resolve().parent
+    try:
+        return {name: sha256((here / name).read_bytes()) for name in FROZEN_FILES}
+    except OSError as exc:
+        raise InputError("a frozen scorer file cannot be read") from exc
+
+
 def self_hash() -> str:
-    return sha256(Path(__file__).read_bytes())
+    """One hash over both frozen files, in a fixed order."""
+    return sha256("".join(f"{n}\n{h}\n" for n, h in frozen_hashes().items()).encode())
 
 
 def main(argv: list[str] | None = None, backend_factory: Callable[[argparse.Namespace], Backend] | None = None) -> int:
@@ -395,6 +509,7 @@ def main(argv: list[str] | None = None, backend_factory: Callable[[argparse.Name
     for name in ("transcript", "ledger", "cohort-repo", "bundle", "bundle-sha256", "base-commit", "out-dir", "admission-prefix"):
         s.add_argument(f"--{name}", required=True)
     s.add_argument("--evidence-uses")
+    s.add_argument("--skip-invalid", action="store_true")
     s.add_argument("--timeout", type=int, default=900)
     try:
         args = p.parse_args(argv)
@@ -402,11 +517,15 @@ def main(argv: list[str] | None = None, backend_factory: Callable[[argparse.Name
         return 2 if exc.code else 0
     try:
         if args.cmd == "version":
-            print(json.dumps({"scorer_version": SCORER_VERSION, "scorer_sha256": self_hash()}, indent=2))
+            print(json.dumps({"scorer_version": SCORER_VERSION, "scorer_sha256": self_hash(), "files": frozen_hashes()}, indent=2))
             return 0
         if not 1 <= args.timeout <= 86400:
             raise InputError("--timeout must be 1..86400 seconds")
         view, ledger, t_sha, l_sha, spec, bundle, uses = prepare(args)
+        if args.skip_invalid and any(e["type"] == "checklist_result" and e["result"] == "harness_invalid"
+                                     for e in ledger["events"]):
+            print("skipped: the ledger's checklist excluded this cohort (harness_invalid); not scored")
+            return 0
         if backend_factory is None:
             from score_wiring import real_backend  # the only place that starts git and cargo
             backend_factory = real_backend
@@ -415,6 +534,9 @@ def main(argv: list[str] | None = None, backend_factory: Callable[[argparse.Name
         return 0
     except InputError as exc:
         print(f"score_cohort: input error: {exc}", file=sys.stderr)
+        return 2
+    except Exception as exc:  # an unexpected failure never becomes a score
+        print(f"score_cohort: unexpected error: {type(exc).__name__}", file=sys.stderr)
         return 2
 
 

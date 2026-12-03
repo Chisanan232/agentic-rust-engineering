@@ -1,24 +1,45 @@
 """The real git and cargo wiring for score_cohort.py: the only module here that starts a process.
 
+Frozen together with score_cohort.py (`score_cohort.py version` hashes both files).
+
 Cargo (any argv starting with `cargo`) is started only behind the resource-admission prefix the
-caller passes, for example `scripts/heavy-run --class auto --`. Git runs read-only against the
-bare clone. Every directory it creates is fresh and removed afterwards.
+caller passes, for example `scripts/heavy-run --class auto --`. Exit-code contract for that prefix:
+it runs the command and exits with the command's own status, so a failing test is a non-zero exit
+WITH cargo output. A run that shows no cargo output at all (the wrapper failed, was denied, or the
+timeout hit while still queued) is an environment error, never a score. The queue wait counts
+against `--timeout`, so choose it with the expected wait in mind.
+
+Git reads are read-only against the bare clone and hardened: no system or global config, no hooks,
+no fsmonitor, no optional locks. The checkout is built from the tree object itself (`ls-tree` and
+`cat-file`), never `git archive` or `checkout`, so the agent's `.gitattributes` (export-ignore,
+export-subst, filters) cannot change what is scored. Only regular files, the executable bit and
+symlinks that stay inside the checkout are materialized; submodules are skipped.
 """
 from __future__ import annotations
 
 import argparse
 import contextlib
 import os
+import re
 import shlex
+import signal
 import subprocess
 import tempfile
-from pathlib import Path
+import threading
+from pathlib import Path, PurePosixPath
 from typing import Iterator
 
 from score_cohort import Backend, InputError, RunResult
 
 PASS_THROUGH = ("PATH", "HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "LANG")
 GIT_TIMEOUT = 120
+MAX_TREE_FILES = 50_000
+MAX_TREE_BYTES = 512 * 1024 * 1024
+MAX_OUTPUT_BYTES = 8 * 1024 * 1024
+KILL_GRACE_SECONDS = 5
+CARGO_OUTPUT = re.compile(r"^\s*(?:Compiling |Finished |Running |Doc-tests |Blocking |error(?:\[E\d+\])?:|test result:)", re.M)
+GIT_HARDENING = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "--no-optional-locks"]
+TREE_LINE = re.compile(rb"^(\d{6}) (\w+) ([0-9a-f]{40})\t(.+)$", re.S)
 
 
 def build_argv(argv: list[str], prefix: list[str]) -> list[str]:
@@ -31,15 +52,147 @@ def clean_env(extra: dict[str, str]) -> dict[str, str]:
     return env
 
 
-def git(repo: Path, *args: str) -> bytes:
-    env = clean_env({})
+def git_env() -> dict[str, str]:
+    return clean_env({"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0"})
+
+
+def git(repo: Path, *args: str, stdin: bytes | None = None) -> bytes:
     try:
-        done = subprocess.run(["git", "--git-dir", str(repo), *args], capture_output=True, env=env, timeout=GIT_TIMEOUT)
+        done = subprocess.run(["git", *GIT_HARDENING, "--git-dir", str(repo), *args], capture_output=True,
+                              env=git_env(), input=stdin, timeout=GIT_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise InputError("git could not be run") from exc
     if done.returncode != 0:
         raise InputError(f"git {args[0]} failed")
     return done.stdout
+
+
+def safe_relative(raw: bytes) -> str:
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise InputError("a path in the tree is not valid UTF-8") from exc
+    parts = PurePosixPath(text).parts
+    if not parts or text.startswith("/") or any(c in ("", ".", "..") or c.lower() == ".git" for c in parts) or "\0" in text:
+        raise InputError("the tree holds an unsafe path")
+    return text
+
+
+def read_tree(repo: Path, commit: str) -> list[tuple[str, str, str]]:
+    """(mode, sha, path) of every blob and symlink of the commit's tree."""
+    listing = git(repo, "ls-tree", "-r", "-z", "--full-tree", commit)
+    entries = []
+    for raw in listing.split(b"\0"):
+        if not raw:
+            continue
+        m = TREE_LINE.match(raw)
+        if not m:
+            raise InputError("an unreadable tree entry")
+        mode, kind, sha, path = m.group(1).decode(), m.group(2).decode(), m.group(3).decode(), m.group(4)
+        if kind == "commit":  # a submodule is not part of the scored tree
+            continue
+        if kind != "blob" or mode not in ("100644", "100755", "120000"):
+            raise InputError("an unexpected tree entry kind")
+        entries.append((mode, sha, safe_relative(path)))
+    if len(entries) > MAX_TREE_FILES:
+        raise InputError("the tree holds too many files")
+    return entries
+
+
+def read_blobs(repo: Path, shas: list[str]) -> dict[str, bytes]:
+    """Raw blob contents through one `cat-file --batch`; no filter or attribute is applied."""
+    unique = sorted(set(shas))
+    out = git(repo, "cat-file", "--batch", stdin=("\n".join(unique) + "\n").encode()) if unique else b""
+    blobs, pos, total = {}, 0, 0
+    for sha in unique:
+        end = out.index(b"\n", pos)
+        header = out[pos:end].split()
+        if len(header) != 3 or header[0].decode() != sha or header[1] != b"blob":
+            raise InputError("an unreadable blob")
+        size = int(header[2])
+        total += size
+        if total > MAX_TREE_BYTES:
+            raise InputError("the tree is too large")
+        blobs[sha] = out[end + 1:end + 1 + size]
+        pos = end + 1 + size + 1
+    return blobs
+
+
+def link_stays_inside(root: Path, link: Path, target: str) -> bool:
+    if target.startswith("/") or "\0" in target:
+        return False
+    resolved = os.path.normpath(os.path.join(link.parent, target))
+    return resolved == str(root) or resolved.startswith(str(root) + os.sep)
+
+
+def materialize(repo: Path, commit: str, root: Path) -> None:
+    entries = read_tree(repo, commit)
+    blobs = read_blobs(repo, [sha for _, sha, _ in entries])
+    links = []
+    for mode, sha, rel in entries:  # regular files first, so no path goes through a symlink
+        if mode == "120000":
+            links.append((sha, rel))
+            continue
+        dest = root / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(blobs[sha])
+        dest.chmod(0o755 if mode == "100755" else 0o644)
+    for sha, rel in links:
+        link, target = root / rel, blobs[sha].decode("utf-8", "replace")
+        if not link_stays_inside(root, link, target):
+            raise InputError("a symlink in the tree points outside the checkout")
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if link.exists() or link.is_symlink():
+            raise InputError("a symlink collides with another path")
+        os.symlink(target, link)
+
+
+class Capture:
+    """Keeps the tail of a stream, bounded, so a noisy test cannot exhaust memory."""
+
+    def __init__(self, stream) -> None:
+        self.data = bytearray()
+        self.thread = threading.Thread(target=self.pump, args=(stream,), daemon=True)
+        self.thread.start()
+
+    def pump(self, stream) -> None:
+        for chunk in iter(lambda: stream.read(65536), b""):
+            self.data += chunk
+            if len(self.data) > 2 * MAX_OUTPUT_BYTES:
+                del self.data[:-MAX_OUTPUT_BYTES]
+
+    def text(self) -> str:
+        self.thread.join(KILL_GRACE_SECONDS)
+        return bytes(self.data[-MAX_OUTPUT_BYTES:]).decode("utf-8", "replace")
+
+
+def kill_group(proc: subprocess.Popen, sig: int) -> None:
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(proc.pid, sig)
+
+
+def run_process(argv: list[str], cwd: Path, env: dict[str, str], timeout: int) -> RunResult:
+    """Run in its own session; on timeout, and after exit, no member of the process group survives."""
+    try:
+        proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, start_new_session=True)
+    except OSError as exc:
+        raise InputError(f"cannot start the command: {exc.strerror}") from exc
+    capture = Capture(proc.stdout)
+    timed_out = False
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        kill_group(proc, signal.SIGTERM)
+        try:
+            proc.wait(timeout=KILL_GRACE_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
+    kill_group(proc, signal.SIGKILL)  # grandchildren that outlived the leader
+    proc.wait()
+    proc.stdout.close()
+    return RunResult(-1 if timed_out else proc.returncode, capture.text(), timed_out)
 
 
 def real_backend(args: argparse.Namespace) -> Backend:
@@ -51,30 +204,24 @@ def real_backend(args: argparse.Namespace) -> Backend:
     @contextlib.contextmanager
     def fresh_dir() -> Iterator[Path]:
         with tempfile.TemporaryDirectory(prefix="are-score-") as tmp:
-            yield Path(tmp)
+            yield Path(tmp).resolve()
 
     @contextlib.contextmanager
     def checkout(commit: str) -> Iterator[Path]:
         git(repo, "cat-file", "-e", f"{commit}^{{commit}}")
         with fresh_dir() as tmp:
-            archive = git(repo, "archive", "--format=tar", commit)
-            done = subprocess.run(["tar", "-x", "-C", str(tmp)], input=archive, capture_output=True, timeout=GIT_TIMEOUT)
-            if done.returncode != 0:
-                raise InputError("could not unpack the head")
+            materialize(repo, commit, tmp)
             yield tmp
 
     def changed_files(base: str, head: str) -> list[str]:
-        out = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head)
-        return [p.decode() for p in out.split(b"\0") if p]
+        out = git(repo, "diff", "--name-only", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", base, head)
+        return [safe_relative(p) for p in out.split(b"\0") if p]
 
     def run(argv: list[str], cwd: Path, env: dict[str, str], timeout: int) -> RunResult:
-        try:
-            done = subprocess.run(build_argv(argv, prefix), cwd=cwd, env=clean_env(env), capture_output=True,
-                                  timeout=timeout, text=True, errors="replace")
-        except subprocess.TimeoutExpired:
-            return RunResult(-1, "", timed_out=True)
-        except OSError as exc:
-            raise InputError(f"cannot start the command: {exc.strerror}") from exc
-        return RunResult(done.returncode, done.stdout + done.stderr)
+        result = run_process(build_argv(argv, prefix), cwd, clean_env(env), timeout)
+        if argv and argv[0] == "cargo" and not CARGO_OUTPUT.search(result.output):
+            raise InputError("the run showed no cargo output: the admission wrapper failed, denied the "
+                             "command, or the timeout hit while queued")
+        return result
 
     return Backend(checkout=checkout, changed_files=changed_files, run=run, fresh_dir=fresh_dir)

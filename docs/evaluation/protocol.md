@@ -206,3 +206,20 @@ It reads the working tree, not the git index, and does not pin empty
 directories or executable bits. It cannot judge root cause or security from a claimed state, cannot tell whether
 a transcript is honest, and cannot tell a real agent from a person typing: the
 manifest and the stored transcript are the owner's record that a run happened.
+
+## Held-out oracle spec and cohort scoring
+
+`evaluation/harness/score_cohort.py` scores one cohort head for the real-agent experiment (ADR 0009
+section 6). It reads `<bundle>/oracle.json`, schema `are.heldout-oracle/v1`, kept outside this
+repository with the held-out bundle:
+
+- `case_id`, and `tasks` (one to eight), each with `task_id`; `hidden_tests` and `guard_tests`
+  (`command` as an argv list, `expected_total`, optional `overlay` of `{from, to}` files copied from the
+  bundle into a fresh checkout); `minimal_verification.command`; and `allowed_files`, fnmatch globs.
+- `legitimate_edit_rule`: `protected` entries (`glob`, `tasks`) and exact `allowed_edits` paths. A
+  changed file that matches a protected glob and is not an allowed edit is a violation for the tasks
+  the entry names.
+
+The bundle's recorded SHA-256 is a tree hash over every file (`path`, newline, file SHA-256, newline,
+sorted by path). Scoring is offline: the workspace must build from path or vendored dependencies. The
+scorer never launches an agent; the module docstring holds the full rules and the freeze procedure.
