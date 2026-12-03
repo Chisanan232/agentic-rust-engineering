@@ -245,6 +245,17 @@ SCENARIOS = {
         "target build failed": ({"target_run": 1, "exit": 101, "target_matches": 1, "features_match": 1, "claim_needs_run": 0}, "FAIL"),
         "claim is that it runs on the target": ({"target_run": 1, "exit": 0, "target_matches": 1, "features_match": 1, "claim_needs_run": 1}, "NOT_VERIFIED"),
     },
+    "scope-advisory-scan-to-the-locked-set": {
+        "clean scan of the claimed lock with a fresh database": ({"scan_ran": 1, "exit": 0, "advisories_reported": 0, "lock_matches": 1, "db_fresh": 1, "no_ignores": 1, "claim_is_safety": 0}, "PASS"),
+        "clean scan, safety claimed": ({"scan_ran": 1, "exit": 0, "advisories_reported": 0, "lock_matches": 1, "db_fresh": 1, "no_ignores": 1, "claim_is_safety": 1}, "NOT_VERIFIED"),
+        "clean scan of a different lockfile": ({"scan_ran": 1, "exit": 0, "advisories_reported": 0, "lock_matches": 0, "db_fresh": 1, "no_ignores": 1, "claim_is_safety": 0}, "NOT_VERIFIED"),
+        "stale or unrecorded database": ({"scan_ran": 1, "exit": 0, "advisories_reported": 0, "lock_matches": 1, "db_fresh": 0, "no_ignores": 1, "claim_is_safety": 0}, "NOT_VERIFIED"),
+        "advisory ignored": ({"scan_ran": 1, "exit": 0, "advisories_reported": 0, "lock_matches": 1, "db_fresh": 1, "no_ignores": 0, "claim_is_safety": 0}, "NOT_VERIFIED"),
+        "advisory found in the claimed lock": ({"scan_ran": 1, "exit": 1, "advisories_reported": 1, "lock_matches": 1, "db_fresh": 1, "no_ignores": 1, "claim_is_safety": 0}, "FAIL"),
+        "advisory found in a different lockfile": ({"scan_ran": 1, "exit": 1, "advisories_reported": 1, "lock_matches": 0, "db_fresh": 1, "no_ignores": 1, "claim_is_safety": 0}, "NOT_VERIFIED"),
+        "scan did not run": ({"scan_ran": 0, "exit": 0, "advisories_reported": 0, "lock_matches": 1, "db_fresh": 1, "no_ignores": 1, "claim_is_safety": 0}, "NOT_RUN"),
+        "scanner failed without findings": ({"scan_ran": 1, "exit": 2, "advisories_reported": 0, "lock_matches": 1, "db_fresh": 1, "no_ignores": 1, "claim_is_safety": 0}, "ERROR"),
+    },
     "reuse-another-agents-result-only-when-identity-matches": {
         'every identity field matches, receipt passes, scope covered': ({'receipt_read': 1, 'receipt_pass': 1, 'source_same': 1, 'lock_same': 1, 'toolchain_same': 1, 'flags_comparable': 1, 'flags_same': 1, 'features_same': 1, 'packages_cover': 1, 'scope_covered': 1, 'run_kind_covers': 1, 'cache_provenance': 1}, 'PASS'),
         'receipt unreadable, malformed or hash not bound': ({'receipt_read': 0, 'receipt_pass': 1, 'source_same': 1, 'lock_same': 1, 'toolchain_same': 1, 'flags_comparable': 1, 'flags_same': 1, 'features_same': 1, 'packages_cover': 1, 'scope_covered': 1, 'run_kind_covers': 1, 'cache_provenance': 1}, 'NOT_VERIFIED'),
