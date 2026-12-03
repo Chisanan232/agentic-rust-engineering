@@ -67,8 +67,8 @@ Sources (retrieved 2026-12-03): the Claude Code CLI reference (code.claude.com/d
 (code.claude.com/docs/en/headless: stream-json, `system/init`, `system/api_retry`, SIGTERM exit status 143) and Agent SDK reference
 (code.claude.com/docs/en/agent-sdk/typescript: usage field names), and the Codex non-interactive mode page
 (learn.chatgpt.com/docs/non-interactive-mode: `--json` event types, `turn.completed` usage fields, `--output-schema`, `-o`,
-`--ephemeral`). Flag names were also checked with `claude --help`, `codex exec --help` and `codex features list`, offline.
-The sample streams in the tests are written by hand from those pages; they are not captured output.
+`--ephemeral`, which the adapter never passes: mid-run Codex usage would come from the session files). Most flag names were also checked with `claude --help`, `codex exec --help` and `codex features list`, offline; `--append-system-prompt-file` appears in `claude --help` only inside the `--bare` description, so it is not allowlisted. Whether `codex exec` accepts `--` before the prompt is not shown by its help; the launcher instead refuses any pinned scalar that starts with a dash.
+The sample streams in the tests are written by hand from those pages; they are not captured output, and the first line of each says so (`synthetic_sample`).
 
 What the pages leave unsaid is recorded as `not_measured`, not guessed: whether the Codex `input_tokens` figure includes the cached
 tokens (so neither is recorded, to avoid double counting under a definition that includes both), whether reasoning tokens are inside
@@ -81,8 +81,14 @@ Still UNVERIFIED, flagged and not relied on: whether the Claude tool to disallow
 
 Pinned settings are validated: the permission mode must be one of default, acceptEdits or dontAsk, and the extra arguments for an arm are
 limited to an allowlist per family (Claude Code: `--plugin-dir`, `--append-system-prompt`, `--append-system-prompt-file`; Codex: `--enable`).
-Anything else, including `--dangerously-skip-permissions`, `--add-dir`, `--mcp-config` and `--settings`, is refused. A real adapter also needs
+`--plugin-dir` takes a path the owner supplies and Claude Code loads that directory's contents, and `--append-system-prompt` takes text: both are owner-reviewed inputs, not agent-supplied ones. Anything else, including `--dangerously-skip-permissions`, `--add-dir`, `--mcp-config` and `--settings`, is refused. A real adapter also needs
 an owner authorization record in the launcher configuration (`real_run_authorization`); without it the launcher answers `NOT_RUN`.
+
+Claude Code usage is read per assistant message (once per message id) and cross-checked against the terminal `result` event's usage: where the result total is
+larger the difference is added as one more entry (the maximum per component), where it is smaller the adapter flags `usage_mismatch`. The streamed
+`output_tokens` of a message can be partial, so the 85% stop can still trip later than the true count; the cross-check only corrects the totals at the end.
+Terminal errors that mention a rate limit, a usage limit, overload, 429 or 529 are recorded as a rate-limit signal. The pinned tool names are plain names,
+the allowed-tool entries are `Name` or `Name(specifier)` with no comma, and an entry that widens to every command (`Bash`, `Bash(*)`) is refused.
 
 ## Isolation and attribution limits
 
