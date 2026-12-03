@@ -28,8 +28,8 @@ session that did not launch the runs.
 5. Wrapping for the host's queue: `launcher.py submit --heavy-run PATH --label L --bytes N -- run ...` builds one
    `heavy-run --class auto` step (`--dry-run` prints it). The wrapper path is an argument; it is not hard-coded.
 
-The enforcing token definition is a **required argument** (`--token-components`) with no default; the owner has not recorded it
-yet, and a run cannot start without it. D1, D2 and D3 totals are written beside the run for information only.
+The enforcing token definition is a **required argument** (`--token-components`) with no default; the owner has recorded `input,cache_creation,cache_read,output`
+for one Claude Code cohort only (see the pre-registration record); the launcher still has no default and a run cannot start without it. D1, D2 and D3 totals are written beside the run for information only.
 
 ## Owner login (once per family and arm)
 
