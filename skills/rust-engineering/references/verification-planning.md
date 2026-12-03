@@ -21,7 +21,7 @@ delivered.
 |---|---|---|
 | A manifest or feature definition (`[features]`, `default`, optional dependencies, feature lists of a dependency) | The feature combinations the repository's CI or instruction files define. If none are defined, the default set and the no-default-features set, and say the rest was not run | NOT_VERIFIED, list the combinations not run |
 | Documentation or doc comments, or a file included into them | The doc tests (`cargo test --doc`, per package or workspace) | NOT_VERIFIED for the documentation claim |
-| Public API or ABI surface: `pub` items, `cdylib` or `staticlib` crate types, `extern` blocks or `extern "C"` functions, `repr` attributes, generated or hand-written headers | An API compatibility check, for example the optional cargo-semver-checks tool, plus a review of ABI-relevant items by hand | NOT_VERIFIED, never PASS, and list the surface not checked |
+| Public API or ABI surface: `pub` items, `cdylib` or `staticlib` crate types, `extern` blocks or `extern "C"` functions, `repr` attributes, generated or hand-written headers | An API compatibility check, for example the optional cargo-semver-checks tool, plus a recorded ABI review (by hand or with an ABI-specific tool), because the API tool says nothing about ABI | NOT_VERIFIED, never PASS, and list the surface not checked |
 | `build.rs`, a proc-macro crate, native or C code, a `links` key | A full workspace build and test, so dependents of the generated or linked output are rebuilt | NOT_VERIFIED for the dependents not built |
 | A workspace-level file: root `Cargo.toml`, `Cargo.lock`, the toolchain file, `.cargo/config.toml`, CI configuration | Every workspace member, with the locked dependency set ([verify-against-the-locked-dependency-set](patterns/verify-against-the-locked-dependency-set.md)) | NOT_VERIFIED for the members not run |
 
@@ -40,7 +40,7 @@ Why the rows exist, from the primary documentation (retrieved 2026-12-03, paraph
   proc-macros do not share features with normal dependencies under resolver 2.
 - `cargo test` runs a library's doc tests by default; `--doc` runs only them and
   cannot be combined with other target options; `doctest = false` turns them off
-  for a library. Doc tests exist only for the library target.
+  for a library. Doc tests exist only for the library target (this rests on the cargo test page, not the rustdoc book).
 - The rustdoc book shows testing a README by including it from a hidden item
   guarded by `cfg(doctest)`; it describes examples in doc comments and does not
   say that other included files are collected automatically.
