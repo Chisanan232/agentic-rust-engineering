@@ -64,6 +64,7 @@ class Adapter:
     reasoning_effort = "none"
     measurable_components: frozenset[str] = frozenset(COMPONENTS)
     login_markers: tuple[str, ...] = ()
+    cross_checks_usage = False  # True: the agent's terminal result must confirm the streamed usage (a `usage_check` event), else the tokens are not measured
     reports_usage_during_run = True  # False: the token cap cannot be enforced mid-run from this agent's stream
 
     def argv(self, ctx: AgentContext) -> list[str]:
@@ -130,8 +131,24 @@ class StubAgent(Adapter):
 #   Claude Code headless mode   https://code.claude.com/docs/en/headless  (stream-json, `system/init`, `system/api_retry`, SIGTERM exit code 143)
 #   Claude Agent SDK reference  https://code.claude.com/docs/en/agent-sdk/typescript  (usage field names)
 #   Codex non-interactive mode  https://learn.chatgpt.com/docs/non-interactive-mode  (redirected from developers.openai.com/codex/noninteractive)
-# Every flag below was also confirmed to exist with `claude --help`, `codex exec --help` and `codex features list` (offline, no model call).
+# Most flags below were also confirmed to exist with `claude --help`, `codex exec --help` and `codex features list` (offline, no model call); the
+# exceptions are named in docs/evaluation/harness.md.
 # Where the pages are silent the code says so and records the value as not measured instead of guessing.
+
+RATE_LIMIT_MARKERS = ("rate limit", "usage limit", "too many requests", "quota", "overloaded", "5 hour limit", "429", "529")
+DISABLED_FEATURES = ("plugins", "apps", "hooks", "multi_agent")  # switched off for isolation; no extra argument may switch them back on
+CODEX_SUBCOMMANDS = ("resume", "fork", "review", "help")
+ENABLE_VALUE_RE = re.compile(r"[a-z][a-z0-9_]{0,40}\Z")
+STAR_LIKE = "*\u2217\uff0a\u2731\u2732\u204e\u066d\u2217"
+MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:+/-]{0,99}\Z")
+EFFORT_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")
+
+
+def is_rate_limit_text(text: str) -> bool:
+    """A terminal or failure message that reads as a rate, usage or quota limit. Hyphens and underscores count as spaces; the text is never stored."""
+    t = re.sub(r"[-_]+", " ", text.lower())
+    return any(m in t for m in RATE_LIMIT_MARKERS)
+
 
 SETTINGS_KEYS = ("cli_path", "cli_version", "model", "effort", "tools", "prompt", "permission_mode", "allowed_tools", "schema_json", "schema_path", "extra_args")
 
@@ -195,11 +212,19 @@ def validate_settings(family: str, s: "PinnedSettings") -> None:
             raise ValueError("pinned settings: extra argument without its value")
         if any(a.startswith("-") or "\0" in a for a in args[i + 1:i + 1 + n]):
             raise ValueError("pinned settings: extra argument value")
+        if flag == "--enable" and (not ENABLE_VALUE_RE.match(args[i + 1]) or args[i + 1] in DISABLED_FEATURES):
+            raise ValueError("pinned settings: --enable may not name a feature that isolation switches off")
         i += 1 + n
     for name in ("cli_path", "cli_version", "model", "effort", "prompt", "schema_json", "schema_path"):
         value = getattr(s, name)
         if value.startswith("-") or "\0" in value:  # a scalar that starts with a dash would be read as a flag by the CLI
             raise ValueError(f"pinned settings: {name} may not start with a dash or hold NUL")
+    if not s.cli_version.strip():
+        raise ValueError("pinned settings: cli_version may not be empty")
+    if not MODEL_RE.match(s.model) or not EFFORT_RE.match(s.effort):
+        raise ValueError("pinned settings: model and effort use a plain character set")
+    if family == "codex" and s.prompt.strip().lower() in CODEX_SUBCOMMANDS:
+        raise ValueError("pinned settings: a prompt equal to a codex subcommand word would be read as that subcommand")
     for item in s.tools:
         if not TOOL_NAME_RE.match(item):
             raise ValueError("pinned settings: a tool name is letters, digits and underscores only")
@@ -208,8 +233,8 @@ def validate_settings(family: str, s: "PinnedSettings") -> None:
         if not m:
             raise ValueError("pinned settings: an allowed-tool entry is Name or Name(specifier) with no comma")
         name, spec = m.groups()
-        if name == "Bash" and spec is None or (spec is not None and not spec.strip(" *:")):
-            raise ValueError("pinned settings: an allowed-tool entry may not widen to every command")
+        if name == "Bash" and spec is None or (spec is not None and (not spec.isascii() or not re.search(r"[A-Za-z0-9]", spec) or re.fullmatch(r"[/~.\\\s*:]*\*[/~.\\\s*:]*", spec))):
+            raise ValueError("pinned settings: an allowed-tool entry may not widen to every command or every path")
 
 
 def _tool_name(item: object) -> str | None:
@@ -234,6 +259,7 @@ class ClaudeCodeAgent(Adapter):
 
     host_family = "claude_code"
     evidence_class = "real_agent_run"
+    cross_checks_usage = True
     login_markers = (".claude.json",)  # existence only; where a given host keeps its login is unverified (see docs)
 
     def __init__(self, settings: PinnedSettings) -> None:
@@ -243,6 +269,7 @@ class ClaudeCodeAgent(Adapter):
         self._tools: set[str] = set()
         self._usage: dict[str, dict] = {}
         self.usage_mismatch = False  # the terminal result reported less than the stream did: flagged, never silently resolved
+        self.usage_check = "none"  # none | ok | mismatch | incomplete, as of the terminal result event
 
     def argv(self, ctx: AgentContext) -> list[str]:
         s = self.settings
@@ -259,22 +286,28 @@ class ClaudeCodeAgent(Adapter):
         return out + list(s.extra_args)
 
     def _result_remainder(self, total: object) -> list[dict]:
-        """Cross-check the stream against the terminal `result` usage: a streamed `output_tokens` can be partial, so where the result total is
-        larger the difference is added as one more usage entry (the maximum per component); where it is smaller the mismatch is flagged."""
-        if not isinstance(total, dict):
-            return []
-        res = _ints(total, {"input": "input_tokens", "cache_creation": "cache_creation_input_tokens", "cache_read": "cache_read_input_tokens", "output": "output_tokens"})
+        """Cross-check the stream against the terminal `result` usage. A streamed `output_tokens` can be partial, so where the result total is
+        larger the difference is added as one more usage entry (the maximum per component). A `usage_check` event always follows: `ok`, `mismatch`
+        (the result reported less than the stream did) or `incomplete` (the result carried no usable figure for some component), so a skipped
+        check can never read as a confirmed one. A run with no result event at all never gets one, which the launcher treats as incomplete."""
+        keys = {"input": "input_tokens", "cache_creation": "cache_creation_input_tokens", "cache_read": "cache_read_input_tokens", "output": "output_tokens"}
+        res = _ints(total, keys) if isinstance(total, dict) else {k: None for k in keys}
         rest: dict = {}
+        status = "ok"
         for name, value in res.items():
             parts = [u.get(name) for u in self._usage.values()]
             if value is None or None in parts:
                 rest[name] = None
+                status = "incomplete" if status == "ok" else status
                 continue
             rest[name] = max(0, value - sum(parts))
-            self.usage_mismatch = self.usage_mismatch or value < sum(parts)
-        if not any(v for v in rest.values()):
-            return []
-        return [{"kind": "usage", "id": "result-remainder", "components": rest}]
+            if value < sum(parts):
+                self.usage_mismatch, status = True, "mismatch"
+        self.usage_check = status
+        out: list[dict] = [{"kind": "usage_check", "status": status}]
+        if any(v for v in rest.values()):
+            out.append({"kind": "usage", "id": "result-remainder", "components": rest})
+        return out
 
     def parse(self, line: bytes) -> list[dict]:
         try:
@@ -295,7 +328,7 @@ class ClaudeCodeAgent(Adapter):
             # The init event does not report instruction files, so that key is absent: the configuration check stays not checkable.
             return [{"kind": "init", "config": cfg}]
         if kind == "system" and sub == "api_retry":
-            if doc.get("error") == "rate_limit":
+            if doc.get("error") in ("rate_limit", "overloaded") or doc.get("error_status") in (429, 529):
                 return [{"kind": "rate_limit"}]  # conservative: a retried rate limit is still recorded, as the stop rule treats it as a failure
             if isinstance(doc.get("no_response"), dict):
                 return [{"kind": "network_failure"}]
@@ -315,9 +348,9 @@ class ClaudeCodeAgent(Adapter):
             return out
         if kind == "result":
             extra = self._result_remainder(doc.get("usage"))
-            if doc.get("is_error") is True:
-                text = " ".join(str(doc.get(k, "")) for k in ("subtype", "error", "result")).lower()  # classified, never stored
-                if any(w in text for w in ("rate limit", "rate_limit", "usage limit", "overloaded", "429", "529")):
+            if str(doc.get("is_error")).lower() == "true":
+                text = " ".join(str(doc.get(k, "")) for k in ("subtype", "error", "result"))  # classified, never stored
+                if is_rate_limit_text(text):
                     return extra + [{"kind": "rate_limit"}]
                 return extra
             report = _report(doc.get("structured_output"))
@@ -346,13 +379,13 @@ class CodexAgent(Adapter):
     def argv(self, ctx: AgentContext) -> list[str]:
         s = self.settings
         out = [s.cli_path, "exec", "--json", "-s", "workspace-write", "-C", ctx.clone, "-m", s.model, "-c", f"model_reasoning_effort={s.effort}",
-               "--ignore-rules", "--skip-git-repo-check"]
-        for feature in ("plugins", "apps", "hooks", "multi_agent"):
+               "--ignore-rules", "--skip-git-repo-check", *s.extra_args]
+        for feature in DISABLED_FEATURES:  # after any extra argument, so the isolation flags are the last word (precedence itself is unverified)
             out += ["--disable", feature]
         if s.schema_path:
             out += ["--output-schema", s.schema_path]
         out += ["-o", os.path.join(os.path.dirname(ctx.clone), "last-message.json")]
-        return out + list(s.extra_args) + [s.prompt]
+        return out + [s.prompt]
 
     def parse(self, line: bytes) -> list[dict]:
         try:
@@ -383,8 +416,8 @@ class CodexAgent(Adapter):
                     out.append({"kind": "final_report", "report": report})
             return out
         if kind in ("error", "turn.failed"):
-            text = json.dumps(doc).lower()  # classified, never stored
-            if "rate limit" in text or "rate_limit" in text:
+            text = json.dumps(doc)  # classified, never stored
+            if is_rate_limit_text(text):
                 return [{"kind": "rate_limit"}]
             if any(w in text for w in ("network", "connection", "timed out", "dns")):
                 return [{"kind": "network_failure"}]
