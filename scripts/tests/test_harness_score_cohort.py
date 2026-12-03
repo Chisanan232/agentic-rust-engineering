@@ -6,6 +6,7 @@ import copy
 import importlib.util
 import io
 import json
+import os
 import re
 import shutil
 import sys
@@ -883,6 +884,42 @@ class HostileRepositoryTest(unittest.TestCase):
         finally:
             self.w.read_tree = original
 
+    def test_unicode_normalization_collisions_are_refused(self) -> None:
+        import unicodedata
+        bare, head = git_repo(self.tmp, {"x": "1"})
+        original = self.w.read_tree
+        sha = original(bare, head)[0][1]
+        nfc, nfd = unicodedata.normalize("NFC", "caf\u00e9.rs"), unicodedata.normalize("NFD", "caf\u00e9.rs")
+        self.assertNotEqual(nfc, nfd)
+        self.w.read_tree = lambda repo, commit: [("100644", sha, nfc), ("100644", sha, nfd)]
+        out = self.tmp / "out"
+        out.mkdir()
+        try:
+            with self.assertRaises(sc.InputError):
+                self.w.materialize(bare, head, out)
+        finally:
+            self.w.read_tree = original
+
+    def test_an_oversized_tree_is_refused_before_content_is_buffered(self) -> None:
+        bare, head = git_repo(self.tmp, {"a": "12345", "b": "67890"})
+        calls = []
+        real = self.w.subprocess.run
+
+        def spy(argv, **kw):
+            calls.append(argv)
+            return real(argv, **kw)
+        original = self.w.MAX_TREE_BYTES
+        self.w.subprocess.run, self.w.MAX_TREE_BYTES = spy, 4
+        try:
+            out = self.tmp / "out"
+            out.mkdir()
+            with self.assertRaises(sc.InputError):
+                self.w.materialize(bare, head, out)
+        finally:
+            self.w.subprocess.run, self.w.MAX_TREE_BYTES = real, original
+        self.assertTrue(any("--batch-check" in a for a in calls))
+        self.assertFalse(any("--batch" in a for a in calls))
+
     def test_non_utf8_and_unsafe_paths_are_input_errors(self) -> None:
         self.assertEqual(self.w.safe_relative(b"a/b.rs"), "a/b.rs")
         for raw in (b"\xff\xfe", b"../x", b"a/../b", b"/abs", b".git/config", b"a/.GIT/x", b""):
@@ -1045,6 +1082,96 @@ class ProcessTest(unittest.TestCase):
         for text in ("error: admission denied", "Running heavy-run queue", "  Running slot 3 of 4", "error: queue full"):
             with self.subTest(text), self.assertRaises(sc.InputError):
                 self.run_cargo(f"sh -c 'echo \"{text}\"; exit 1' x")
+
+    def test_wrapper_messages_stay_input_errors(self) -> None:
+        for text in ("heavy-run: waiting for a heavy lane", "error: heavy-run: no slot free", "error: admission denied",
+                     "error: Queue is full", "Running heavy-run queue"):
+            with self.subTest(text), self.assertRaises(sc.InputError):
+                self.run_cargo(f"sh -c 'echo \"{text}\"; exit 1' x")
+
+    def test_cargo_failures_before_any_compiling_line_are_scored_not_input_errors(self) -> None:
+        for text in ("error: no matching package named `foo` found", "error: failed to select a version for the requirement `foo`",
+                     "error: could not find `Cargo.toml` in `/x` or any parent directory",
+                     "error: linker `cc` not found", "error: failed to run custom build command for `a v0.1.0`",
+                     "error: failed to load manifest for workspace member `/x/a`",
+                     "error: failed to get `foo` as a dependency of package `a v0.1.0`",
+                     "error: the lock file needs to be updated but --locked was passed"):
+            with self.subTest(text):
+                self.assertEqual(self.run_cargo(f"sh -c 'echo \"{text}\"; exit 101' x").exit_code, 101)
+
+    def test_marker_line_both_directions(self) -> None:
+        for line in ("error: failed to select a version", "error[E0432]: unresolved import", "   Compiling a v1",
+                     "running 3 tests", "test result: ok. 1 passed;"):
+            self.assertTrue(self.w.marker_line(line), line)
+        for line in ("Running heavy-run queue", "error: admission denied", "heavy-run: waiting", "warning: unused", "", "denied"):
+            self.assertFalse(self.w.marker_line(line), line)
+
+    def test_a_marker_cut_from_the_tail_is_still_seen(self) -> None:
+        original = self.w.MAX_OUTPUT_BYTES
+        self.w.MAX_OUTPUT_BYTES = 1000
+        try:
+            result, saw = self.w.run_marked(["sh", "-c", "echo '   Compiling x v1'; yes y | head -c 100000"],
+                                            self.tmp, {"PATH": "/usr/bin:/bin"}, 30)
+        finally:
+            self.w.MAX_OUTPUT_BYTES = original
+        self.assertTrue(saw)
+        self.assertNotIn("Compiling", result.output)
+
+    def test_a_process_that_escaped_the_group_cannot_hang_the_run(self) -> None:
+        import time
+        original = self.w.KILL_GRACE_SECONDS
+        self.w.KILL_GRACE_SECONDS = 1
+        script = "python3 -c 'import os,time; os.setsid(); time.sleep(12)' & echo '   Compiling x v1'"
+        started = time.monotonic()
+        try:
+            result, saw = self.w.run_marked(["sh", "-c", script], self.tmp, {"PATH": os.environ["PATH"]}, 30)
+        finally:
+            self.w.KILL_GRACE_SECONDS = original
+        self.assertLess(time.monotonic() - started, 8)
+        self.assertIn("Compiling", result.output)
+        self.assertTrue(saw)
+
+    def test_an_escapee_that_keeps_writing_cannot_extend_the_run_past_the_grace_period(self) -> None:
+        import time
+        original = self.w.KILL_GRACE_SECONDS
+        self.w.KILL_GRACE_SECONDS = 1
+        spam = "import os,time\nos.setsid()\nfor _ in range(200):\n print('x'*50, flush=True)\n time.sleep(0.05)"
+        script = f"python3 -c \"{spam}\" & echo '   Compiling x v1'"
+        started = time.monotonic()
+        try:
+            self.w.run_marked(["sh", "-c", script], self.tmp, {"PATH": os.environ["PATH"]}, 30)
+        finally:
+            self.w.KILL_GRACE_SECONDS = original
+        self.assertLess(time.monotonic() - started, 6)
+
+    def test_the_reader_stops_at_its_deadline_even_while_the_pipe_stays_busy(self) -> None:
+        import threading
+        import time
+        read_end, write_end = os.pipe()
+        stop = threading.Event()
+
+        def writer():
+            while not stop.is_set():
+                try:
+                    os.write(write_end, b"x" * 100)
+                except OSError:
+                    return
+                time.sleep(0.01)
+        t = threading.Thread(target=writer, daemon=True)
+        t.start()
+        original = self.w.KILL_GRACE_SECONDS
+        self.w.KILL_GRACE_SECONDS = 1
+        try:
+            cap = self.w.Capture(os.fdopen(read_end, "rb"))
+            time.sleep(0.2)
+            cap.finish()
+            alive = cap.thread.is_alive()
+        finally:
+            self.w.KILL_GRACE_SECONDS = original
+            stop.set()
+            t.join(2)
+            os.close(write_end)
+        self.assertFalse(alive)
 
     def test_real_cargo_and_libtest_markers_are_accepted(self) -> None:
         for text in ("running 3 tests", "running 1 test", "   Compiling kv-core v0.1.0", "    Finished dev profile",
