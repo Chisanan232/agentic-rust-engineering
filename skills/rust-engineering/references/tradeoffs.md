@@ -38,14 +38,20 @@ with. Name it in `no_change_candidate`.
    `max`, D's lower end is above C's upper end. Touching or overlapping
    intervals are not separated, so they do not dominate. A candidate with any
    measurement missing or `not_measured` cannot be dominated and cannot
-   dominate. A dominator that itself fails a hard constraint does not dominate.
-3. If exactly one candidate survives, adopt it (ADOPT). If it is the no-change
-   candidate, the proposed change is rejected (REJECT).
-4. If several survive, or a missing measurement kept a candidate alive, the
-   outcome is BLOCKED with `insufficient_evidence`. Ask only for the priority
-   between the conflicting objectives, or for the missing measurement. Do not
-   ask the user to pick a candidate or to weigh everything.
-   When the user states a priority, quote it as an approval in the record.
+   dominate. A dominator that itself fails a hard constraint does not dominate:
+   list a candidate in `dominated_by` only for dominators that fail no hard
+   constraint. The schema description does not state this rule yet, so the
+   writer enforces it.
+3. If exactly one candidate survives, adopt it (ADOPT) only if it has `pass` on
+   every hard constraint; with any `unknown` result the outcome is BLOCKED with
+   `insufficient_evidence` until that constraint is checked. If the survivor is
+   the no-change candidate, the proposed change is rejected (REJECT).
+4. If several survive and the user has stated a priority, quote it as an
+   approval in the record and adopt the survivor best on the prioritized
+   objective. Otherwise, and whenever a missing measurement kept a candidate
+   alive, the outcome is BLOCKED with `insufficient_evidence`. Ask only for the
+   priority between the conflicting objectives, or for the missing measurement.
+   Do not ask the user to pick a candidate or to weigh everything.
 
 ## Approvals
 
