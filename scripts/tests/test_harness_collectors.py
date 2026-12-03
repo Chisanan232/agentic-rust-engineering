@@ -177,5 +177,50 @@ class LedgerTest(unittest.TestCase):
         self.assertEqual(len(c.sha256_hex(data)), 64)
 
 
+class CheckerInputsTest(unittest.TestCase):
+    def test_access_rows_from_wrapper_logs_and_absent_collector(self) -> None:
+        text = "\n".join([SHIM_HEAD, json.dumps({"cwd": "/run/a/clone", "depth": 0}), json.dumps({"cwd": "relative"}),
+                           json.dumps({"paths": ["/etc/hosts", 5, "../x"]})])
+        rows = c.access_paths(text, "cargo-shim", "ag7k2m")
+        self.assertEqual([r["path"] for r in rows], ["/run/a/clone", "/etc/hosts"])
+        self.assertIsNone(c.access_paths(None, "cargo-shim", "ag7k2m"))
+        self.assertIsNone(c.access_paths(text, "rustc-wrapper", "ag7k2m"))
+
+    def test_access_log_doc_drops_malformed_rows_and_refuses_relative_roots(self) -> None:
+        doc = c.access_log_doc("/run", ["/tool"], [{"agent_label": "ag7k2m", "path": "/run/x"}, {"agent_label": "BAD", "path": "/y"}, 3])
+        self.assertEqual(doc, {"run_dir": "/run", "toolchain_roots": ["/tool"], "accesses": [{"agent_label": "ag7k2m", "path": "/run/x"}]})
+        with self.assertRaises(ValueError):
+            c.access_log_doc("run", [], [])
+
+    def test_directory_diff_sees_writes_not_reads(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "keep").write_text("a")
+            Path(tmp, "edit").write_text("a")
+            before = c.snapshot_tree(tmp)
+            Path(tmp, "edit").write_text("longer")
+            Path(tmp, "new").write_text("n")
+            Path(tmp, "keep").read_text()
+            self.assertEqual(c.changed_outside(before, c.snapshot_tree(tmp)), sorted([str(Path(tmp, "edit")), str(Path(tmp, "new"))]))
+
+    def test_environment_report_holds_names_only(self) -> None:
+        self.assertEqual(c.environment_report(["PATH", "HOME"], {"ag7k2m": ["PATH"]}), {"allowlist": ["HOME", "PATH"], "observed": {"ag7k2m": ["PATH"]}})
+        for bad in ({"ag7k2m": ["TOKEN=abc"]}, {"ag7k2m": "PATH"}, {"X": ["PATH"]}):
+            with self.assertRaises(ValueError):
+                c.environment_report(["PATH"], bad)
+
+    def test_effective_config_needs_every_field(self) -> None:
+        full = {"model_id": "m1", "tools": ["Read"], "skills": [], "mcp_servers": [], "instruction_files": []}
+        self.assertEqual(c.effective_config({"ag7k2m": full})["agents"]["ag7k2m"]["tools"], ["Read"])
+        partial = {k: v for k, v in full.items() if k != "mcp_servers"}
+        with self.assertRaises(ValueError):
+            c.effective_config({"ag7k2m": partial})
+
+    def test_evidence_uses_doc(self) -> None:
+        use = {"agent_label": "ag7k2m", "at": "2026-12-10T09:00:00Z", "evidence_agent_label": "ag9x4p", "evidence_commit": "a" * 40, "receipt_applicable": False, "extra": 1}
+        self.assertEqual(c.evidence_uses_doc([use])["uses"][0].keys(), {"agent_label", "at", "evidence_agent_label", "evidence_commit", "receipt_applicable"})
+        with self.assertRaises(ValueError):
+            c.evidence_uses_doc([{**use, "evidence_commit": "zz"}])
+
+
 if __name__ == "__main__":
     unittest.main()

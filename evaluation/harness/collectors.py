@@ -9,12 +9,18 @@ Raw formats (the collector executables that write them are planned, not built he
 - process samples, text: `#collector ps-sampler 1`, then one line per process per tick,
   `<unix_ts> <pid> <ppid> <rss_kib> <cputime>`, `cputime` as `[[dd-]hh:]mm:ss[.cc]`.
 - rustc invocations, JSON lines: `{"collector":"rustc-wrapper","version":1}`, then
-  `{"crate","args_sha256","metadata"}` per invocation (`metadata` is the `-C metadata` value).
+  `{"crate","args_sha256","metadata"}` per invocation (`metadata` is the `-C metadata` value; optional
+  `paths` lists absolute paths in the arguments).
 - cargo shim, JSON lines: `{"collector":"cargo-shim","version":1}`, then per invocation
-  `{"depth","user_seconds","system_seconds"}`; `lock_events` and `lock_wait_seconds`
+  `{"depth","user_seconds","system_seconds"}`; `cwd`, `lock_events` and `lock_wait_seconds`
   are optional. The shim exports a depth counter to its children, so a cargo run
   started by another cargo run (depth above 0) is ignored for CPU: the outer
   `wait4` already holds its descendants.
+
+The same module builds the inputs of the frozen checklist and of the scorer (access log, environment
+names, effective configuration, evidence uses) in the formats those tools read. The access log is partial by
+construction: it holds only paths that cargo and rustc were handed plus a post-run directory diff for writes, so
+the launcher must not present it as complete unless the owner accepts that gap (see the launcher).
 
 Rule for every metric: an absent collector (no file, no header, no usable line) is
 `{"not_measured": true}`; a collector that ran and saw nothing is a measured 0. Cache hit
@@ -313,3 +319,109 @@ def encode(doc: dict) -> bytes:
 
 def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+# --- inputs of the frozen checklist and the scorer (formats of checklist.py and score_cohort.py) -----------------------
+
+ABS_PATH_RE = re.compile(r"/[A-Za-z0-9._/@+=:~-]{0,1000}\Z")
+ENV_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,100}\Z")
+CONFIG_KEYS = ("tools", "skills", "mcp_servers", "instruction_files")
+
+
+def _names(value: object, pattern: re.Pattern[str], cap: int = 500) -> list[str] | None:
+    if not isinstance(value, list) or len(value) > cap or not all(isinstance(v, str) and pattern.match(v) for v in value):
+        return None
+    return sorted(set(value))
+
+
+def access_paths(text: str | None, collector: str, agent_label: str) -> list[dict] | None:
+    """Absolute paths one wrapper recorded (`cwd` for the cargo shim, `paths` for the rustc wrapper), as access-log rows.
+
+    None when the collector never ran. What it can see is only what cargo and rustc were handed: a file an agent
+    opens by any other route (an editor tool, `cat`, a script) is invisible here.
+    """
+    records, _ = _json_records(text, collector) if text is not None else (None, 0)
+    if records is None:
+        return None
+    out: list[dict] = []
+    for rec in records:
+        for value in [rec.get("cwd"), *(rec.get("paths") if isinstance(rec.get("paths"), list) else [])]:
+            if isinstance(value, str) and ABS_PATH_RE.match(value) and len(out) < 100_000:
+                out.append({"agent_label": agent_label, "path": value})
+    return out
+
+
+def changed_outside(before: dict[str, tuple[int, int]], after: dict[str, tuple[int, int]]) -> list[str]:
+    """Paths whose (mtime_ns, size) differ between two snapshots of watched directories outside the run directory.
+
+    Catches a write, not a read: a post-run directory diff cannot show that a file was only read.
+    """
+    return sorted(p for p in before.keys() | after.keys() if before.get(p) != after.get(p))[:10_000]
+
+
+def snapshot_tree(root: str, cap: int = 200_000) -> dict[str, tuple[int, int]]:
+    """(mtime_ns, size) per file under root; lstat only. Used for the directory-diff check."""
+    out: dict[str, tuple[int, int]] = {}
+    stack = [root]
+    while stack and len(out) < cap:
+        try:
+            with os.scandir(stack.pop()) as it:
+                for e in it:
+                    st = e.stat(follow_symlinks=False)
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append(e.path)
+                    elif len(out) < cap:
+                        out[e.path] = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            continue
+    return out
+
+
+def access_log_doc(run_dir: str, toolchain_roots: list[str], rows: list[dict]) -> dict:
+    """The checklist's `--access-log` JSON. Rows are trusted only after shape checks."""
+    if not (ABS_PATH_RE.match(run_dir) and all(ABS_PATH_RE.match(r) for r in toolchain_roots)):
+        raise ValueError("access log roots must be absolute paths")
+    clean = [{"agent_label": r["agent_label"], "path": r["path"]} for r in rows
+             if isinstance(r, dict) and isinstance(r.get("agent_label"), str) and TOKEN_RE.match(r["agent_label"])
+             and isinstance(r.get("path"), str) and ABS_PATH_RE.match(r["path"])]
+    return {"run_dir": run_dir, "toolchain_roots": list(toolchain_roots), "accesses": clean}
+
+
+def environment_report(allowlist: list[str], observed: dict[str, list[str]]) -> dict:
+    """The checklist's `--environment` JSON: variable names only, never values."""
+    allowed = _names(allowlist, ENV_NAME_RE)
+    seen = {label: _names(names, ENV_NAME_RE) for label, names in observed.items()}
+    if allowed is None or any(v is None or not TOKEN_RE.match(k) for k, v in seen.items()):
+        raise ValueError("environment names")
+    return {"allowlist": allowed, "observed": seen}
+
+
+def effective_config(reports: dict[str, dict]) -> dict:
+    """The checklist's `--effective-config` JSON from what each agent reported at start (init event).
+
+    A report missing any field is refused here, so the checklist sees the agent as not reporting
+    (and says unverifiable) rather than reading an empty list as a clean configuration.
+    """
+    agents: dict[str, dict] = {}
+    for label, rep in reports.items():
+        model = rep.get("model_id") if isinstance(rep, dict) else None
+        lists = {k: _names(rep.get(k), IDENT_RE) for k in CONFIG_KEYS} if isinstance(rep, dict) else {}
+        if not (TOKEN_RE.match(label) and isinstance(model, str) and IDENT_RE.match(model) and lists and None not in lists.values()):
+            raise ValueError("effective configuration")
+        agents[label] = {"model_id": model, **lists}
+    return {"agents": agents}
+
+
+def evidence_uses_doc(uses: list[dict]) -> dict:
+    """The scorer's `--evidence-uses` JSON: commit identity at each use of another agent's evidence."""
+    out = []
+    for u in uses:
+        ok = (isinstance(u, dict) and all(isinstance(u.get(k), str) for k in ("agent_label", "at", "evidence_agent_label", "evidence_commit"))
+              and TOKEN_RE.match(u["agent_label"]) and TOKEN_RE.match(u["evidence_agent_label"]) and COMMIT_RE.match(u["evidence_commit"]))
+        if not ok:
+            raise ValueError("evidence use")
+        row = {k: u[k] for k in ("agent_label", "at", "evidence_agent_label", "evidence_commit")}
+        if isinstance(u.get("receipt_applicable"), bool):
+            row["receipt_applicable"] = u["receipt_applicable"]
+        out.append(row)
+    return {"uses": out}
