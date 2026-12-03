@@ -85,6 +85,7 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [profile-before-optimizing](references/patterns/profile-before-optimizing.md) | perf-profiling: a change is made because code is claimed to be slow or costly; workflow in [performance](references/performance.md) |
 | [accept-no-optimization-when-within-spread](references/patterns/accept-no-optimization-when-within-spread.md) | perf-acceptance: a change is claimed to improve speed, size or cost |
 | [diagnose-generic-bloat-by-instance-count](references/patterns/diagnose-generic-bloat-by-instance-count.md) | generic-bloat: generic code is claimed to cost build time or size, or a refactor to reduce it |
+| [change-build-profile-only-with-measured-delta-and-compat-check](references/patterns/change-build-profile-only-with-measured-delta-and-compat-check.md) | build-profile-change: a Cargo profile key such as opt-level, lto, codegen-units, debug, strip or panic is changed |
 
 ## Optional utilities
 
