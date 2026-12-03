@@ -119,7 +119,7 @@ class CheckSkillsTest(unittest.TestCase):
                 self.assert_finding("root-entry-not-allowed", path)
 
     def test_every_allowlisted_root_entry_is_clean(self) -> None:
-        for path in ("README.md", "LICENSE-MIT", "LICENSE-APACHE", "SECURITY.md", "CONTRIBUTING.md", "CHANGELOG.md",
+        for path in ("README.md", "LICENSE", "NOTICE", "SECURITY.md", "CONTRIBUTING.md", "CHANGELOG.md",
                      ".gitignore", ".github/CODEOWNERS", ".claude-plugin/plugin.json", "schemas/a.json",
                      "evaluation/b.md", "docs/c.md", "scripts/d.py"):
             with self.subTest(path=path):

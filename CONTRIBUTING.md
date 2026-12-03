@@ -39,8 +39,8 @@ supports it and what would falsify it.
 
 ## Licensing
 
-Contributions are licensed under `MIT OR Apache-2.0`, as in `LICENSE-MIT` and
-`LICENSE-APACHE`, with no additional terms.
+Contributions are licensed under the Apache License, Version 2.0 (`LICENSE`), as
+stated in section 5 of that license, with no additional terms.
 
 ## Ownership and transfer
 
