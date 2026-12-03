@@ -23,7 +23,7 @@ root is `kind: outside` and also unresolved. Every fact carries `source` and `st
 (observed | inferred | assumed | unknown, as in schemas/common.v1.json).
 
 Usage:
-  impact_scope.py --metadata METADATA.json (--changed PATH ... | --changed-file FILE)
+  impact_scope.py --metadata METADATA.json [--checkout-root DIR] (--changed PATH ... | --changed-file FILE)
 
 Relative paths are relative to the workspace root recorded in the metadata (strip your
 VCS prefix first when the workspace is in a subdirectory, or pass absolute paths).
@@ -44,6 +44,12 @@ The root package, when there is one, owns only paths under its src, tests, bench
 directories and its target sources; other root files are `workspace_file`. Paths under a custom-build
 target's own directory widen the scope; other non-src files of a package with a build script carry an
 `unknown` fact.
+
+Symlinks are checked only when the metadata was produced from this checkout: `--checkout-root DIR`
+(default: the metadata's workspace root) must have the same real path as that root, and the root
+`Cargo.toml` and every member manifest must exist under it as files. Otherwise, and for any path with
+a `..` component or an absolute spelling that does not start with the workspace root as written,
+the path is unresolved with an `unknown` fact `symlink_check_not_possible`. Content is never compared.
 
 A path with a symlink component below the workspace root is attributed to the member that holds the
 link and the member that holds the target (union of both closures); it is always unresolved, with a
@@ -210,7 +216,7 @@ def load_workspace(meta) -> dict:
     if len(set(names)) != len(names):
         fail("member names are not unique")
     dependents, unresolved_edges, name_matched = build_edges(meta.get("resolve"), members)
-    return {"root": real(root), "raw_root": os.path.normpath(root), "root_on_disk": os.path.isdir(root), "members": members, "dependents": dependents, "nonmember_dirs": nonmember_dirs,
+    return {"root": real(root), "raw_root": os.path.normpath(root), "members": members, "dependents": dependents, "nonmember_dirs": nonmember_dirs,
             "unresolved_edges": unresolved_edges, "name_matched_edges": name_matched,
             "edge_source": "cargo_metadata resolve graph united with package dependency entries"}
 
@@ -341,25 +347,28 @@ def find_owner(path: str, model: dict):
 
 def lexical_parts(raw: str, model: dict):
     """Components of the path relative to the workspace root, without resolving symlinks, or None."""
+    norm = os.path.normpath(raw)
     if os.path.isabs(raw):
-        norm = os.path.normpath(raw)
-        bases = [model["root"], model["raw_root"]]
-        d = os.path.dirname(norm)
-        while d not in bases and d != os.path.dirname(d):  # another alias of the root, e.g. /tmp for /private/tmp
-            if real(d) == model["root"]:
-                bases.append(d)
-                break
-            d = os.path.dirname(d)
-        for base in bases:
+        for base in (model["root"], model["raw_root"]):
             if contains(base, norm):
-                rel = os.path.relpath(norm, base)
+                norm = os.path.relpath(norm, base)
                 break
         else:
             return None
-    else:
-        rel = os.path.normpath(raw)
-    parts = [p for p in rel.split(os.sep) if p not in ("", ".")]
+    parts = [p for p in norm.split(os.sep) if p not in ("", ".")]
     return parts if parts and parts[0] != ".." else None
+
+
+def checkout_matches(model: dict, checkout: str) -> bool:
+    """True when symlinks can be checked: the checkout is the metadata's workspace and holds its manifests.
+
+    Only the root's real path and the existence of the root and member manifests are compared, never content.
+    """
+    root = model["root"]
+    if real(checkout) != root:
+        return False
+    manifests = [os.path.join(root, "Cargo.toml")] + [m["manifest"] for m in model["members"].values()]
+    return all(contains(root, f) and os.path.isfile(f) for f in manifests)
 
 
 def first_symlink(parts: list[str], root: str):
@@ -383,7 +392,7 @@ def analyse_path(index: int, raw: str, model: dict) -> dict:
     joined = raw if os.path.isabs(raw) else os.path.join(root, raw)
     resolved = real(joined)
     lex = lexical_parts(raw, model)
-    link = first_symlink(lex, root) if lex else None
+    link = first_symlink(lex, root) if lex and model["checks_possible"] else None
     inside = contains(root, resolved)
     if not inside and link is None:
         entry.update(kind="outside", package=None, reverse_closure=[], reverse_closure_count=0,
@@ -399,7 +408,7 @@ def analyse_path(index: int, raw: str, model: dict) -> dict:
     rel_parts = [p for p in os.path.relpath(resolved, root).split(os.sep) if p not in ("", ".")] if inside else []
     target_owner, nested = find_owner(resolved, model) if inside else (None, False)
     link_owner = find_owner(link, model)[0] if link else None
-    if inside and (lex is None or not model["root_on_disk"]):
+    if inside and (lex is None or not model["checks_possible"] or ".." in raw.split(os.sep)):
         entry["symlink_check_possible"] = False
     owners = [i for i in dict.fromkeys([link_owner, target_owner]) if i is not None]
     owner = owners[0] if owners else None
@@ -429,8 +438,7 @@ def analyse_path(index: int, raw: str, model: dict) -> dict:
             "target_held_by": members[target_owner]["name"] if target_owner else held,
         }, "lstat of the path components below the workspace root", "observed"))
     if not entry["symlink_check_possible"]:
-        facts.append(fact("symlink_check_not_possible", "the path or the workspace root could not be checked for symlinks on disk"
-                          if model["root_on_disk"] else "the workspace root recorded in the metadata is not a directory here",
+        facts.append(fact("symlink_check_not_possible", "the checkout does not match the metadata (root real path or manifests), or the path has a .. component or cannot be related to the root",
                           "lstat of the path components", "unknown"))
     for own in owners:
         m = members[own]
@@ -511,8 +519,8 @@ def build_output(model: dict, entries: list[dict], metadata_source: str, edge_so
             "a path outside the workspace root, inside it but in no member (including a non-member crate nested in a member), or in the root package outside its src, tests, benches and examples, is unresolved, never guessed",
             "a path dependency matching no member is an unresolved edge (complete is false); a registry dependency named like a member is kept as an edge in case [patch] or [replace] redirects it",
             "a path with a symlink component below the workspace root is attributed to both the member holding the link and the member holding its target, and is unresolved (complete is false) because a retargeted link also changes what it used to point at",
-            "symlinks are detected by lstat of the path components below the workspace root on this machine; when the workspace root is not a directory here, or an absolute path cannot be related textually to the root, the check is not possible and the path is unresolved (symlink_check_not_possible)",
-            "a `..` after a symlinked directory is collapsed textually here while the kernel resolves it through the link, so attribution can differ from a textual reading; git never emits such paths",
+            "symlinks are detected by lstat of the path components below the workspace root, and only when the checkout matches the metadata: --checkout-root (default: the metadata workspace root) has the same real path as that root and the root Cargo.toml and every member manifest exist there as files; mismatch is detected only by that real path and file existence, never by content, so the metadata must come from this checkout",
+            "when symlinks cannot be checked, or a path has a .. component or an absolute spelling that does not start with the workspace root as written, every affected path is unresolved (symlink_check_not_possible)",
             "hard links are not detectable and git does not track them: a changed file hard-linked into another member is attributed only to the path given",
             "nested non-member crates are found from the metadata package list and from Cargo.toml files present in the checkout; without the checkout only the former applies",
         ],
@@ -537,6 +545,7 @@ def read_changed(args) -> list[str]:
 def run(argv: list[str]) -> tuple[int, dict | None]:
     parser = argparse.ArgumentParser(prog="impact_scope.py", add_help=True)
     parser.add_argument("--metadata", required=True)
+    parser.add_argument("--checkout-root")
     parser.add_argument("--changed", action="append")
     parser.add_argument("--changed-file")
     try:
@@ -546,6 +555,7 @@ def run(argv: list[str]) -> tuple[int, dict | None]:
     paths = read_changed(args)
     data, label = read_regular(args.metadata, MAX_METADATA_BYTES, "metadata file"), "metadata_file"
     model = load_workspace(parse_json(data))
+    model["checks_possible"] = checkout_matches(model, args.checkout_root or model["root"])
     entries = [analyse_path(i, p, model) for i, p in enumerate(paths)]
     out = build_output(model, entries, label, model["edge_source"])
     return (0 if out["candidate_scope"]["complete"] else 1), out

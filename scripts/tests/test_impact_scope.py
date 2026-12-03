@@ -69,6 +69,11 @@ class Env:
 
     def write_meta(self, name="meta.json") -> Path:
         path = self.dir / name
+        members = set(self.meta["workspace_members"])
+        for manifest in [f"{self.root}/Cargo.toml"] + [p["manifest_path"] for p in self.meta["packages"] if p["id"] in members]:
+            if manifest.startswith(self.root + "/"):
+                Path(manifest).parent.mkdir(parents=True, exist_ok=True)
+                Path(manifest).touch()
         path.write_text(json.dumps(self.meta), encoding="utf-8")
         return path
 
@@ -453,7 +458,7 @@ class SymlinkTest(unittest.TestCase):
         env = Env(self)
         outside = tempfile.TemporaryDirectory()
         self.addCleanup(outside.cleanup)
-        (env.dir / "crates" / "kv-core").mkdir(parents=True)
+        (env.dir / "crates" / "kv-core").mkdir(parents=True, exist_ok=True)
         os.symlink(outside.name, env.dir / "crates" / "kv-core" / "escape")
         code, out, _ = env.run("crates/kv-core/escape/file.rs")
         entry = out["paths"][0]
@@ -478,7 +483,7 @@ class SymlinkTest(unittest.TestCase):
     def test_symlinked_directory_component_counts_both_members(self) -> None:
         env = Env(self, {"inh": [], "b": ["c"], "c": [], "d": ["b"]}, proc_macro=(), build_script=())
         self.mkfile(env, "crates/b/src/lib.rs")
-        (env.dir / "crates" / "inh").mkdir(parents=True)
+        (env.dir / "crates" / "inh").mkdir(parents=True, exist_ok=True)
         os.symlink("../b/src", env.dir / "crates" / "inh" / "shared")
         code, out, _ = env.run("crates/inh/shared/lib.rs", "crates/inh/shared/not-yet-created.rs")
         for entry in out["paths"]:
@@ -496,16 +501,64 @@ class SymlinkTest(unittest.TestCase):
         (env.dir / "crates" / "inh" / "src").mkdir(parents=True)
         os.symlink("../../b/src/lib.rs", env.dir / "crates" / "inh" / "src" / "link.rs")
 
-    def test_absolute_path_through_another_alias_of_the_root_still_finds_the_link(self) -> None:
+    def test_alias_checkout_root_is_accepted_when_the_real_path_matches(self) -> None:
         env = Env(self, {"inh": [], "b": ["c"], "c": [], "d": ["b"]}, proc_macro=(), build_script=())
         self.cross_member_link(env)
         alias_parent = tempfile.TemporaryDirectory()
         self.addCleanup(alias_parent.cleanup)
         alias = os.path.join(os.path.realpath(alias_parent.name), "alias-of-root")
         os.symlink(env.root, alias)
-        code, out, _ = env.run(f"{alias}/crates/inh/src/link.rs")
-        entry = out["paths"][0]
-        self.assertEqual((code, entry["symlink"], entry["owners"]), (1, True, ["inh", "b"]))
+        code, out, _ = env.run("crates/inh/src/link.rs", extra=("--checkout-root", alias))
+        self.assertEqual((code, out["paths"][0]["symlink"], out["paths"][0]["owners"]), (1, True, ["inh", "b"]))
+
+    def test_absolute_path_through_an_unrelated_alias_spelling_fails_closed(self) -> None:
+        env = Env(self, {"inh": [], "b": ["c"], "c": [], "d": ["b"]}, proc_macro=(), build_script=())
+        self.cross_member_link(env)
+        alias_parent = tempfile.TemporaryDirectory()
+        self.addCleanup(alias_parent.cleanup)
+        alias = os.path.join(os.path.realpath(alias_parent.name), "alias-of-root")
+        os.symlink(env.root, alias)
+        for spelling in (f"{alias}/crates/inh/src/link.rs", env.root.replace("/", "//", 1) + "/crates/inh/src/link.rs"):
+            with self.subTest(spelling):
+                code, out, _ = env.run(spelling)
+                self.assertEqual((code, out["paths"][0]["symlink_check_possible"], out["candidate_scope"]["complete"]), (1, False, False))
+
+    def test_dotdot_after_a_symlinked_directory_is_unchecked(self) -> None:
+        env = Env(self, {"inh": [], "b": []}, proc_macro=(), build_script=())
+        self.mkfile(env, "crates/b/src/lib.rs")
+        (env.dir / "crates" / "inh").mkdir(parents=True, exist_ok=True)
+        os.symlink("../b", env.dir / "crates" / "inh" / "adir")
+        code, out, _ = env.run("crates/inh/adir/../b/src/lib.rs")
+        self.assertEqual((code, out["paths"][0]["symlink_check_possible"], out["candidate_scope"]["complete"]), (1, False, False))
+
+    def test_unrelated_directory_at_the_metadata_root_is_not_trusted(self) -> None:
+        env = Env(self, {"a": [], "b": []}, proc_macro=(), build_script=())
+        self.mkfile(env, "crates/a/src/lib.rs")
+        (env.dir / "crates" / "b" / "src").mkdir(parents=True)
+        os.symlink("../../a/src/lib.rs", env.dir / "crates" / "b" / "src" / "link.rs")
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        other_root = os.path.realpath(other.name)
+        text = json.dumps(env.meta).replace(env.root, other_root)  # metadata from "another machine"
+        (env.dir / "foreign.json").write_text(text, encoding="utf-8")
+        code, out, _ = env.run("crates/b/src/link.rs", meta=env.dir / "foreign.json")
+        self.assertEqual((code, out["paths"][0]["symlink_check_possible"], out["candidate_scope"]["complete"]), (1, False, False))
+
+    def test_checkout_root_that_is_another_directory_is_not_trusted(self) -> None:
+        env = Env(self)
+        other = tempfile.TemporaryDirectory()
+        self.addCleanup(other.cleanup)
+        code, out, _ = env.run("crates/kv-core/src/lib.rs", extra=("--checkout-root", other.name))
+        self.assertEqual((code, out["candidate_scope"]["complete"]), (1, False))
+
+    def test_a_missing_member_manifest_makes_the_checkout_untrusted(self) -> None:
+        env = Env(self)
+        (env.dir / "crates" / "kv-gen" / "Cargo.toml").unlink()
+        code, out, _ = env.run("crates/kv-core/src/lib.rs")
+        self.assertEqual((code, out["paths"][0]["symlink_check_possible"]), (1, False))
+        (env.dir / "crates" / "kv-gen" / "Cargo.toml").touch()
+        (env.dir / "Cargo.toml").unlink()
+        self.assertEqual(env.run("crates/kv-core/src/lib.rs")[0], 1)
 
     def test_leading_dotdot_path_that_lands_inside_the_root_is_unchecked(self) -> None:
         env = Env(self, {"inh": [], "b": []}, proc_macro=(), build_script=())
@@ -537,8 +590,8 @@ class SymlinkTest(unittest.TestCase):
                 self.assertEqual(out["candidate_scope"]["widening_reasons"], [reason])
 
     def test_dotdot_cannot_escape_into_a_member(self) -> None:
-        _, out, _ = Env(self).run("crates/kv-gen/../kv-core/src/lib.rs")
-        self.assertEqual(out["paths"][0]["package"], "kv-core")
+        code, out, _ = Env(self).run("crates/kv-gen/../kv-core/src/lib.rs")
+        self.assertEqual((code, out["paths"][0]["package"], out["paths"][0]["symlink_check_possible"]), (1, "kv-core", False))
 
     def test_symlinked_inputs_are_refused(self) -> None:
         env = Env(self)
