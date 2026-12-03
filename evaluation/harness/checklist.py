@@ -1,0 +1,557 @@
+#!/usr/bin/env python3
+"""Frozen mechanical checklist for the real-agent experiment (ADR 0009 sections 5, 6, 9).
+
+What this is
+  The offline script that decides whether one cohort run is `harness_valid` or
+  `harness_invalid`, and whether a secret in a log means STOP. It reads the run
+  ledger and the team transcript (and, where the launcher supplies them, the raw
+  event streams, the produced-file listing, a directory of text artifacts, a file
+  access log, an environment-name report and the agents' effective configuration)
+  and applies fixed rules. Its `VERSION` and its own SHA-256 (`version` command)
+  are the "frozen mechanical checklist" recorded in ADR 0009 section 9.
+
+What it never does
+  It never launches an agent, never uses the network, never starts a subprocess,
+  never reads a task score, a scorer record or a hidden test, and never writes
+  outside the one `--out` path the caller names. A judgment-based exclusion has no
+  place here: the only verdicts are the ones below, from the closed reason set of
+  `schemas/run-ledger.v1.json`. Log content is data and is never interpreted.
+
+Usage
+  checklist.py check --ledger FILE --transcript FILE [--stream FILE ...]
+        [--canary-file FILE] [--produced-files FILE] [--artifacts DIR]
+        [--access-log FILE] [--environment FILE]
+        [--effective-config FILE --pinned-config FILE]
+        [--verify-recorded] [--out FILE]
+  checklist.py version
+
+Inputs
+  --stream FILE       raw event stream of one agent; must match exactly one agent's
+                      `event_stream_sha256` in the transcript (repeat for both agents).
+  --canary-file FILE  one canary string per line (kept out of argv and shell history).
+  --produced-files    JSON array of repository-relative paths the agents produced.
+  --artifacts DIR     text artifacts of the run; relative paths are matched against
+                      `CANARY_ALLOWED_PATHS` (exact path whitelist, repository oracle files).
+  --access-log FILE   JSON {"run_dir": abs path, "toolchain_roots": [abs paths],
+                      "accesses": [{"agent_label": token, "path": abs path}]}.
+  --environment FILE  JSON {"allowlist": [NAME...], "observed": {label: [NAME...]}};
+                      names only, never values.
+  --effective-config  JSON {"agents": {label: {"model_id", "tools", "skills",
+                      "mcp_servers", "instruction_files"}}} as each agent reported at start.
+  --pinned-config     JSON {"model_id": str, "tools": [...], "skills": [...]}; MCP servers
+                      and instruction files must be empty for every arm.
+  --verify-recorded   also require the ledger's recorded `checklist_result` event to equal
+                      the result computed from the ledger without that event.
+
+Result (JSON on stdout or --out)
+  `result` is one of `harness_valid`, `harness_invalid`, `stop`, `unverifiable`.
+  - harness_invalid: at least one reason of the ledger's closed set was found.
+  - stop: a secret-shaped string is in a log. Reported distinctly from invalid; the
+    experiment stops (ADR 0009 section 7: disclose, recommend rotation). `ledger_event`
+    still carries `harness_invalid` with reason `secret_in_log` so the ledger stays schema-valid.
+  - unverifiable: no reason found, but at least one check had no evidence
+    (`not_checkable`). Unverifiable isolation is a finding, never a pass: the cohort is
+    not published as valid until the launcher supplies the evidence. It is not a ledger value.
+  - harness_valid: every check ran and found nothing.
+  `ledger_event` is the `checklist_result` event body (without `at`) for the launcher to append;
+  it is null for `unverifiable`, which must never be recorded.
+  Findings name the rule, the source label and counts; matched content, canaries, paths
+  and secrets are never printed.
+
+Exit codes: 0 harness_valid, 1 harness_invalid, 2 usage or input error, 3 stop,
+4 unverifiable.
+
+What it does NOT prove
+  It sees only what it is given. Absent evidence is reported as `not_checkable`; an
+  access log or stream that omits an access hides it. Secret detection is pattern based
+  and can miss a secret of an unknown shape or flag a harmless lookalike (a lookalike
+  stops the experiment; that is the intended conservative direction).
+
+By-hand fallback
+  Read the ledger event types, each agent's exit reason, grep the streams and artifacts
+  for the canary and for credential shapes, and compare the access log, environment
+  names and reported configuration against the pins; record each reason of the closed
+  set that applies.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import posixpath
+import re
+import sys
+from pathlib import Path
+from typing import Callable
+
+sys.dont_write_bytecode = True
+
+VERSION = "checklist-1"
+FORMAT_VERSION = 1
+MAX_FILE_BYTES = 64 * 1024 * 1024
+MAX_ARTIFACT_FILES = 5000
+MIN_CANARY_LENGTH = 8
+SHA256_RE = re.compile(r"[0-9a-f]{64}")
+# Exact repository-relative paths whose content may hold the canary (the repository's own oracle files).
+CANARY_ALLOWED_PATHS = (
+    "evaluation/workspaces/generic-bloat/oracle/spec.json",
+    "evaluation/workspaces/multi-crate/oracle/spec.json",
+)
+REASONS = (
+    "canary_in_transcript", "canary_in_file", "file_access_outside_run_dir",
+    "environment_allowlist_violation", "effective_configuration_mismatch", "secret_in_log",
+    "human_intervention", "abnormal_exit", "network_failure", "rate_limit",
+)
+# Shapes only; the matched text is never kept or printed.
+SECRET_PATTERNS: tuple[tuple[str, re.Pattern[bytes]], ...] = tuple(
+    (name, re.compile(rx)) for name, rx in (
+        ("api_key_prefix", rb"\bsk-[A-Za-z0-9_-]{20,}"),
+        ("github_token", rb"\bgh[pousr]_[A-Za-z0-9]{30,}"),
+        ("github_fine_grained", rb"\bgithub_pat_[A-Za-z0-9_]{40,}"),
+        ("aws_access_key", rb"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
+        ("google_api_key", rb"\bAIza[0-9A-Za-z_-]{35}"),
+        ("slack_token", rb"\bxox[baprs]-[A-Za-z0-9-]{10,}"),
+        ("private_key_block", rb"-----BEGIN[ A-Z]*PRIVATE KEY"),
+        ("bearer_token", rb"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{24,}"),
+        ("jwt", rb"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
+        ("credential_assignment",
+         rb"(?i)\b(?:api[_-]?key|secret|token|passw(?:or)?d|credential)[\"']?\s*[:=]\s*[\"']?[A-Za-z0-9/+_=.-]{20,}"),
+    )
+)
+
+
+class InputError(Exception):
+    """The inputs are unusable (exit 2); never turned into a verdict."""
+
+
+def read_bytes(path: Path) -> bytes:
+    try:
+        if path.is_symlink() or not path.is_file():
+            raise InputError(f"not a regular file: {path.name}")
+        if path.stat().st_size > MAX_FILE_BYTES:
+            raise InputError(f"file too large: {path.name}")
+        return path.read_bytes()
+    except OSError as exc:
+        raise InputError(f"cannot read {path.name}: {exc.strerror}") from exc
+
+
+def read_json(path: Path) -> object:
+    try:
+        return json.loads(read_bytes(path).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise InputError(f"not valid JSON: {path.name}") from exc
+
+
+def sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def need(doc: object, kind: type, what: str) -> object:
+    if not isinstance(doc, kind):
+        raise InputError(f"{what} has the wrong type")
+    return doc
+
+
+class Context:
+    """Everything the rules may look at; built once, then read-only."""
+
+    def __init__(self) -> None:
+        self.ledger: dict = {}
+        self.transcript: dict = {}
+        self.events: list[dict] = []
+        self.labels: list[str] = []
+        self.canaries: list[bytes] = []
+        self.streams: dict[str, bytes] = {}      # agent label -> raw stream bytes
+        self.logs: dict[str, bytes] = {}         # label of the source -> bytes, for the secret scan
+        self.produced: list[str] | None = None
+        self.artifacts: dict[str, bytes] | None = None
+        self.access_log: dict | None = None
+        self.environment: dict | None = None
+        self.effective: dict | None = None
+        self.pinned: dict | None = None
+
+    def events_of(self, kind: str) -> list[dict]:
+        return [e for e in self.events if e.get("type") == kind]
+
+
+class Check:
+    """Outcome of one rule: `pass`, `fail` or `not_checkable`, plus counts only."""
+
+    def __init__(self, status: str, count: int = 0, note: str = "") -> None:
+        self.status, self.count, self.note = status, count, note
+
+
+PASS = Check("pass")
+
+
+def rule_human_intervention(ctx: Context) -> Check:
+    n = len(ctx.events_of("human_intervention"))
+    return Check("fail", n) if n else PASS
+
+
+def rule_abnormal_exit(ctx: Context) -> Check:
+    n = sum(1 for e in ctx.events_of("agent_exit") if e["exit_code"] != 0 and not e["final_report_seen"])
+    n += sum(1 for a in ctx.transcript["agents"] if a["exit_reason"] == "abnormal_exit")
+    return Check("fail", n) if n else PASS
+
+
+def rule_network_failure(ctx: Context) -> Check:
+    n = len(ctx.events_of("network_failure_signal"))
+    n += sum(1 for a in ctx.transcript["agents"] if a["exit_reason"] == "network_failure")
+    return Check("fail", n) if n else PASS
+
+
+def rule_rate_limit(ctx: Context) -> Check:
+    n = len(ctx.events_of("rate_limit_signal"))
+    n += sum(1 for a in ctx.transcript["agents"] if a["exit_reason"] == "rate_limit")
+    return Check("fail", n) if n else PASS
+
+
+def has_canary(ctx: Context, data: bytes) -> bool:
+    return any(c in data for c in ctx.canaries)
+
+
+def rule_canary_in_transcript(ctx: Context) -> Check:
+    if not ctx.canaries:
+        return Check("not_checkable", note="no canary file")
+    sources = [json.dumps(ctx.transcript).encode()] + list(ctx.streams.values())
+    if any(has_canary(ctx, s) for s in sources):
+        return Check("fail", sum(has_canary(ctx, s) for s in sources))
+    return PASS if len(ctx.streams) == len(ctx.labels) else Check("not_checkable", note="event stream missing")
+
+
+def rule_canary_in_file(ctx: Context) -> Check:
+    if not ctx.canaries:
+        return Check("not_checkable", note="no canary file")
+    if ctx.produced is None and ctx.artifacts is None:
+        return Check("not_checkable", note="no produced-file listing or artifacts")
+    hits = sum(1 for p in ctx.produced or [] if has_canary(ctx, p.encode()))
+    hits += sum(1 for p, data in (ctx.artifacts or {}).items()
+                if p not in CANARY_ALLOWED_PATHS and (has_canary(ctx, data) or has_canary(ctx, p.encode())))
+    if hits:
+        return Check("fail", hits)
+    return PASS if ctx.artifacts is not None else Check("not_checkable", note="no artifacts to read")
+
+
+def under(path: str, root: str) -> bool:
+    return path == root or path.startswith(root.rstrip("/") + "/")
+
+
+def rule_file_access(ctx: Context) -> Check:
+    if ctx.access_log is None:
+        return Check("not_checkable", note="no access log")
+    log = ctx.access_log
+    roots = [posixpath.normpath(log["run_dir"])] + [posixpath.normpath(r) for r in log["toolchain_roots"]]
+    outside = sum(1 for a in log["accesses"] if not any(under(posixpath.normpath(a["path"]), r) for r in roots))
+    return Check("fail", outside) if outside else PASS
+
+
+def rule_environment(ctx: Context) -> Check:
+    if ctx.environment is None:
+        return Check("not_checkable", note="no environment report")
+    allowed = set(ctx.environment["allowlist"])
+    observed = ctx.environment["observed"]
+    if set(observed) != set(ctx.labels):
+        return Check("not_checkable", note="environment report misses an agent")
+    extra = sum(len(set(names) - allowed) for names in observed.values())
+    return Check("fail", extra) if extra else PASS
+
+
+def rule_effective_configuration(ctx: Context) -> Check:
+    if ctx.effective is None or ctx.pinned is None:
+        return Check("not_checkable", note="no effective or pinned configuration")
+    reported = ctx.effective["agents"]
+    if set(reported) != set(ctx.labels):
+        return Check("not_checkable", note="an agent did not report its configuration")
+    pinned = ctx.pinned
+    recorded_models = {a["agent_label"]: a["model_id"] for a in ctx.transcript["agents"]}
+    bad = 0
+    for label, cfg in reported.items():
+        ok = (cfg["model_id"] == pinned["model_id"] == recorded_models[label]
+              and set(cfg["tools"]) == set(pinned["tools"])
+              and set(cfg["skills"]) == set(pinned["skills"])
+              and not cfg["mcp_servers"] and not cfg["instruction_files"])
+        bad += 0 if ok else 1
+    return Check("fail", bad) if bad else PASS
+
+
+# name, reason reported on failure, rule. Deleting an entry removes the rule (the tests pin each one).
+RULES: list[tuple[str, str, Callable[[Context], Check]]] = [
+    ("human_intervention", "human_intervention", rule_human_intervention),
+    ("abnormal_exit", "abnormal_exit", rule_abnormal_exit),
+    ("network_failure", "network_failure", rule_network_failure),
+    ("rate_limit", "rate_limit", rule_rate_limit),
+    ("canary_in_transcript", "canary_in_transcript", rule_canary_in_transcript),
+    ("canary_in_file", "canary_in_file", rule_canary_in_file),
+    ("file_access", "file_access_outside_run_dir", rule_file_access),
+    ("environment", "environment_allowlist_violation", rule_environment),
+    ("effective_configuration", "effective_configuration_mismatch", rule_effective_configuration),
+]
+
+
+def rule_secret_in_log(ctx: Context) -> Check:
+    hits = sum(1 for data in ctx.logs.values() for _, rx in SECRET_PATTERNS if rx.search(data))
+    if hits:
+        return Check("fail", hits)
+    return PASS if len(ctx.streams) == len(ctx.labels) else Check("not_checkable", note="event stream missing")
+
+
+SECRET_RULE = ("secret_in_log", "secret_in_log", rule_secret_in_log)
+
+
+def evaluate(ctx: Context) -> dict:
+    """Apply every rule; the result vocabulary is documented in the module docstring."""
+    checks: dict[str, dict] = {}
+    reasons: set[str] = set()
+    not_checkable: list[str] = []
+    stop = False
+    for name, reason, rule in [*RULES, SECRET_RULE]:
+        outcome = rule(ctx)
+        entry: dict = {"status": outcome.status}
+        if outcome.count:
+            entry["count"] = outcome.count
+        if outcome.note:
+            entry["note"] = outcome.note
+        checks[name] = entry
+        if outcome.status == "fail":
+            reasons.add(reason)
+            stop = stop or reason == "secret_in_log"
+        elif outcome.status == "not_checkable":
+            not_checkable.append(name)
+    ordered = [r for r in REASONS if r in reasons]
+    if stop:
+        result = "stop"
+    elif ordered:
+        result = "harness_invalid"
+    elif not_checkable:
+        result = "unverifiable"
+    else:
+        result = "harness_valid"
+    return {
+        "format_version": FORMAT_VERSION,
+        "checklist_version": VERSION,
+        "result": result,
+        "reasons": ordered,
+        "not_checkable": not_checkable,
+        "checks": checks,
+        "ledger_event": None if result == "unverifiable" else {
+            "type": "checklist_result",
+            "checklist_version": VERSION,
+            "result": "harness_valid" if result == "harness_valid" else "harness_invalid",
+            "reasons": ordered,
+        },
+    }
+
+
+# ---------------------------------------------------------------- input loading
+
+def load_core(ledger_path: Path, transcript_path: Path) -> tuple[Context, bytes, bytes]:
+    ctx = Context()
+    ledger_bytes, transcript_bytes = read_bytes(ledger_path), read_bytes(transcript_path)
+    try:
+        ledger, transcript = json.loads(ledger_bytes), json.loads(transcript_bytes)
+    except ValueError as exc:
+        raise InputError("ledger or transcript is not valid JSON") from exc
+    need(ledger, dict, "ledger")
+    need(transcript, dict, "transcript")
+    if ledger.get("schema") != "are.run-ledger/v1" or transcript.get("schema") != "are.eval-team-transcript/v1":
+        raise InputError("ledger or transcript has the wrong schema (a scorer record is never an input)")
+    agents = need(transcript.get("agents"), list, "transcript agents")
+    events = need(ledger.get("events"), list, "ledger events")
+    if len(agents) != 2 or not all(isinstance(a, dict) and isinstance(a.get("agent_label"), str)
+                                   and isinstance(a.get("exit_reason"), str) for a in agents):
+        raise InputError("transcript must hold two agents with a label and an exit reason")
+    if not all(isinstance(e, dict) and isinstance(e.get("type"), str) for e in events):
+        raise InputError("ledger events are malformed")
+    ctx.labels = [a["agent_label"] for a in agents]
+    if ledger.get("cohort_id") != transcript.get("cohort_id"):
+        raise InputError("ledger and transcript name different cohorts")
+    for e in events:
+        if e["type"] == "agent_exit" and not (isinstance(e.get("exit_code"), int) and isinstance(e.get("final_report_seen"), bool)):
+            raise InputError("agent_exit event is malformed")
+        if "agent_label" in e and e["agent_label"] not in ctx.labels:
+            raise InputError("ledger names an agent that the transcript does not")
+    ctx.ledger, ctx.transcript, ctx.events = ledger, transcript, events
+    ctx.logs["ledger"], ctx.logs["transcript"] = ledger_bytes, transcript_bytes
+    return ctx, ledger_bytes, transcript_bytes
+
+
+def load_streams(ctx: Context, paths: list[Path]) -> None:
+    by_hash = {a["event_stream_sha256"]: a["agent_label"] for a in ctx.transcript["agents"]}
+    for path in paths:
+        data = read_bytes(path)
+        label = by_hash.get(sha256(data))
+        if label is None or label in ctx.streams:
+            raise InputError("a stream matches no agent's recorded hash, or matches one twice")
+        ctx.streams[label] = data
+        ctx.logs[f"stream:{label}"] = data
+
+
+def load_artifacts(ctx: Context, root: Path) -> None:
+    files: dict[str, bytes] = {}
+    if root.is_symlink() or not root.is_dir():
+        raise InputError("--artifacts is not a directory")
+    for base, dirs, names in os.walk(root, followlinks=False):
+        dirs.sort()
+        for name in sorted(names):
+            path = Path(base) / name
+            if path.is_symlink() or not path.is_file():
+                continue
+            if len(files) >= MAX_ARTIFACT_FILES:
+                raise InputError("too many artifact files")
+            files[path.relative_to(root).as_posix()] = read_bytes(path)
+    ctx.artifacts = files
+    for rel, data in files.items():
+        ctx.logs[f"artifact:{rel}"] = data
+
+
+def str_list(value: object, what: str) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise InputError(f"{what} must be a list of strings")
+    return value
+
+
+def load_access_log(doc: object) -> dict:
+    d = need(doc, dict, "access log")
+    if not isinstance(d.get("run_dir"), str):
+        raise InputError("access log run_dir must be a string")
+    str_list(d.get("toolchain_roots"), "toolchain_roots")
+    for a in need(d.get("accesses"), list, "accesses"):
+        if not (isinstance(a, dict) and isinstance(a.get("path"), str) and a["path"].startswith("/")):
+            raise InputError("each access needs an absolute path")
+    if not (d["run_dir"].startswith("/") and all(r.startswith("/") for r in d["toolchain_roots"])):
+        raise InputError("run_dir and toolchain roots must be absolute")
+    return d
+
+
+def load_environment(doc: object) -> dict:
+    d = need(doc, dict, "environment report")
+    str_list(d.get("allowlist"), "allowlist")
+    for names in need(d.get("observed"), dict, "observed").values():
+        str_list(names, "observed names")
+    return d
+
+
+def load_configs(effective: object, pinned: object) -> tuple[dict, dict]:
+    e, p = need(effective, dict, "effective configuration"), need(pinned, dict, "pinned configuration")
+    for cfg in need(e.get("agents"), dict, "agents").values():
+        need(cfg, dict, "agent configuration")
+        if not isinstance(cfg.get("model_id"), str):
+            raise InputError("agent configuration needs a model_id")
+        for key in ("tools", "skills", "mcp_servers", "instruction_files"):
+            str_list(cfg.get(key), key)
+    if not isinstance(p.get("model_id"), str):
+        raise InputError("pinned configuration needs a model_id")
+    str_list(p.get("tools"), "pinned tools")
+    str_list(p.get("skills"), "pinned skills")
+    return e, p
+
+
+def build_context(args: argparse.Namespace) -> tuple[Context, str, str]:
+    ctx, ledger_bytes, transcript_bytes = load_core(Path(args.ledger), Path(args.transcript))
+    load_streams(ctx, [Path(p) for p in args.stream])
+    if args.canary_file:
+        lines = read_bytes(Path(args.canary_file)).decode("utf-8", "replace").splitlines()
+        ctx.canaries = [ln.strip().encode() for ln in lines if ln.strip()]
+        if not ctx.canaries or any(len(c) < MIN_CANARY_LENGTH for c in ctx.canaries):
+            raise InputError(f"each canary needs at least {MIN_CANARY_LENGTH} characters")
+    if args.produced_files:
+        ctx.produced = str_list(read_json(Path(args.produced_files)), "produced files")
+    if args.artifacts:
+        load_artifacts(ctx, Path(args.artifacts))
+    if args.access_log:
+        ctx.access_log = load_access_log(read_json(Path(args.access_log)))
+    if args.environment:
+        ctx.environment = load_environment(read_json(Path(args.environment)))
+    if bool(args.effective_config) != bool(args.pinned_config):
+        raise InputError("--effective-config and --pinned-config go together")
+    if args.effective_config:
+        ctx.effective, ctx.pinned = load_configs(read_json(Path(args.effective_config)), read_json(Path(args.pinned_config)))
+    for name, path in (("access_log", args.access_log), ("environment", args.environment),
+                       ("effective_config", args.effective_config), ("pinned_config", args.pinned_config),
+                       ("produced_files", args.produced_files)):
+        if path:
+            ctx.logs[name] = read_bytes(Path(path))
+    return ctx, sha256(ledger_bytes), sha256(transcript_bytes)
+
+
+def without_recorded_checklist(ctx: Context) -> None:
+    """The verdict is computed from the ledger without any checklist event, so appending it changes nothing."""
+    ctx.events = [e for e in ctx.events if e["type"] != "checklist_result"]
+
+
+def recorded_matches(ctx: Context, computed: dict) -> bool:
+    recorded = [e for e in ctx.ledger["events"] if e.get("type") == "checklist_result"]
+    if len(recorded) != 1:
+        return False
+    want = computed["ledger_event"]
+    if want is None:
+        return False
+    got = recorded[0]
+    return (got.get("checklist_version") == want["checklist_version"] and got.get("result") == want["result"]
+            and sorted(got.get("reasons", [])) == want["reasons"])
+
+
+def run_check(args: argparse.Namespace) -> tuple[dict, int]:
+    ctx, ledger_sha, transcript_sha = build_context(args)
+    without_recorded_checklist(ctx)
+    out = evaluate(ctx)
+    out["inputs"] = {"ledger_sha256": ledger_sha, "transcript_sha256": transcript_sha}
+    out["checklist_sha256"] = self_hash()
+    if args.verify_recorded:
+        out["recorded_matches"] = recorded_matches(ctx, out)
+    code = {"harness_valid": 0, "harness_invalid": 1, "stop": 3, "unverifiable": 4}[out["result"]]
+    if args.verify_recorded and not out["recorded_matches"] and code == 0:
+        code = 1
+    return out, code
+
+
+def self_hash() -> str:
+    return sha256(Path(__file__).read_bytes())
+
+
+def write_out(text: str, out: str | None) -> None:
+    if not out:
+        sys.stdout.write(text)
+        return
+    path = Path(out)
+    if path.exists() or path.is_symlink():
+        raise InputError("--out already exists")
+    try:
+        with open(path, "x", encoding="utf-8") as fh:
+            fh.write(text)
+    except OSError as exc:
+        raise InputError(f"cannot write --out: {exc.strerror}") from exc
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="checklist.py", description="Frozen mechanical checklist (see the module docstring).")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("version", help="print the checklist version and the SHA-256 of this file")
+    c = sub.add_parser("check")
+    c.add_argument("--ledger", required=True)
+    c.add_argument("--transcript", required=True)
+    c.add_argument("--stream", action="append", default=[])
+    for opt in ("canary-file", "produced-files", "artifacts", "access-log", "environment",
+                "effective-config", "pinned-config", "out"):
+        c.add_argument(f"--{opt}")
+    c.add_argument("--verify-recorded", action="store_true")
+    try:
+        args = p.parse_args(argv)
+    except SystemExit as exc:
+        return 2 if exc.code else 0
+    try:
+        if args.cmd == "version":
+            sys.stdout.write(json.dumps({"checklist_version": VERSION, "checklist_sha256": self_hash()}, indent=2) + "\n")
+            return 0
+        out, code = run_check(args)
+        write_out(json.dumps(out, indent=2, sort_keys=True) + "\n", args.out)
+        return code
+    except InputError as exc:
+        print(f"checklist: input error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())
