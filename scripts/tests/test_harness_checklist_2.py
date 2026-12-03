@@ -122,6 +122,37 @@ class Checklist2Test(unittest.TestCase):
             i["ledger"]["events"].append({"at": "2026-12-10T09:16:00Z", "type": "agent_exit", "agent_label": LABELS[0], "exit_code": 1, "final_report_seen": False})
         self.assertEqual(outcome(compose(cap_stop(0, "token"), twice)), (1, "harness_invalid", ["abnormal_exit"]))
 
+    def test_a_malformed_stop_event_or_exit_reason_exempts_nobody(self) -> None:
+        def forged(stop_event: dict, exit_reason: object = "completed"):
+            def f(i):
+                agent = i["transcript"]["agents"][0]
+                agent["exit_reason"] = exit_reason
+                agent.pop("final_report", None)
+                for e in i["ledger"]["events"]:
+                    if e["type"] == "agent_exit" and e["agent_label"] == LABELS[0]:
+                        e.update(exit_code=NEG, final_report_seen=False)
+                i["ledger"]["events"].append({"at": "2026-12-10T09:15:00Z", "type": "stop_started_by_harness", **stop_event})
+            return f
+        cases = {
+            "null reason": forged({"reason": None}),
+            "missing reason": forged({}),
+            "number reason": forged({"reason": 5}),
+            "list reason": forged({"reason": ["token_threshold"]}),
+            "dict reason": forged({"reason": {"a": 1}}),
+            "completed exit reason, real stop reason": forged({"reason": "token_threshold"}),
+            "null exit reason, null stop reason": forged({"reason": None}, None),
+            "list exit reason": forged({"reason": "token_threshold"}, ["token_cap"]),
+            "token cap exit reason, null stop reason": forged({"reason": None}, "token_cap"),
+            "token cap exit reason, time stop reason": forged({"reason": "time_limit"}, "token_cap"),
+        }
+        for name, fn in cases.items():
+            with self.subTest(name):
+                code, doc, _ = base.run_cli(base.mutated(fn))
+                self.assertNotEqual(code, 0, name)  # never harness_valid
+                if doc is not None:
+                    self.assertNotEqual(doc["result"], "harness_valid", name)
+                    self.assertIn("abnormal_exit", doc["reasons"], name)
+
     def test_two_stop_events_are_ambiguous(self) -> None:
         other = base.add_event({"type": "stop_started_by_harness", "reason": "time_limit"})
         # Nothing else is wrong, so nothing is exempted and the result is not a pass.

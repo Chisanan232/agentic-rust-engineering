@@ -363,6 +363,18 @@ class SignalCapStopTest(Harness):
         docs["ledger"]["events"] = [dict(e, reason="time_limit") if e["type"] == "stop_started_by_harness" else e for e in docs["ledger"]["events"]]
         self.assertEqual(self.graded(docs)["outcome"], "GRADED")
 
+    def test_a_forged_stop_reason_or_exit_reason_exempts_nobody(self) -> None:
+        for reason in (None, "", 5, ["token_threshold"], {"a": 1}):
+            with self.subTest(reason=reason):
+                got = ev.cap_stopped_labels(
+                    {"events": [{"type": "stop_started_by_harness", "reason": reason},
+                                {"type": "agent_exit", "agent_label": A2, "exit_code": -15, "final_report_seen": False}]},
+                    {"agents": [{"agent_label": A2, "exit_reason": "completed"}]})
+                self.assertEqual(got, set())
+        missing = ev.cap_stopped_labels({"events": [{"type": "stop_started_by_harness"}, {"type": "agent_exit", "agent_label": A2, "exit_code": -15, "final_report_seen": False}]},
+                                        {"agents": [{"agent_label": A2, "exit_reason": None}]})
+        self.assertEqual(missing, set())
+
     def test_two_stop_events_exempt_nobody(self) -> None:
         docs = self.stopped()
         docs["ledger"]["events"].insert(5, {"at": "2026-12-10T09:06:30Z", "type": "stop_started_by_harness", "reason": "time_limit"})
