@@ -37,6 +37,10 @@ is NOT_RUN and unsupported; the highest evidence class reached is static.
   workspace cases for eleven of thirteen case families, a coverage matrix, an
   arms runbook, system-metrics documentation and an integrated acceptance report
   whose verdict is NOT_VERIFIED, not release-ready.
+- Plugin manifests (`.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`
+  and a root `plugin.json`) with offline distribution tests and
+  `docs/quickstart.md`. Nothing is published; Codex acceptance of the
+  marketplace file is UNVERIFIED.
 
 ### Changed
 
