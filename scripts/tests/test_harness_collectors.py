@@ -235,6 +235,28 @@ class CheckerInputsTest(unittest.TestCase):
             self.assertEqual(entries[str(f)][3:], (st.st_mtime_ns, st.st_ctime_ns, hashlib.sha256(b"abc").hexdigest()))
             self.assertEqual(entries[str(link)][-1], "link:/one")
 
+    def test_entry_swapped_between_lstat_and_open_is_unstable_and_incomplete(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp, "f")
+            other = Path(tmp, "other")
+            other.write_text("o")
+            for name, swap in (("symlink", lambda p: (os.unlink(p), os.symlink(str(other), p))),
+                               ("fifo", lambda p: (os.unlink(p), os.mkfifo(p))),
+                               ("replaced", lambda p: (os.unlink(p), Path(p).write_text("new")))):
+                target.write_text("old")
+                swapped: list[str] = []
+                snap = c.snapshot_tree(tmp, before_open=lambda p, fn=swap: (swapped.append(p), fn(p)) if p == str(target) and not swapped else None)
+                self.assertEqual(snap["entries"][str(target)], ("unstable",), name)
+                self.assertIn("entry_changed_during_walk", snap["reasons"], name)
+                self.assertTrue(snap["incomplete"], name)
+                os.unlink(target)
+
+    def test_a_fifo_in_the_tree_does_not_hang(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            os.mkfifo(Path(tmp, "pipe"))
+            snap = c.snapshot_tree(tmp)
+            self.assertIn(str(Path(tmp, "pipe")), snap["entries"])
+
     def test_a_cap_hit_is_incomplete_never_clean(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             for i in range(5):

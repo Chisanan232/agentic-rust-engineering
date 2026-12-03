@@ -31,6 +31,7 @@ and malformed lines are counted in `skipped`.
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import hashlib
 import json
 import os
@@ -352,17 +353,45 @@ def access_paths(text: str | None, collector: str, agent_label: str) -> list[dic
     return out
 
 
+def _hash_regular(path: str, st: os.stat_result, limit: int) -> str | None:
+    """SHA-256 of a regular file read through a checked descriptor; None when the entry is no longer that file."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENOENT, errno.ENXIO):  # swapped for a link, removed, or a FIFO with no reader
+            return None
+        raise  # permission and the like: the caller records the entry as unreadable
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISREG(fst.st_mode) or (fst.st_ino, fst.st_dev) != (st.st_ino, st.st_dev):
+            return None
+        h, left = hashlib.sha256(), limit + 1
+        while left > 0:
+            chunk = os.read(fd, min(65536, left))
+            if not chunk:
+                break
+            h.update(chunk)
+            left -= len(chunk)
+        return h.hexdigest()
+    finally:
+        os.close(fd)
+
+
 HASH_MAX_BYTES = 8 * 1024 * 1024
 MAX_DIFF = 10_000
 
 
-def snapshot_tree(root: str, cap: int = 200_000, hash_max: int = HASH_MAX_BYTES) -> dict:
+def snapshot_tree(root: str, cap: int = 200_000, hash_max: int = HASH_MAX_BYTES,
+                  before_open: Callable[[str], None] | None = None) -> dict:
     """Snapshot of one watched directory outside the run directory, for the post-run directory diff.
 
     Per path: mode, inode, size, mtime, ctime and, for a regular file up to `hash_max` bytes, its SHA-256 (a symlink
     records its target text, a directory only mode and inode). ctime cannot be reset from user space, so a restored
     mtime or a same-size edit still shows. A larger file is hashed no further and is listed in `hash_skipped`; it is
-    compared by size, inode and ctime only. Errors are handled per entry. The result is `incomplete`, with reasons,
+    compared by size, inode and ctime only. A file is opened with O_NOFOLLOW and O_NONBLOCK and its descriptor is
+    checked (regular file, same device and inode as the lstat) before anything is read, so an entry swapped for a
+    symlink or a FIFO between the two calls neither hangs the walk nor is followed: it is recorded as unstable and the
+    snapshot is incomplete. `before_open` is a test hook called between the lstat and the open. Errors are handled per entry. The result is `incomplete`, with reasons,
     when anything was skipped, unreadable or capped: an incomplete snapshot is never a clean one.
     """
     entries: dict[str, tuple] = {}
@@ -395,8 +424,13 @@ def snapshot_tree(root: str, cap: int = 200_000, hash_max: int = HASH_MAX_BYTES)
                 if stat.S_ISLNK(mode):
                     digest = "link:" + os.readlink(e.path)
                 elif stat.S_ISREG(mode) and st.st_size <= hash_max:
-                    with open(e.path, "rb") as fh:
-                        digest = hashlib.sha256(fh.read(hash_max + 1)).hexdigest()
+                    if before_open:
+                        before_open(e.path)
+                    digest = _hash_regular(e.path, st, hash_max)
+                    if digest is None:
+                        reasons.add("entry_changed_during_walk")
+                        entries[e.path] = ("unstable",)
+                        continue
                 elif stat.S_ISREG(mode):
                     skipped.append(e.path)
                 entries[e.path] = (mode, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns, digest)
