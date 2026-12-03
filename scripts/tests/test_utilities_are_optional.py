@@ -63,7 +63,7 @@ class UtilitiesAreOptionalTest(unittest.TestCase):
             str(p.relative_to(REPO))
             for root in ("skills", "evaluation/runner", "scripts")
             for p in (REPO / root).rglob("*.py")
-            if "tests" not in p.parts
+            if "tests" not in p.relative_to(REPO).parts
         }
         self.assertEqual(shipped, set(UTILITIES))
 
