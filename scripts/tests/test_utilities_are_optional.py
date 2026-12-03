@@ -21,6 +21,8 @@ UTILITIES = (
     "evaluation/runner/are_eval.py",
     "evaluation/harness/bundle.py",
     "evaluation/harness/checklist.py",
+    "evaluation/harness/launcher.py",
+    "evaluation/harness/adapters.py",
     "evaluation/harness/collectors.py",
     "evaluation/harness/score_cohort.py",
     "evaluation/harness/score_wiring.py",
