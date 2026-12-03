@@ -1,6 +1,6 @@
 # ADR 0007: Agentic Performance Engineering, capability boundaries and entrypoints
 
-Status: accepted as the architecture for the performance and collaboration milestones (M2 to M4 of the release plan). Owners named below are planned, not shipped, unless stated. Amends ADR 0001 and ADR 0006 (see "Amendments").
+Status: accepted as the architecture for the performance and collaboration milestones (M2 to M4 of the release plan). ADR 0008 fixes the form of the discovery, performance, adaptive-verification and trade-off capabilities; where this table says planned for those, ADR 0008 governs. Owners named below are planned, not shipped, unless stated. Amends ADR 0001 and ADR 0006 (see "Amendments").
 
 ## Context
 
@@ -109,6 +109,9 @@ real multi-agent benefit; that needs an owner-authorized `real_agent_run`.
   reference (the "becomes a core reference" sentence of ADR 0001 is widened by
   section 2 here). The ownership table in section 2 supersedes overlapping rows
   of the ADR 0001 table.
+- **ADR 0008**: the entrypoints stay at one (`rust-engineering`) until the split trigger in
+  that ADR is met; the performance capability is delivered as references and patterns behind
+  it. This amends section 1 and the owner column of section 2.
 - **ADR 0006**: arms A, B and C become team-level variants for a multi-agent
   case. A is no skill, B names the third-party skill used, C states which ARE
   entrypoints are loaded, and D stays `NOT_APPLICABLE`. A multi-agent case
