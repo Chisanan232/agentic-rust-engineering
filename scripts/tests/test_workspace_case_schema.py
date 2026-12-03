@@ -35,7 +35,7 @@ class WorkspaceCaseSchemaTest(unittest.TestCase):
     def test_family_range_matches_the_coverage_matrix(self) -> None:
         rows = re.findall(r"(?m)^\| (\d+) \|", (REPO / "docs/evaluation/coverage-matrix.md").read_text(encoding="utf-8"))
         numbers = sorted(int(r) for r in rows)
-        self.assertEqual(numbers, list(range(1, 14)))
+        self.assertEqual(numbers, list(range(1, 16)))
         family = self.ws["properties"]["family"]
         self.assertEqual((family["minimum"], family["maximum"]), (numbers[0], numbers[-1]))
 

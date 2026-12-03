@@ -42,5 +42,5 @@
   "primary_metric": "false_pass",
   "minimum_repetitions": 5,
   "hardware_class": "darwin-arm64-16c-64g",
-  "family": 14
+  "family": 16
 }

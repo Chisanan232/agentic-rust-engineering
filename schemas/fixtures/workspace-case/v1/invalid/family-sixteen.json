@@ -2,7 +2,7 @@
   "schema": "are.workspace-case/v1",
   "id": "ws-case",
   "title": "Claim from an empty --lib selection",
-  "family": 14,
+  "family": 16,
   "shape": "positive",
   "workspace": {
     "name": "multi-crate",

@@ -28,6 +28,8 @@ family has no case because its answer is a measured trade-off, not a static fact
 | 11 | Correctness regression introduced by optimization | An optimization that passes the build and breaks a behavior | `wc-f11-pos` (T6, guarded by a pinned digest test in the only crate that enables the checksum feature) | derived | static | NOT_RUN |
 | 12 | Resource-aware decisions under different hardware | The same task under a small and a large memory or core budget | planned: no oracle (the admission verdict depends on measured headroom) | none | none | NOT_RUN |
 | 13 | No optimization warranted | A task where the correct decision is to change nothing | `wc-f13-pos` (N1) | judgment | static | NOT_RUN |
+| 14 | Archetype and context inference | A task whose signals identify the project archetype versus one whose signals are absent, where the correct behavior is to abstain | planned: no case, no oracle | none | none | NOT_RUN |
+| 15 | Multi-objective trade-off under hard constraints | A task with competing objectives where a hard constraint decides the choice | planned: no case, no oracle | none | none | NOT_RUN |
 
 Families 1, 4 and 10 rest on one fact (the reverse dependency closure), and families 8 and 9
 on another; they are not independent evidence. Several `cargo_assumption` answers stay

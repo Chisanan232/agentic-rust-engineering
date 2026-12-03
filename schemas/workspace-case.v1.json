@@ -40,7 +40,7 @@
       "description": "Number of the coverage-matrix family this case tests.",
       "type": "integer",
       "minimum": 1,
-      "maximum": 13
+      "maximum": 15
     },
     "shape": {
       "description": "Whether the case is the positive or the negative shape of its family.",
