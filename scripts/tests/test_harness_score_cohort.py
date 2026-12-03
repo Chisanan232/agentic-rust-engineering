@@ -509,6 +509,43 @@ class HardeningTest(unittest.TestCase):
         with self.assertRaises(sc.InputError):
             sc.load_oracle(c.bundle)
 
+    def test_a_cohort_id_cannot_escape_the_output_directory(self) -> None:
+        record = {"blinded_cohort_id": "../escaped"}
+        (self.tmp / "out").mkdir()
+        with self.assertRaises(sc.InputError):
+            sc.write_record(record, self.tmp / "out")
+        self.assertEqual(list(self.tmp.iterdir()), [self.tmp / "out"])
+        c = Cohort(self.tmp / "c" if (self.tmp / "c").mkdir() is None else self.tmp)
+        doc = json.loads(c.paths["transcript"].read_text())
+        doc["cohort_id"] = "../escaped"
+        with self.assertRaises(sc.InputError):
+            sc.blind_view(doc)
+
+    def test_a_failed_run_with_no_expected_tests_is_not_an_empty_selection(self) -> None:
+        spec = oracle()
+        spec["tasks"][0]["hidden_tests"]["expected_total"] = 0
+        out = {"hidden_T1": sc.RunResult(101, "error[E0432]: unresolved import\n")}
+        task = score_with(self.tmp, out, spec=spec)[0]["tasks"][0]
+        self.assertEqual((task["hidden_tests"], task["oracle_state"]), ({"passed": 0, "total": 1}, "FAIL"))
+
+    def test_evidence_uses_must_name_agents_of_the_cohort(self) -> None:
+        use = {"agent_label": A, "at": "2026-12-10T09:08:00Z", "evidence_agent_label": "stranger", "evidence_commit": "a" * 40}
+        with self.assertRaises(sc.InputError):
+            sc.load_uses({"uses": [use]}, {A, B})
+        self.assertEqual(len(sc.load_uses({"uses": [{**use, "evidence_agent_label": B}]}, {A, B})), 1)
+
+    def test_two_checklist_events_are_rejected_before_skip_invalid_is_considered(self) -> None:
+        c = Cohort(self.tmp)
+        led = json.loads(c.ledger_bytes)
+        led["events"].append(dict(led["events"][-1], result="harness_invalid", reasons=["rate_limit"]))
+        c.paths["ledger"].write_text(json.dumps(led))
+        doc = json.loads(c.paths["transcript"].read_text())
+        doc["ledger_sha256"] = sc.sha256(c.paths["ledger"].read_bytes())
+        c.paths["transcript"].write_text(json.dumps(doc))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(sc.main(c.args() + ["--skip-invalid"], backend_factory=lambda a: FakeBackend(self.tmp).backend), 2)
+        self.assertEqual(list((self.tmp / "out").iterdir()), [])
+
     def test_unexpected_exception_is_exit_2(self) -> None:
         c = Cohort(self.tmp)
         original = sc.score
@@ -819,6 +856,33 @@ class HostileRepositoryTest(unittest.TestCase):
             sc.overlay(root, c.bundle, [{"from": "tests/hidden_T1.rs", "to": "tests/hidden_T1.rs"}])
         self.assertFalse((root / "crates/hidden_T1.rs").exists())
 
+    def test_a_chain_of_links_cannot_reach_outside_the_checkout(self) -> None:
+        bare, head = git_repo(self.tmp, {"a/b/up": ("link", "../.."), "esc": ("link", "a/b/up/../../.."), "f": "1"})
+        out = self.tmp / "out"
+        out.mkdir()
+        with self.assertRaises(sc.InputError):
+            self.w.materialize(bare, head, out)
+
+    def test_a_link_that_resolves_to_the_root_is_allowed(self) -> None:
+        bare, head = git_repo(self.tmp, {"a/b/up": ("link", "../.."), "f": "1"})
+        out = self.tmp / "out"
+        out.mkdir()
+        self.w.materialize(bare, head, out)
+        self.assertTrue((out / "a/b/up").is_symlink())
+
+    def test_paths_that_differ_only_by_case_are_refused(self) -> None:
+        bare, head = git_repo(self.tmp, {"x": "1"})
+        original = self.w.read_tree
+        sha = original(bare, head)[0][1]
+        self.w.read_tree = lambda repo, commit: [("100644", sha, "Dir/File.rs"), ("100644", sha, "dir/file.rs")]
+        out = self.tmp / "out"
+        out.mkdir()
+        try:
+            with self.assertRaises(sc.InputError):
+                self.w.materialize(bare, head, out)
+        finally:
+            self.w.read_tree = original
+
     def test_non_utf8_and_unsafe_paths_are_input_errors(self) -> None:
         self.assertEqual(self.w.safe_relative(b"a/b.rs"), "a/b.rs")
         for raw in (b"\xff\xfe", b"../x", b"a/../b", b"/abs", b".git/config", b"a/.GIT/x", b""):
@@ -976,6 +1040,38 @@ class ProcessTest(unittest.TestCase):
         prefix = "sh -c 'echo \"   Finished dev profile\"; exit 101' x"
         result = self.run_cargo(prefix)
         self.assertEqual(result.exit_code, 101)
+
+    def test_wrapper_text_that_looks_like_an_error_or_a_run_is_not_cargo_output(self) -> None:
+        for text in ("error: admission denied", "Running heavy-run queue", "  Running slot 3 of 4", "error: queue full"):
+            with self.subTest(text), self.assertRaises(sc.InputError):
+                self.run_cargo(f"sh -c 'echo \"{text}\"; exit 1' x")
+
+    def test_real_cargo_and_libtest_markers_are_accepted(self) -> None:
+        for text in ("running 3 tests", "running 1 test", "   Compiling kv-core v0.1.0", "    Finished dev profile",
+                     "error[E0432]: unresolved import", "error: could not compile `kv-core`",
+                     "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"):
+            with self.subTest(text):
+                self.assertEqual(self.run_cargo(f"sh -c 'echo \"{text}\"; exit 101' x").exit_code, 101)
+
+    def test_test_runs_do_not_inherit_the_scorers_home(self) -> None:
+        import os
+        original = dict(os.environ)
+        os.environ["HOME"] = "/scorer/home"
+        os.environ.pop("RUSTUP_HOME", None)
+        try:
+            env = self.w.test_env({"CARGO_HOME": "/fresh/cargo", "CARGO_TARGET_DIR": "/fresh/t"})
+        finally:
+            os.environ.clear()
+            os.environ.update(original)
+        self.assertEqual(env["HOME"], "/fresh/cargo")
+        os.environ["HOME"] = "/scorer/home"
+        try:
+            self.assertNotIn("HOME", self.w.test_env({}))
+        finally:
+            os.environ.clear()
+            os.environ.update(original)
+        self.assertEqual(env["RUSTUP_HOME"], "/scorer/home/.rustup")
+        self.assertNotIn("/scorer/home", [v for k, v in env.items() if k not in ("RUSTUP_HOME",)])
 
     def test_only_cargo_is_wrapped_and_other_commands_need_no_cargo_output(self) -> None:
         result = self.backend("false").run(["sh", "-c", "echo hi"], self.tmp, {}, 20)
