@@ -10,9 +10,10 @@ evidence, and abstain when evidence is insufficient.
 
 ## Status
 
-Pre-release. Nothing here is installable or usable yet, and no claim about
-effectiveness has been evaluated. This section will state exactly what is
-supported, and on which agents and platforms, once that is verified.
+Pre-release. Plugin manifests exist for Claude Code and Codex, but nothing is
+published or released, and no claim about effectiveness has been evaluated.
+See [docs/quickstart.md](docs/quickstart.md) for the install options, which
+are verified against official documentation only where it says so.
 
 ## Intended shape
 
