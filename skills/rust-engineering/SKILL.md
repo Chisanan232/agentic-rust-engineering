@@ -84,6 +84,7 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [compare-candidates-by-constraint-then-dominance](references/patterns/compare-candidates-by-constraint-then-dominance.md) | tradeoff-decision: a change is proposed as better than the current state or than another approach; method in [tradeoffs](references/tradeoffs.md) |
 | [claim-semver-compatibility-only-from-tool-output](references/patterns/claim-semver-compatibility-only-from-tool-output.md) | semver-claim: a claim says a change or release is semver compatible or non-breaking |
 | [claim-msrv-only-from-a-build-with-that-toolchain](references/patterns/claim-msrv-only-from-a-build-with-that-toolchain.md) | msrv-claim: a claim states or relies on a minimum supported Rust version |
+| [claim-target-support-only-from-a-build-for-that-target](references/patterns/claim-target-support-only-from-a-build-for-that-target.md) | target-support: a claim says a crate builds for a target triple or is no_std compatible |
 
 ## Optional utilities
 

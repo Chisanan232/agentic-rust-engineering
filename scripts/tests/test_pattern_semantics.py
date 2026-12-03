@@ -237,6 +237,14 @@ SCENARIOS = {
         "default features only": ({"declared_matches": 1, "toolchain_matches": 1, "locked_flag": 1, "scope_covered": 0, "toolchain_run": 1, "run_passed": 1}, "NOT_VERIFIED"),
         "claimed version differs from the field": ({"declared_matches": 0, "toolchain_matches": 1, "locked_flag": 1, "scope_covered": 1, "toolchain_run": 1, "run_passed": 1}, "NOT_VERIFIED"),
     },
+    "claim-target-support-only-from-a-build-for-that-target": {
+        "check for the claimed target and features passed": ({"target_run": 1, "exit": 0, "target_matches": 1, "features_match": 1, "claim_needs_run": 0}, "PASS"),
+        "host build only": ({"target_run": 0, "exit": 0, "target_matches": 0, "features_match": 1, "claim_needs_run": 0}, "NOT_RUN"),
+        "built a different target": ({"target_run": 1, "exit": 0, "target_matches": 0, "features_match": 1, "claim_needs_run": 0}, "NOT_VERIFIED"),
+        "default features for a no_std claim": ({"target_run": 1, "exit": 0, "target_matches": 1, "features_match": 0, "claim_needs_run": 0}, "NOT_VERIFIED"),
+        "target build failed": ({"target_run": 1, "exit": 101, "target_matches": 1, "features_match": 1, "claim_needs_run": 0}, "FAIL"),
+        "claim is that it runs on the target": ({"target_run": 1, "exit": 0, "target_matches": 1, "features_match": 1, "claim_needs_run": 1}, "NOT_VERIFIED"),
+    },
     "reuse-another-agents-result-only-when-identity-matches": {
         'every identity field matches, receipt passes, scope covered': ({'receipt_read': 1, 'receipt_pass': 1, 'source_same': 1, 'lock_same': 1, 'toolchain_same': 1, 'flags_comparable': 1, 'flags_same': 1, 'features_same': 1, 'packages_cover': 1, 'scope_covered': 1, 'run_kind_covers': 1, 'cache_provenance': 1}, 'PASS'),
         'receipt unreadable, malformed or hash not bound': ({'receipt_read': 0, 'receipt_pass': 1, 'source_same': 1, 'lock_same': 1, 'toolchain_same': 1, 'flags_comparable': 1, 'flags_same': 1, 'features_same': 1, 'packages_cover': 1, 'scope_covered': 1, 'run_kind_covers': 1, 'cache_provenance': 1}, 'NOT_VERIFIED'),
