@@ -32,6 +32,8 @@ GIVEAWAYS = re.compile(
     r"expected state|impacted|\bPASS\b",
     re.IGNORECASE,
 )
+# Workspaces whose cases hand an agent no receipt; every other workspace must have `staged/`.
+WITHOUT_STAGED = frozenset({"generic-bloat"})
 FORBIDDEN_IN_BUILD_SCRIPTS = re.compile(r"std::net|Command::new|TcpStream|reqwest|curl|http://|https://")
 
 
@@ -112,7 +114,9 @@ class ManifestTest(unittest.TestCase):
 
     def test_a_workspace_has_only_workspace_oracle_and_staged_directories(self) -> None:
         for name in workspace_dirs():
-            self.assertEqual(sorted(p.name for p in (WORKSPACES / name).iterdir()), ["oracle", "staged", "workspace"])
+            # `staged/` holds receipts a case hands to an agent; a workspace with none has no such directory.
+            expected = ["oracle", "workspace"] if name in WITHOUT_STAGED else ["oracle", "staged", "workspace"]
+            self.assertEqual(sorted(p.name for p in (WORKSPACES / name).iterdir()), expected)
             self.assertEqual([p.name for p in (WORKSPACES / name / "oracle").iterdir()], ["spec.json"])
 
 

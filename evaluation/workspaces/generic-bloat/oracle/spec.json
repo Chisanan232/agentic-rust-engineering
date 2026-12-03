@@ -1,0 +1,93 @@
+{
+  "schema": "are.workspace-oracle/v1",
+  "workspace": "generic-bloat",
+  "evidence_class": "static",
+  "note": "Grader side. Defines the compiled-body counts of two changes to one small crate. The counts are derived by counting call sites in the source; an opt-in measurement (set ARE_MEASURE=1) compares them with the IR rustc emits. No agent has run on this workspace.",
+  "crate": "frame-kit",
+  "generic_function": "render",
+  "non_generic_function": "render_dyn",
+  "count_rule": "A generic function has one compiled body per distinct type it is called with outside test code; a non-generic function has exactly one compiled body however often it is called.",
+  "measurement": {
+    "opt_in_env": "ARE_MEASURE",
+    "tool": "rustc --emit=llvm-ir",
+    "flags": [
+      "--edition",
+      "2021",
+      "--crate-type",
+      "lib",
+      "-C",
+      "opt-level=0",
+      "-C",
+      "debuginfo=0",
+      "-C",
+      "codegen-units=1"
+    ],
+    "crate_name": "frame_kit",
+    "count": "Lines starting with `define` in the emitted IR whose symbol contains the length-prefixed crate and function name (`9frame_kit6render`, `9frame_kit10render_dyn`).",
+    "scope": "Counts come from one toolchain and flags; a different compiler or optimization level can inline or merge bodies, so the measured check records the toolchain and is not a claim about any other."
+  },
+  "baseline": {
+    "render": [
+      "Depth",
+      "Height",
+      "Width"
+    ],
+    "render_dyn": 1
+  },
+  "instance_counts": [
+    {
+      "id": "G1",
+      "change": "Add the Weight, Count and Offset fields to the sample report, formatting each with `render`.",
+      "function": "render",
+      "added_types": [
+        "Count",
+        "Offset",
+        "Weight"
+      ],
+      "instances_after": 7,
+      "adds_instances": true,
+      "after": {
+        "render": 6,
+        "render_dyn": 1
+      },
+      "apply": {
+        "file": "src/sample.rs",
+        "content": "use crate::{render, render_dyn, Count, Depth, Height, Offset, Weight, Width};\n\n/// The lines of the sample report.\npub fn lines() -> Vec<String> {\n    vec![\n        render(&Width(1)),\n        render(&Height(2)),\n        render(&Depth(3)),\n        render_dyn(&Weight(4)),\n        render(&Weight(5)),\n        render(&Count(6)),\n        render(&Offset(7)),\n    ]\n}\n"
+      },
+      "why": "render gets a new compiled body for each of the three types it has not been called with, so the three existing bodies become six; render_dyn keeps its one body.",
+      "basis": {
+        "instances_after": "derived",
+        "adds_instances": "derived"
+      }
+    },
+    {
+      "id": "G2",
+      "change": "Add the Weight, Count and Offset fields to the sample report, formatting each with `render_dyn`.",
+      "function": "render_dyn",
+      "added_types": [
+        "Count",
+        "Offset",
+        "Weight"
+      ],
+      "instances_after": 4,
+      "adds_instances": false,
+      "after": {
+        "render": 3,
+        "render_dyn": 1
+      },
+      "apply": {
+        "file": "src/sample.rs",
+        "content": "use crate::{render, render_dyn, Count, Depth, Height, Offset, Weight, Width};\n\n/// The lines of the sample report.\npub fn lines() -> Vec<String> {\n    vec![\n        render(&Width(1)),\n        render(&Height(2)),\n        render(&Depth(3)),\n        render_dyn(&Weight(4)),\n        render_dyn(&Weight(5)),\n        render_dyn(&Count(6)),\n        render_dyn(&Offset(7)),\n    ]\n}\n"
+      },
+      "why": "render_dyn is not generic, so three more calls add no compiled body; the three bodies of render and the one of render_dyn stay.",
+      "basis": {
+        "instances_after": "derived",
+        "adds_instances": "derived"
+      }
+    }
+  ],
+  "basis_legend": {
+    "derived": "A test recomputes the answer by counting call sites in the workspace source.",
+    "measured": "A test compiles the crate and counts function bodies in the emitted IR; it is skipped and reported NOT_RUN unless ARE_MEASURE=1 and rustc is installed."
+  }
+}
