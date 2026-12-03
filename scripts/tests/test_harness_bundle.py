@@ -1,6 +1,7 @@
 """Tests for the held-out bundle generator (evaluation/harness/bundle.py)."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import json
@@ -21,13 +22,21 @@ bundle = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bundle)
 
 CANARY = "ab" * 32
+
+
+def S(label: str) -> str:
+    """A 256-bit hex bundle seed derived from a short label, so tests stay readable."""
+    return hashlib.sha256(label.encode()).hexdigest()
+
+
+S1 = S("s1")
 DEV = REPO / "evaluation" / "workspaces" / "multi-crate" / "workspace"
 
 
 def make(seed: str, canary: str = CANARY) -> tuple[Path, str, str, tempfile.TemporaryDirectory]:
     tmp = tempfile.TemporaryDirectory()
     out = Path(tmp.name) / "b"
-    b, c = bundle.create_bundle(str(out), seed, canary)
+    b, c = bundle.create_bundle(str(out), S(seed), canary)
     return out, b, c, tmp
 
 
@@ -159,25 +168,29 @@ class Canary(unittest.TestCase):
             tmp = tempfile.TemporaryDirectory()
             self.addCleanup(tmp.cleanup)
             out = Path(tmp.name) / "b"
-            bundle.create_bundle(str(out), "s1")
+            bundle.create_bundle(str(out), S1)
             c = (out / "canary.txt").read_text().strip()
             self.assertRegex(c, r"^[0-9a-f]{64}$")
             seen.add(c)
         self.assertEqual(len(seen), 2)
 
     def test_cli_prints_only_two_hash_lines_never_the_canary(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        out = Path(tmp.name) / "b"
-        buf = io.StringIO()
-        with redirect_stdout(buf):
-            rc = bundle.main(["create", "--out", str(out), "--seed", "s1", "--canary", CANARY])
-        self.assertEqual(rc, 0)
-        lines = buf.getvalue().splitlines()
-        self.assertEqual(len(lines), 2)
-        self.assertRegex(lines[0], r"^bundle_sha256=[0-9a-f]{64}$")
-        self.assertEqual(lines[1], "canary_sha256=" + bundle.sha256_bytes(CANARY.encode()))
-        self.assertNotIn(CANARY, buf.getvalue())
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "b"
+            seed_f, canary_f = Path(tmp) / "seed", Path(tmp) / "canary"
+            for path, text in ((seed_f, S1), (canary_f, CANARY)):
+                path.write_text(text + "\n")
+                path.chmod(0o600)
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = bundle.main(["create", "--out", str(out), "--seed-file", str(seed_f), "--canary-file", str(canary_f)])
+            self.assertEqual(rc, 0)
+            lines = buf.getvalue().splitlines()
+            self.assertEqual(len(lines), 2)
+            self.assertRegex(lines[0], r"^bundle_sha256=[0-9a-f]{64}$")
+            self.assertEqual(lines[1], "canary_sha256=" + bundle.sha256_bytes(CANARY.encode()))
+            self.assertNotIn(CANARY, buf.getvalue())
+            self.assertEqual(lines[0], "bundle_sha256=" + bundle.tree_hash(out))
 
     def test_modes_are_private(self):
         out, _, _, t = make("s1")
@@ -189,7 +202,7 @@ class Canary(unittest.TestCase):
 class Refusals(unittest.TestCase):
     def refused(self, out: str):
         with self.assertRaises(bundle.Refused):
-            bundle.create_bundle(out, "s1", CANARY)
+            bundle.create_bundle(out, S1, CANARY)
 
     def test_refuses_path_inside_the_repository_checkout(self):
         self.refused(str(REPO / "bundle-out-should-not-exist"))
@@ -229,22 +242,108 @@ class Refusals(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "e"
             out.mkdir(mode=0o755)
-            bundle.create_bundle(str(out), "s1", CANARY)
+            bundle.create_bundle(str(out), S1, CANARY)
             self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o700)
 
     def test_cli_exit_codes(self):
         err = io.StringIO()
         with tempfile.TemporaryDirectory() as tmp, redirect_stderr(err), redirect_stdout(io.StringIO()):
-            self.assertEqual(bundle.main(["create", "--out", str(REPO / "x"), "--seed", "s"]), 1)
+            self.assertEqual(bundle.main(["create", "--out", str(REPO / "x")]), 1)
             self.assertEqual(bundle.main(["create"]), 2)
-            self.assertEqual(bundle.main(["create", "--out", str(Path(tmp) / "b"), "--canary", "zz"]), 1)
+            self.assertEqual(bundle.main(["create", "--out", str(Path(tmp) / "b"), "--seed", S1]), 2)  # not accepted on argv
+            self.assertEqual(bundle.main(["create", "--out", str(Path(tmp) / "b"), "--seed-file", "-", "--canary-file", "-"]), 1)
         self.assertIn("refused", err.getvalue())
 
     def test_bad_canary_refused_before_writing(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(bundle.Refused):
-                bundle.create_bundle(str(Path(tmp) / "b"), "s1", "short")
+                bundle.create_bundle(str(Path(tmp) / "b"), S1, "short")
             self.assertFalse((Path(tmp) / "b").exists())
+
+
+class SecretInput(unittest.TestCase):
+    def secret_file(self, tmp: str, text: str, mode: int = 0o600) -> Path:
+        path = Path(tmp) / f"s{len(list(Path(tmp).iterdir()))}"
+        path.write_text(text + "\n")
+        path.chmod(mode)
+        return path
+
+    def test_seed_and_canary_are_not_accepted_on_the_command_line(self):
+        with redirect_stderr(io.StringIO()), tempfile.TemporaryDirectory() as tmp:
+            # A real private file as the value: an accepted abbreviation of --seed-file would succeed.
+            good = self.secret_file(tmp, S1)
+            for flag in ("--seed", "--canary", "--seed-fil"):
+                self.assertEqual(bundle.main(["create", "--out", str(Path(tmp) / "b"), flag, str(good)]), 2, flag)
+                self.assertFalse((Path(tmp) / "b").exists())
+
+    def test_secret_files_must_be_private_regular_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(bundle.read_secret(str(self.secret_file(tmp, "abc")), "x"), "abc")
+            with self.assertRaises(bundle.Refused):
+                bundle.read_secret(str(self.secret_file(tmp, "abc", 0o644)), "x")
+            link = Path(tmp) / "link"
+            link.symlink_to(self.secret_file(tmp, "abc"))
+            with self.assertRaises(bundle.Refused):
+                bundle.read_secret(str(link), "x")
+            with self.assertRaises(bundle.Refused):
+                bundle.read_secret(str(self.secret_file(tmp, "")), "x")
+
+    def test_secret_from_stdin(self):
+        self.assertEqual(bundle.read_secret("-", "x", io.StringIO("  value \nrest\n")), "value")
+
+    def test_cli_reads_the_seed_from_stdin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "b"
+            old = sys.stdin
+            sys.stdin = io.StringIO(S1 + "\n")
+            try:
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(bundle.main(["create", "--out", str(out), "--seed-file", "-", "--canary-file",
+                                                  str(self.secret_file(tmp, CANARY))]), 0)
+            finally:
+                sys.stdin = old
+            self.assertEqual(bundle.tree_hash(out), bundle.create_bundle(str(Path(tmp) / "c"), S1, CANARY)[0])
+
+    def test_weak_seeds_are_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for weak in ("s1", "abcdef", "0" * 64, "ab" * 3, "z" * 40, "1234567" * 4, S1[:31]):
+                with self.assertRaises(bundle.Refused, msg=weak):
+                    bundle.create_bundle(str(Path(tmp) / "b"), weak, CANARY)
+            self.assertFalse((Path(tmp) / "b").exists())
+            bundle.create_bundle(str(Path(tmp) / "b"), S1[:32], CANARY)  # exactly 128 bits is enough
+
+    def test_no_seed_is_stored_in_the_bundle(self):
+        out, _, _, t = make("s1")
+        self.addCleanup(t.cleanup)
+        for rel, text in read_all(out).items():
+            self.assertNotIn(S("s1"), text, rel)
+        self.assertFalse((out / "oracle" / "seed.txt").exists())
+
+    def test_bundle_seed_equal_to_a_committed_order_seed_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for given in ((S1,), (S1.upper(),)):
+                with self.assertRaises(bundle.Refused):
+                    bundle.create_bundle(str(Path(tmp) / "b"), S1, CANARY, order_seeds=given)
+            bundle.create_bundle(str(Path(tmp) / "b"), S1, CANARY, order_seeds=(S("other"),))
+
+    def test_bundle_seed_equal_to_the_seed_in_the_checkout_record_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "repo"
+            (fake / "docs" / "evaluation").mkdir(parents=True)
+            (fake / "docs" / "evaluation" / "preregistration-record.md").write_text(f"| seed | `{S1}` |\n")
+            self.assertEqual(bundle.committed_order_seeds(fake), {S1})
+            with self.assertRaises(bundle.Refused):
+                bundle.create_bundle(str(Path(tmp) / "b"), S1, CANARY, repo_root=fake)
+
+    def test_cli_refuses_a_listed_order_seed(self):
+        with tempfile.TemporaryDirectory() as tmp, redirect_stderr(io.StringIO()):
+            seed_f = self.secret_file(tmp, S1)
+            self.assertEqual(bundle.main(["create", "--out", str(Path(tmp) / "b"), "--seed-file", str(seed_f),
+                                          "--order-seed", S1]), 1)
+
+    def test_order_and_bundle_streams_use_separate_domains(self):
+        a, b = bundle.Stream(S1, "bundle|rename"), bundle.Stream(S1, "order|block-1")
+        self.assertNotEqual([a.below(1 << 30) for _ in range(5)], [b.below(1 << 30) for _ in range(5)])
 
 
 class Content(unittest.TestCase):

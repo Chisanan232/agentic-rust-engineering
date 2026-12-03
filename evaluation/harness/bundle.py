@@ -59,6 +59,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 from pathlib import Path, PurePosixPath
 
@@ -76,6 +77,44 @@ DEV_TOKENS = frozenset(
 DEV_CONSTANTS = frozenset({31, 16, 5, 3})
 # Names the standard library or the macro template itself use; not development-specific.
 GENERIC_TOKENS = frozenset({"new", "main", "len", "get", "name", "is_empty"})
+
+
+SEED_RE = re.compile(r"[0-9a-fA-F]{32,}")
+CANARY_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def check_seed(seed: str) -> None:
+    """A bundle seed is at least 32 hex digits (128 bits) with at least 8 distinct digits."""
+    if not SEED_RE.fullmatch(seed) or len(set(seed.lower())) < 8:
+        raise Refused("the bundle seed must be at least 32 hex digits (128 bits) and not repetitive")
+
+
+def read_secret(source: str, what: str, stdin=None) -> str:
+    """The first line of a 0600 regular file, or of standard input when `source` is `-`.
+
+    Secrets are never taken from the command line, where `ps` and shell history would show them."""
+    if source == "-":
+        line = (stdin or sys.stdin).readline()
+    else:
+        path = Path(source)
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_mode & 0o077:
+            raise Refused(f"{what} file must be a regular file readable only by its owner (mode 0600)")
+        line = path.read_text().split("\n", 1)[0]
+    line = line.strip()
+    if not line:
+        raise Refused(f"{what} is empty")
+    return line
+
+
+def committed_order_seeds(repo_root: Path | None = None) -> set[str]:
+    """Hex tokens of 32 or more digits in the pre-registration record, if this checkout has one."""
+    record = (repo_root or REPO_ROOT) / "docs" / "evaluation" / "preregistration-record.md"
+    try:
+        text = record.read_text()
+    except OSError:
+        return set()
+    return {t.lower() for t in re.findall(r"\b[0-9a-fA-F]{32,}\b", text)}
 
 
 class Refused(Exception):
@@ -176,7 +215,7 @@ OFFSETS = [2, 4, 6, 7, 8]
 
 
 def derive_params(seed: str) -> dict:
-    s = Stream(seed, "rename")
+    s = Stream(seed, "bundle|rename")
     prefix = s.pick(PREFIXES)
     roles = ["CORE", "UTIL", "MAC", "GEN", "TAB", "APP"]
     nouns = s.sample(NOUNS, len(roles))
@@ -728,10 +767,14 @@ def leakage(files: dict[str, str]) -> list[str]:
 
 
 def create_bundle(out: str, seed: str, canary: str | None = None, repo_root: Path | None = None,
-                  case_id: str = CASE_ID) -> tuple[str, str]:
+                  case_id: str = CASE_ID, order_seeds: tuple[str, ...] = ()) -> tuple[str, str]:
     p = check_out_dir(out, repo_root)
+    check_seed(seed)
+    # The order seed is committed to the repository; the bundle seed must be a different, private secret.
+    if seed.lower() in {t.lower() for t in order_seeds} | committed_order_seeds(repo_root):
+        raise Refused("the bundle seed equals a committed order seed")
     canary = canary or os.urandom(32).hex()
-    if not re.fullmatch(r"[0-9a-f]{64}", canary):
+    if not CANARY_RE.fullmatch(canary):
         raise Refused("canary must be 64 lowercase hex characters")
     files = build(seed, canary, case_id)
     bad = leakage(files)
@@ -767,12 +810,13 @@ def create_bundle(out: str, seed: str, canary: str | None = None, repo_root: Pat
 # --- command line ---------------------------------------------------------------------
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0], allow_abbrev=False)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    c = sub.add_parser("create")
+    c = sub.add_parser("create", allow_abbrev=False)
     c.add_argument("--out", required=True)
-    c.add_argument("--seed")
-    c.add_argument("--canary")
+    c.add_argument("--seed-file", help="file (mode 0600) or - for stdin; omitted: a random seed that is not kept")
+    c.add_argument("--canary-file", help="file (mode 0600) or - for stdin; omitted: a random canary")
+    c.add_argument("--order-seed", action="append", default=[], help="a committed order seed to refuse (repeatable)")
     c.add_argument("--case-id", default=CASE_ID)
     o = sub.add_parser("order")
     o.add_argument("--seed", required=True)
@@ -786,8 +830,11 @@ def main(argv: list[str] | None = None) -> int:
         return 2 if e.code else 0
     try:
         if a.cmd == "create":
-            seed = a.seed if a.seed is not None else os.urandom(32).hex()
-            bundle, canary_hash = create_bundle(a.out, seed, a.canary, case_id=a.case_id)
+            if a.seed_file == "-" and a.canary_file == "-":
+                raise Refused("only one of the seed and the canary can come from standard input")
+            seed = read_secret(a.seed_file, "seed") if a.seed_file else os.urandom(32).hex()
+            canary = read_secret(a.canary_file, "canary") if a.canary_file else None
+            bundle, canary_hash = create_bundle(a.out, seed, canary, case_id=a.case_id, order_seeds=tuple(a.order_seed))
             print(f"bundle_sha256={bundle}")
             print(f"canary_sha256={canary_hash}")
         elif a.cmd == "manifest":
