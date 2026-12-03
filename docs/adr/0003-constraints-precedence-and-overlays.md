@@ -107,9 +107,12 @@ other vocabularies; adding a code requires updating it there.
   `invariants_ack`. It has no field for tool paths or permissions, because this ADR
   grants none, and it rejects keys such as `accept_empty_test_selection`,
   `skip_final_verification`, `disable_redaction`, `permissions` and `allowed_tools`
-  by closing every object. The reader-side rules (precedence, tighten-only, unknown
-  fields abstain) are in the schema description. The loosening checker
-  `scripts/check_policy.py` and the evaluation cases are planned and not yet built.
+  by closing every object. The reader-side rules (precedence, tighten-only, rejection of
+  unknown pattern ids and undeclared `defaults` keys, abstention only on fields of a
+  later schema version) are in the schema description. The loosening checker
+  `scripts/check_policy.py`, which must reject unknown pattern ids, and the evaluation
+  cases are planned and not yet built; until the checker exists the open pattern-id key
+  set is a known gap.
 
 ## Alternatives considered
 
