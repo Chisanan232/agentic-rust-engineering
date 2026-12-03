@@ -67,6 +67,45 @@ building rows once the row cap is passed, before a directory-diff row is repeate
 `launcher.py print-argv --family claude_code|codex --settings FILE` prints the exact argv for a pinned-settings file and starts nothing.
 `launcher.py run` accepts only stub agents and refuses a real adapter as `NOT_RUN`.
 
+## Gated single real cohort (requires an owner-approved authorization file)
+
+Status: the code exists and is tested only with a test-only stub registration; **no real agent has been run and the Claude Code adapter stays
+`NOT_RUN`**. `real_run.py run` is the one explicit path that can start a real cohort, and it starts one only for an operator-supplied
+authorization file that the owner approved. Nothing real is committed: no authorization, no canary, no marker, no hash of a real file.
+
+What the code fixes (`APPROVED` in `real_run.py`, so an authorization file cannot loosen it): the `claude_code` adapter only (Codex and every other adapter
+are refused), the four-component count (uncached input, cache creation, cache reads, output, over both agents, each call once), a cap of 50,000
+with the stop at 42,500 (exactly 85%, integer arithmetic), a wall cap of 3,600 s, scorer-1 and checklist-2.
+
+The authorization file is a closed JSON object (`are.real-run-authorization/v1`): any missing, unknown or mismatched field refuses the run. It pins
+the model, effort, CLI path and CLI version (the version must equal the first word of `<cli> --version` observed at launch), the frozen ARE commit (must be
+this repository's HEAD with clean tracked files), the bundle hash (recorded, not recomputed here), the scorer and checklist hashes (must equal the files on
+disk and the launcher's pin), the arm, case and task family, and a required `host` object (description, arch, OS name and version, CPU count, memory in GB).
+The digest of the file is passed on the command line, so the content is bound: an edited file is refused. The canary comes from a `0600` file (a path, never a value on an argv).
+The configuration must name `watch_dirs`: without file-access evidence the checklist could only answer `unverifiable` and the single run would be wasted.
+
+Host: the declared `arch` must equal `platform.machine()` or the run is refused, and the observed arch, OS, CPU count and memory are written to
+the result and (as `<arch>-<os>`) into the ledger header's host class, so results of an Apple-silicon host and an Intel host are distinguishable and never pooled.
+
+One shot: after setup and before the first agent exists, the gate creates two markers with `O_EXCL` in an operator-chosen private directory outside the run,
+output and repository paths: one keyed by the authorization's SHA-256 and a global `single-cohort.used`. A marker that exists refuses the launch, whatever the
+authorization; of several concurrent launches exactly one wins and the losers remove only the keyed marker they had just created. The markers stay after a crash.
+Deleting a marker is an owner action and is the only way to run again. A refusal that happens before the markers are written costs nothing.
+
+Environment: the launcher's own environment may not hold credential or billing variables (for example `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`); the run
+uses the existing subscription login in the evaluation home. Each agent's environment is asserted at launch to hold only names on a fixed allowlist.
+
+Stop: the token stop is evaluated on every usage event as it is read (not only on the poll cadence), so no new call is allowed once the aggregate reaches
+42,500; the call in flight may overshoot, and `real-run-result.json` records the final aggregate, the aggregate at the stop decision, `overshoot_tokens =
+max(0, final - 42,500)`, the per-component and per-agent totals, the start and end times, the duration, model, effort and CLI version. It is written
+beside the ledger on success and on abort; it is not a frozen schema and the ledger and transcript schemas are unchanged.
+
+Weekly usage: the before and after percentages are typed in by the operator (`--usage-before` at launch, `record-usage` afterwards) and written to the result with
+a limitations note (rounding by the provider, account-wide scope, no per-agent attribution). The harness never captures them.
+
+Not covered: the seed file is not read by the gate; the bundle hash is trusted, not recomputed; a deliberately hostile agent running as the same user can still tamper
+with files the launcher trusts (see the isolation limits); the stream-based count has not been compared with the provider's billing.
+
 Sources (retrieved 2026-12-03): the Claude Code CLI reference (code.claude.com/docs/en/cli-reference), its headless mode page
 (code.claude.com/docs/en/headless: stream-json, `system/init`, `system/api_retry`, SIGTERM exit status 143) and Agent SDK reference
 (code.claude.com/docs/en/agent-sdk/typescript: usage field names), and the Codex non-interactive mode page
