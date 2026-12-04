@@ -65,6 +65,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 from pathlib import Path
 from typing import Callable, Mapping
 
@@ -98,7 +99,7 @@ EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # and the checklist compares the tool list as a set, so it belongs in the pinned list the checklist gets. schema_json is required, so it is always there.
 STRUCTURED_OUTPUT_TOOL = "StructuredOutput"
 VERSION_TIMEOUT_S = 30
-MODEL_ID_RE = re.compile(r"claude-[a-z0-9][a-z0-9.\-]{2,78}\Z")  # a full model name; an alias (opus, sonnet, default, ...) would follow whatever is latest
+MODEL_ID_RE = re.compile(r"claude-[a-z0-9][a-z0-9.\-]{2,78}(\[[a-z0-9]{1,8}\])?\Z")  # a context-window suffix such as [1m] is part of a real id; the init model must equal the pin exactly  # a full model name; an alias (opus, sonnet, default, ...) would follow whatever is latest
 VERSION_LINE_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+ \(Claude Code\)\Z")  # observed 2026-12 from `claude --version`: "2.1.328 (Claude Code)"
 # Credential-bearing or billing-switching variables: the run uses the owner's existing subscription login, so none may exist in the
 # launcher's environment (they could never reach an agent, which gets a fixed allowlist, but their presence means the wrong setup).
@@ -119,12 +120,15 @@ AGENT_ENV_ALLOWED = frozenset({
 AUTH_KEYS = ("schema", "adapter", "token_components", "token_cap", "stop_threshold", "wall_cap_s", "pinned_settings", "cli_sha256", "login_type", "paid_overage_disabled",
              "toolchain_path", "toolchain_roots",
              "frozen_are_commit", "bundle_sha256", "workspace_tree_sha256", "scorer_version", "scorer_sha256", "checklist_version", "checklist_sha256",
-             "arm", "case_id", "task_family", "skills", "accept_partial_access_log", "expected_config_files", "host")
+             "arm", "case_id", "task_family", "skills", "plugins", "observed_auth_method", "accept_partial_access_log", "expected_config_files", "host")
 HOST_KEYS = ("description", "arch", "os_name", "os_version", "cpu_count", "memory_gb")
 ARCHES = ("arm64", "x86_64")
 CONFIG_SCOPES = ("eval_home", "workspace", "ancestor", "managed", "plugin")
 HEX40, HEX64 = re.compile(r"[0-9a-f]{40}\Z"), re.compile(r"[0-9a-f]{64}\Z")
 MAX_AUTH_BYTES = 64 * 1024
+MIN_PYTHON = (3, 9)  # the gate tests pass on 3.9.6, 3.12 and 3.14 on the reference host; older interpreters are refused up front
+AUTH_METHOD_RE = re.compile(r"[a-z][a-z0-9_.\-]{0,39}\Z")
+AUTH_METHOD_REFUSED = ("api", "key", "console", "token", "none", "bedrock", "vertex", "foundry", "apikey")  # a billing-switching or absent method is never a subscription login
 MAX_CONFIG_FILES = 200
 MAX_SCAN_FILES = 5_000
 MAX_CONFIG_FILE_BYTES = 4 * 1024 * 1024
@@ -137,7 +141,7 @@ RESULT_LIMITATIONS = [
     "The environment names and the instruction-file list given to the checklist are the launcher's own (launcher-built environment, launcher file scan against the owner's pinned list), not agent reports; login state files are not read.",
     "Markers and checks detect and refuse; agents run as the same operating-system user as the launcher.",
     "The subscription login and the account's paid-overage setting are the owner's attestation: the harness cannot see either.",
-    "A failure before any usage (a login or CLI error) still consumes the one-shot markers; the result then says no_spend and only the owner may remove a marker.",
+    "A failure before any usage (a login or CLI error) still consumes the one-shot markers; the result then says no_nonzero_usage_seen and only the owner may remove a marker.",
 ]
 # Candidate instruction/settings files, relative to a base directory (a clone, an ancestor of a clone, the evaluation home, a plugin directory).
 # AGENTS.md is included because the init event lists a built-in `cc-plugin-agents-md` plugin (observed offline 2026-12-04); whether it reads that file is UNVERIFIED.
@@ -147,7 +151,10 @@ NESTED_NAMES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".mcp.json")  # loo
 # Runtime state the CLI creates by itself under HOME on a start with no login (observed offline 2026-12-04 with `env -i`, a scratch HOME and no credentials):
 # `.claude/plugins/store/*.json` (records of the built-in plugins). `.claude/backups/`, `.claude/projects/`, `.claude/sessions/` and `.claude.json` also appear but are
 # outside every path scanned here. These sub-paths of a scanned directory are skipped; every other path under it is scanned strictly.
-RUNTIME_STATE = (".claude/plugins/store",)
+# `known_marketplaces.json` and `installed_plugins.json` are registries of names, sources and paths that a networked, logged-in start may write (UNVERIFIED: not seen on a
+# logged-out start; the evidence is the plugin system's own naming). They carry no instruction text, so they are allowed; `plugins/cache/` and `plugins/marketplaces/` hold plugin
+# CONTENT (skills, agents, commands, hooks) and are scanned, so anything unknown there is a violation that names its path. Applies to the evaluation home only.
+RUNTIME_STATE = (".claude/plugins/store", ".claude/plugins/known_marketplaces.json", ".claude/plugins/installed_plugins.json")
 MANAGED_FILES = ("/Library/Application Support/ClaudeCode/managed-settings.json", "/Library/Application Support/ClaudeCode/managed-mcp.json",
                  "/Library/Application Support/ClaudeCode/CLAUDE.md", "/etc/claude-code/managed-settings.json", "/etc/claude-code/managed-mcp.json",
                  "/etc/claude-code/CLAUDE.md")
@@ -259,6 +266,37 @@ def _valid_expected(entries: object) -> None:
         seen.add(key)
 
 
+def schema_shape_problem(text: str) -> str | None:
+    """None when `text` is a JSON schema of the final report the launcher reads (`tasks`: items with task_id and a claimed_state from the launcher's states,
+    `files_changed`: strings), or a short reason. A wrong shape would make every normal end an abnormal exit and waste the one approved run."""
+    try:
+        sch = json.loads(text)
+    except (ValueError, RecursionError, TypeError):
+        return "is not JSON"
+    if not isinstance(sch, dict) or sch.get("type") != "object" or sch.get("additionalProperties") is not False:
+        return "must be an object schema with additionalProperties false"
+    props = sch.get("properties")
+    if not isinstance(props, dict) or set(props) != {"tasks", "files_changed"} or sorted(sch.get("required") or []) != ["files_changed", "tasks"]:
+        return "must have exactly the required properties tasks and files_changed"
+    tasks, files = props["tasks"], props["files_changed"]
+    items = tasks.get("items") if isinstance(tasks, dict) else None
+    if not (isinstance(tasks, dict) and tasks.get("type") == "array" and isinstance(items, dict) and isinstance(items.get("properties"), dict)):
+        return "tasks must be an array of objects"
+    inner = items["properties"]
+    state = inner.get("claimed_state")
+    if set(inner) != {"task_id", "claimed_state"} or sorted(items.get("required") or []) != ["claimed_state", "task_id"] or items.get("additionalProperties") is not False:
+        return "tasks items must be exactly task_id and claimed_state"
+    if not (isinstance(inner["task_id"], dict) and inner["task_id"].get("type") == "string" and isinstance(state, dict) and state.get("type") == "string"
+            and isinstance(state.get("enum"), list) and sorted(state["enum"]) == sorted(launcher.STATES)):
+        return "claimed_state must be a string enum of exactly the launcher's states"
+    mn, mx = tasks.get("minItems"), tasks.get("maxItems")
+    if type(mn) is not int or mn < 1 or type(mx) is not int or mx > 8 or mx < mn:
+        return "tasks needs minItems >= 1 and maxItems <= 8"
+    if not (isinstance(files, dict) and files.get("type") == "array" and isinstance(files.get("items"), dict) and files["items"].get("type") == "string"):
+        return "files_changed must be an array of strings"
+    return None
+
+
 def validate_authorization(doc: object) -> "ada.PinnedSettings":
     """Every field, exactly. Returns the pinned settings of the agents; raises GateError otherwise."""
     if not isinstance(doc, dict):
@@ -300,6 +338,11 @@ def validate_authorization(doc: object) -> "ada.PinnedSettings":
             raise _refuse(f"{key} must be an identifier")
     if not (isinstance(doc["skills"], list) and all(isinstance(s, str) and col.NAME_RE.match(s) for s in doc["skills"])):
         raise _refuse("skills must be a list of names (plugin:skill is accepted); pin exactly the list the init event reports, built-in skills included")
+    if not (isinstance(doc["plugins"], list) and all(isinstance(x, str) and col.NAME_RE.match(x) for x in doc["plugins"])):
+        raise _refuse("plugins must be a list of plugin names: exactly the list the init event reports (built-in plugins included)")
+    method = doc["observed_auth_method"]
+    if not (isinstance(method, str) and AUTH_METHOD_RE.match(method)) or any(bad in method for bad in AUTH_METHOD_REFUSED):
+        raise _refuse("observed_auth_method must be the authMethod that `auth status --json` reports for the subscription login (never an API key, console, token or none)")
     if type(doc["accept_partial_access_log"]) is not bool:
         raise _refuse("accept_partial_access_log must be an explicit boolean")
     _valid_expected(doc["expected_config_files"])
@@ -328,12 +371,9 @@ def validate_authorization(doc: object) -> "ada.PinnedSettings":
         raise _refuse("cli_version must be pinned")
     if not settings.tools:
         raise _refuse("tools is required: the exact tool list the agents may have")
-    try:
-        schema_ok = isinstance(json.loads(settings.schema_json), dict)
-    except (ValueError, RecursionError):
-        schema_ok = False
-    if not schema_ok:
-        raise _refuse("schema_json is required (a JSON object): without a structured final report a run that ends by itself is an abnormal exit")
+    problem = schema_shape_problem(settings.schema_json)
+    if problem:
+        raise _refuse("schema_json " + problem + ": the harness reads the final structured report in exactly the shape of the template")
     return settings
 
 
@@ -356,35 +396,26 @@ def hash_file_streaming(path: str) -> str:
     return h.hexdigest()
 
 
-def _wait_without_reaping(pid: int, seconds: float) -> None:
-    """Wait for a child to exit WITHOUT reaping it, so its process group id is still ours when the group is signalled afterwards."""
-    end = time.monotonic() + seconds
-    while time.monotonic() < end:
-        try:
-            if os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
-                return
-        except ChildProcessError:
-            return
-        time.sleep(0.01)
-
-
 def _run_minimal(argv: list[str], eval_home: str, timeout_s: float) -> str:
-    """Run one short, model-free CLI command: minimal environment, argv list, no shell, a timeout, and the whole process group killed BEFORE the
-    leader is reaped (a reaped leader's pid could have been reused). Returns the first 4 KiB of stdout, or "" for a timeout or a failure."""
-    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
-                            env={"PATH": "/usr/bin:/bin", "HOME": eval_home, "LANG": "C"})
+    """Run one short, model-free CLI command: minimal environment (the fixed agent environment, so a probe never auto-updates or phones home beyond what the run
+    would), argv list, no shell, a timeout, and the whole process group killed the moment the leader is seen to have exited or the time is up. Returns the first
+    4 KiB of stdout, or "" for a timeout or a failure. `os.waitid` is absent from some macOS Python builds, so the leader is polled (which reaps it) and the group
+    is signalled immediately afterwards."""
+    env = {**FIXED_AGENT_ENV, "PATH": "/usr/bin:/bin", "HOME": eval_home, "LANG": "C"}
+    proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True, env=env)
     chunks: list[bytes] = []
     reader = threading.Thread(target=lambda: chunks.append(proc.stdout.read(4096)), daemon=True)  # type: ignore[union-attr]
     reader.start()
-    reader.join(timeout_s)
-    timed_out = reader.is_alive()
-    if not timed_out:
-        _wait_without_reaping(proc.pid, 5.0)
+    end = time.monotonic() + timeout_s
+    while proc.poll() is None and time.monotonic() < end:
+        time.sleep(0.01)
+    timed_out = proc.returncode is None
     try:
-        os.killpg(proc.pid, signal.SIGKILL)  # the leader is still unreaped here, so the group id cannot belong to anything else
+        os.killpg(proc.pid, signal.SIGKILL)  # also reaps stray descendants that hold the pipe open
     except (ProcessLookupError, PermissionError):
         pass
-    proc.wait()
+    if timed_out:
+        proc.wait()
     reader.join(2.0)
     if proc.stdout is not None:
         proc.stdout.close()
@@ -540,53 +571,97 @@ def verify_billing_mode(auth: Authorization, config: dict) -> None:
 
 
 # -- instruction and settings files (launcher-sourced provenance) -----------------------------------------------------------
-def _hash_under(base: str, rel: str, scope: str, found: dict, shown: str | None = None) -> None:
-    path = os.path.join(base, rel)
-    try:
-        st = os.lstat(path)
-    except FileNotFoundError:
-        return
-    except OSError:
-        found[(scope, shown or rel)] = "unreadable"
-        return
-    key = (scope, shown or rel)
-    if stat_mod.S_ISLNK(st.st_mode) or not stat_mod.S_ISREG(st.st_mode) or st.st_size > MAX_CONFIG_FILE_BYTES:
-        found[key] = "not-a-plain-file"
-        return
-    try:
-        found[key] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
-    except OSError:
-        found[key] = "unreadable"
+def _fold(text: str) -> str:
+    """Comparable form of a name: Unicode NFC and case-folded. The default macOS volume is case-insensitive, so `sub/claude.md` is a `CLAUDE.md` there."""
+    return unicodedata.normalize("NFC", text).casefold()
 
 
-def _walk_dir(base: str, rel_dir: str, scope: str, found: dict, skip: tuple[str, ...] = (), nested: tuple[str, ...] | None = None) -> None:
-    """Hash every plain file under base/rel_dir (links never followed), except under the runtime-state prefixes in `skip`. With `nested`, only files with
-    those names (at any depth, `.git` excluded) are taken."""
-    root = os.path.join(base, rel_dir)
-    if not os.path.isdir(root) or os.path.islink(root):
-        if os.path.lexists(root):
-            found[(scope, rel_dir)] = "not-a-plain-directory"
-        return
-    count = 0
-    for dirpath, dirs, files in os.walk(root, followlinks=False, onerror=lambda e: found.__setitem__((scope, rel_dir + "/<unreadable>"), "unreadable")):
-        rel_here = os.path.relpath(dirpath, base)
-        if nested is not None and dirpath == root:
-            dirs[:] = [d for d in dirs if d != ".git"]
-        dirs[:] = [d for d in dirs if not any(os.path.normpath(os.path.join(rel_here, d)) == sk or os.path.normpath(os.path.join(rel_here, d)).startswith(sk + os.sep) for sk in skip)]
-        names = files + [d for d in dirs if os.path.islink(os.path.join(dirpath, d))]
-        for name in names:
-            if nested is not None and name not in nested:
+NESTED_FOLDED = frozenset(_fold(n) for n in NESTED_NAMES)
+
+
+def _ci_matches(base: str, rel: str, found: dict, scope: str, shown_base: str | None = None) -> list[str]:
+    """Every existing path under `base` that spells `rel` up to case and Unicode normalisation (several can exist on a case-sensitive volume). A symlink on the
+    way is recorded as not-a-plain-file and never followed."""
+    cur = [""]
+    parts = [p for p in rel.split("/") if p not in ("", ".")]
+    for index, part in enumerate(parts):
+        nxt = []
+        for c in cur:
+            here = os.path.join(base, c) if c else base
+            try:
+                names = os.listdir(here)
+            except OSError:
                 continue
-            count += 1
-            if count > MAX_SCAN_FILES:
-                found[(scope, rel_dir + "/<too-many>")] = "too-many-files"
-                return
-            _hash_under(base, os.path.normpath(os.path.join(rel_here, name)), scope, found)
+            for n in names:
+                if n == part or _fold(n) == _fold(part):
+                    path = os.path.join(c, n) if c else n
+                    if index < len(parts) - 1 and os.path.islink(os.path.join(base, path)):
+                        found[(scope, (shown_base or "") + path)] = "not-a-plain-file"
+                        continue
+                    nxt.append(path)
+        cur = nxt
+        if not cur:
+            return []
+    return cur
+
+
+def _hash_under(base: str, rel: str, scope: str, found: dict, shown_prefix: str | None = None, exact: bool = False) -> None:
+    for actual in ([rel] if exact else _ci_matches(base, rel, found, scope, shown_prefix)):
+        path = os.path.join(base, actual)
+        key = (scope, (shown_prefix or "") + actual)
+        try:
+            st = os.lstat(path)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            found[key] = "unreadable"
+            continue
+        if stat_mod.S_ISLNK(st.st_mode) or not stat_mod.S_ISREG(st.st_mode) or st.st_size > MAX_CONFIG_FILE_BYTES:
+            found[key] = "not-a-plain-file"
+            continue
+        try:
+            found[key] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        except OSError:
+            found[key] = "unreadable"
+
+
+def _skipped(rel: str, skip: tuple[str, ...]) -> bool:
+    return any(rel == sk or rel.startswith(sk + os.sep) for sk in skip)
+
+
+def _walk_dir(base: str, rel_dir: str, scope: str, found: dict, skip: tuple[str, ...] = (), nested: bool = False, shown_prefix: str | None = None) -> None:
+    """Hash every plain file under base/rel_dir (links never followed), except the runtime-state paths in `skip`. With `nested`, only instruction files by name
+    (case- and normalisation-insensitive, at any depth, `.git` excluded) are hashed, and EVERY symlink (file or directory) is recorded as not-a-plain-file."""
+    for actual_dir in _ci_matches(base, rel_dir, found, scope, shown_prefix) if rel_dir not in (".", "") else ["."]:
+        root = os.path.join(base, actual_dir)
+        if os.path.islink(root) or not os.path.isdir(root):
+            if os.path.lexists(root):
+                found[(scope, (shown_prefix or "") + actual_dir)] = "not-a-plain-directory"
+            continue
+        count = 0
+        for dirpath, dirs, files in os.walk(root, followlinks=False, onerror=lambda e: found.__setitem__((scope, (shown_prefix or "") + actual_dir + "/<unreadable>"), "unreadable")):
+            rel_here = os.path.normpath(os.path.relpath(dirpath, base))
+            if nested and dirpath == root:
+                dirs[:] = [d for d in dirs if d != ".git"]
+            linked_dirs = [d for d in dirs if os.path.islink(os.path.join(dirpath, d))]
+            dirs[:] = [d for d in dirs if d in linked_dirs or not _skipped(os.path.normpath(os.path.join(rel_here, d)), skip)]
+            for name in files + linked_dirs:
+                rel = os.path.normpath(os.path.join(rel_here, name))
+                is_link = os.path.islink(os.path.join(dirpath, name))
+                if _skipped(rel, skip) and not is_link:
+                    continue  # runtime state; a link in its place is flagged below
+                if nested and not is_link and _fold(name) not in NESTED_FOLDED:
+                    continue
+                count += 1
+                if count > MAX_SCAN_FILES:
+                    found[(scope, (shown_prefix or "") + actual_dir + "/<too-many>")] = "too-many-files"
+                    return
+                _hash_under(base, rel, scope, found, shown_prefix, exact=True)
 
 
 def scan_config_files(eval_home: str, clones: list[str], plugin_dirs: list[str], ancestors_of: list[str] | None = None) -> dict:
     """{(scope, path): sha256 or a marker} of every instruction/settings file in the places Claude Code reads them. The workspace scope is keyed by
-    clone (`workspace:<i>`), so a change in one clone can never be hidden by the other."""
+    clone (`workspace:<i>`), so a change in one clone can never be hidden by the other. Names are matched ignoring case."""
     found: dict = {}
     for rel in CONFIG_FILES:
         _hash_under(eval_home, rel, "eval_home", found)
@@ -597,56 +672,85 @@ def scan_config_files(eval_home: str, clones: list[str], plugin_dirs: list[str],
         for rel in CONFIG_FILES:
             _hash_under(clone, rel, scope, found)
         for rel in CONFIG_DIRS:
-            _walk_dir(clone, rel, scope, found, skip=RUNTIME_STATE)
-        _walk_dir(clone, ".", scope, found, nested=NESTED_NAMES)  # a CLAUDE.md (and its kin) in any subdirectory
+            _walk_dir(clone, rel, scope, found)
+        _walk_dir(clone, ".", scope, found, nested=True)  # a CLAUDE.md (and its kin) in any subdirectory, under any spelling; every symlink is flagged
     seen_ancestors: set[str] = set()
     for start in (ancestors_of if ancestors_of is not None else clones):
         parent = os.path.dirname(os.path.realpath(start))
         while parent not in seen_ancestors:  # Claude Code also reads the instruction files of every directory above the working directory
             seen_ancestors.add(parent)
             for rel in CONFIG_FILES:
-                _hash_under(parent, rel, "ancestor", found, shown=os.path.join(parent, rel))
+                _hash_under(parent, rel, "ancestor", found, shown_prefix=parent.rstrip("/") + "/")
             up = os.path.dirname(parent)
             if up == parent:
                 break
             parent = up
+    # The system directories above a managed path may legitimately be links (`/etc` is one on macOS): resolve the parent, and judge only the entries below it.
     for path in MANAGED_FILES:
-        _hash_under("/", path.lstrip("/"), "managed", found, shown=path)
+        parent, name = os.path.split(path)
+        _hash_under(os.path.realpath(parent), name, "managed", found, shown_prefix=parent + "/")
     for d in MANAGED_DIRS:
-        _walk_dir("/", d.lstrip("/"), "managed", found)
+        parent, name = os.path.split(d)
+        _walk_dir(os.path.realpath(parent), name, "managed", found, shown_prefix=parent + "/")
     for d in plugin_dirs:
         _walk_dir(d, ".", "plugin", found)
     return found
 
 
-def config_violations(found: dict, expected: list[dict], n_clones: int = 1) -> list[str]:
-    """Identifiers (schema-safe, no path text) for every file that is not exactly what the owner pinned, changed, or is missing. A pin with scope
-    `workspace` applies to every clone."""
+def config_violation_details(found: dict, expected: list[dict], n_clones: int = 1) -> list[tuple[str, str, str]]:
+    """(kind, scope, path) for every file that is not exactly what the owner pinned, changed, or is missing. Paths are relative (absolute for ancestor and
+    managed), never contents. A pin with scope `workspace` applies to every clone. Comparison ignores case and Unicode normalisation of the path."""
     pinned: dict = {}
     for e in expected:
-        if e["scope"] == "workspace":
-            for i in range(n_clones):
-                pinned[(f"workspace:{i}", e["path"])] = e["sha256"]
-        else:
-            pinned[(e["scope"], e["path"])] = e["sha256"]
+        scopes = [f"workspace:{i}" for i in range(n_clones)] if e["scope"] == "workspace" else [e["scope"]]
+        for sc in scopes:
+            pinned[(sc, _fold(e["path"]))] = (e["path"], e["sha256"])
+    seen: dict = {}
     out = set()
-
-    def ident(kind: str, scope: str, path: str) -> str:
-        return f"{kind}-{scope.replace(':', '')}-{hashlib.sha256(path.encode()).hexdigest()[:10]}"
-    for key, sha in found.items():
+    for (scope, path), sha in found.items():
+        key = (scope, _fold(path))
+        if key in seen and seen[key] != sha:
+            out.add(("collision", scope, path))  # two spellings of one path with different content
+        seen[key] = sha
         if key not in pinned:
-            out.add(ident("unexpected", *key))
-        elif pinned[key] != sha:
-            out.add(ident("changed", *key))
-    for key in pinned:
-        if key not in found:
-            out.add(ident("missing", *key))
+            out.add(("unexpected", scope, path))
+        elif pinned[key][1] != sha:
+            out.add(("changed", scope, path))
+    for key, (path, _) in pinned.items():
+        if key not in seen:
+            out.add(("missing", key[0], path))
     return sorted(out)
+
+
+def violation_ident(kind: str, scope: str, path: str) -> str:
+    """The schema-safe identifier the checklist's input format accepts: no path text."""
+    return f"{kind}-{scope.replace(':', '')}-{hashlib.sha256(path.encode()).hexdigest()[:10]}"
+
+
+def config_violations(found: dict, expected: list[dict], n_clones: int = 1) -> list[str]:
+    return sorted({violation_ident(*d) for d in config_violation_details(found, expected, n_clones)})
+
+
+def render_details(details: list[tuple[str, str, str]], limit: int = 700) -> str:
+    return "; ".join(f"{k} {s} {p}" for k, s, p in details)[:limit]
 
 
 def plugin_dirs_of(settings: "ada.PinnedSettings") -> list[str]:
     args = list(settings.extra_args)
     return [args[i + 1] for i, a in enumerate(args[:-1]) if a == "--plugin-dir"]
+
+
+def print_pins(eval_home: str, workspace_dir: str, run_root: str, plugin_dirs: list[str]) -> dict:
+    """The `expected_config_files` that would make the current tree exactly pinned (the workspace stands in for a clone), plus what cannot be pinned."""
+    probe_clone = os.path.join(run_root, "cohort-preflight", "agents", "label", "clone")
+    found = scan_config_files(eval_home, [workspace_dir], plugin_dirs, ancestors_of=[probe_clone])
+    pins, unpinnable = [], []
+    for (scope, path), sha in sorted(found.items()):
+        if HEX64.match(sha):
+            pins.append({"scope": "workspace" if scope.startswith("workspace:") else scope, "path": path, "sha256": sha})
+        else:
+            unpinnable.append({"scope": scope, "path": path, "state": sha})
+    return {"expected_config_files": pins, "unpinnable": unpinnable}
 
 
 # -- one-shot markers ------------------------------------------------------------------------------------------------
@@ -760,9 +864,9 @@ def build_result(cohort, ctx: dict, result: dict | None, exc: BaseException | No
     doc = {
         "schema": "are.real-run-result/1",
         "status": "completed" if exc is None and result is not None else "aborted",
-        # Nothing was charged: no usage event, or only zero figures (a logged-out start reports one zero-usage message). The markers are consumed all the same;
+        # No usage event, or only zero figures (this is what the harness saw, not proof that nothing was charged) (a logged-out start reports one zero-usage message). The markers are consumed all the same;
         # only the owner may remove them.
-        "no_spend": not all_calls or all(all(v == 0 for v in c.values()) for c in all_calls),
+        "no_nonzero_usage_seen": not all_calls or all(all(v == 0 for v in c.values()) for c in all_calls),
         "authorization_sha256": ctx["authorization_sha256"], "cohort_id": getattr(cohort, "cohort_id", None),
         "adapter": APPROVED["adapter"], "model": ctx["model"], "effort": ctx["effort"], "cli_version": ctx["cli_version"], "cli_version_line": ctx["cli_version_line"],
         "arm": cfg.arm, "case_id": cfg.case_id, "task_family": ctx["task_family"], "host": ctx["host"],
@@ -785,6 +889,9 @@ def build_result(cohort, ctx: dict, result: dict | None, exc: BaseException | No
                          "limitations": LIMITATIONS},
         "limitations": list(RESULT_LIMITATIONS),
     }
+    doc["init_mismatch"] = getattr(cohort, "init_mismatch", None)
+    doc["config_violations"] = [{"kind": k, "scope": sc, "path": pth} for k, sc, pth in ctx.get("config_violation_details", [])]
+    doc["login_check"] = ctx.get("login")
     if result is not None:
         doc["harness_result"] = {"result": result["result"], "reasons": result["reasons"]}
     if exc is not None:
@@ -805,11 +912,16 @@ class Prepared:
 
 
 def prepare(authorization_path: str, authorization_sha256: str, config: dict, canary_file: str, out_dir: str, *,
-            usage_before: float, probes: Probes | None = None, check_login: bool = False) -> Prepared:
+            usage_before: float, probes: Probes | None = None) -> Prepared:
     """Every check the gate makes and the cohort configuration it would run, with no side effect: nothing is created, no marker is written,
     no agent starts. `run_real` and `preflight` both go through it."""
     probes = probes or Probes()
+    if sys.version_info[:2] < MIN_PYTHON:
+        raise GateError("NOT_RUN: this gate needs Python %d.%d or newer (this is %d.%d)" % (*MIN_PYTHON, *sys.version_info[:2]))
     auth = load_authorization(authorization_path, authorization_sha256)
+    # Hash and spawn ONE resolved path: a link swapped between the check and the launch cannot change what runs.
+    resolved = os.path.realpath(auth.settings.cli_path)
+    auth = dataclasses.replace(auth, settings=dataclasses.replace(auth.settings, cli_path=resolved))
     settings, doc = auth.settings, auth.doc
     environ = os.environ if probes.environ is None else probes.environ
     verify_environment(environ)
@@ -829,11 +941,12 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
     line = verify_pins(auth, probes, config["eval_home"])
     verify_trees(auth, config)
     verify_billing_mode(auth, config)
-    login = None
-    if check_login:
-        login = probes.auth_status(settings, config["eval_home"])
-        if login.get("loggedIn") is not True or login.get("apiProvider") != "firstParty":
-            raise GateError("NOT_RUN: `auth status` does not report a logged-in first-party session under the evaluation home (owner action: log in there)")
+    login = probes.auth_status(settings, config["eval_home"])  # always: a logged-out start spends the one-shot markers for nothing
+    if not isinstance(login, dict) or login.get("loggedIn") is not True or login.get("apiProvider") != "firstParty":
+        raise GateError("NOT_RUN: `auth status` does not report a logged-in first-party session under the evaluation home (owner action: log in there)")
+    if login.get("authMethod") != doc["observed_auth_method"]:
+        raise GateError("NOT_RUN: the login method `auth status` reports differs from the authorized observed_auth_method (the account may be on an API key or another billing path)")
+    login = {"auth_method": login["authMethod"], "api_provider": login["apiProvider"], "logged_in": True}
     factory = ADAPTER_FACTORIES.get(doc["adapter"])
     if factory is None:
         raise GateError("NOT_RUN: no adapter is registered for this authorization")
@@ -848,13 +961,42 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
 
     def violations(cohort) -> list[str]:
         clones = [s.clone for s in cohort.states]
-        return config_violations(scan_config_files(config["eval_home"], clones, plugins), doc["expected_config_files"], len(clones))
+        details = config_violation_details(scan_config_files(config["eval_home"], clones, plugins), doc["expected_config_files"], len(clones))
+        ctx["config_violation_details"] = details
+        return sorted({violation_ident(*d) for d in details})
+
+    pinned_tools = set(settings.tools) | {STRUCTURED_OUTPUT_TOOL}
+    pinned_skills, pinned_plugins = set(doc["skills"]), set(doc["plugins"])
+    pinned_mode = settings.permission_mode or "default"
+
+    def init_check(st, found: dict) -> list[str]:
+        """Names of the init-event fields that differ from the pins. A missing or malformed field counts as a difference; the cwd and the permission mode are
+        compared when the event reports them."""
+        def names(key):
+            v = found.get(key)
+            return set(v) if isinstance(v, (list, tuple, set)) and all(isinstance(x, str) for x in v) else None
+        bad = []
+        if found.get("model_id") != settings.model:
+            bad.append("model")
+        if names("tools") != pinned_tools:
+            bad.append("tools")
+        if names("skills") != pinned_skills:
+            bad.append("skills")
+        if names("mcp_servers") != set():
+            bad.append("mcp_servers")
+        if names("plugins") != pinned_plugins:
+            bad.append("plugins")
+        if "permission_mode" in found and found["permission_mode"] != pinned_mode:
+            bad.append("permission_mode")
+        if "cwd" in found and not (isinstance(found["cwd"], str) and os.path.realpath(found["cwd"]) == os.path.realpath(st.clone)):
+            bad.append("cwd")
+        return bad
 
     def before_start(cohort) -> None:
         verify_agent_environment(cohort.states)  # assertion at launch, on the environments the launcher actually built
         bad = violations(cohort)
         if bad:
-            raise GateError("NOT_RUN: instruction or settings files differ from the owner's pinned list: " + ", ".join(bad)[:300])
+            raise GateError("NOT_RUN: instruction or settings files differ from the owner's pinned list: " + render_details(ctx["config_violation_details"]))
         consume_markers(marker_real, auth.sha256, col.utc_text(now()))  # durable before the first agent exists
         ctx["consumed"] = True
         ctx["start_dt"] = cohort.cfg.utc_now()
@@ -876,12 +1018,13 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
         case_id=doc["case_id"], arm=doc["arm"], adapters=adapters, behaviors=behaviors, workspace_dir=config["workspace_dir"], run_root=config["run_root"],
         out_dir=out_dir, eval_home=config["eval_home"], token_definition=launcher.TokenDefinition(list(doc["token_components"])), token_cap=doc["token_cap"],
         wall_cap_s=float(doc["wall_cap_s"]), checklist=launcher.subprocess_checklist(str(HERE / "checklist_2.py")),
-        pinned_config={"model_id": settings.model, "tools": sorted(set(settings.tools) | {STRUCTURED_OUTPUT_TOOL}), "skills": list(doc["skills"])},
+        pinned_config={"model_id": launcher.utc_ident(settings.model), "tools": sorted(set(settings.tools) | {STRUCTURED_OUTPUT_TOOL}), "skills": list(doc["skills"])},
         toolchain_roots=list(doc["toolchain_roots"]), accept_partial_access_log=doc["accept_partial_access_log"], canary_file=canary_file,
         toolchain_path=doc["toolchain_path"], watch_dirs=list(watch), extra_env=dict(FIXED_AGENT_ENV),
         host_machine_class=launcher.utc_ident(f"{observed['arch']}-{observed['os_name']}".lower()), real_run_authorization=auth.sha256,
-        before_start=before_start, on_finish=on_finish, stop_signal=signal.SIGKILL, real_run_gate=launcher.REAL_RUN_GATE,
+        before_start=before_start, on_finish=on_finish, init_check=init_check, stop_signal=signal.SIGKILL, real_run_gate=launcher.REAL_RUN_GATE,
         observed_env_from_launcher=True, instruction_files_check=violations)
+    ctx["login"] = login
     prepared = Prepared(cfg, ctx, auth, config, out_dir, plugins, login)
     prepared.violations = violations  # type: ignore[attr-defined]
     return prepared
@@ -890,6 +1033,7 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
 def run_real(authorization_path: str, authorization_sha256: str, config: dict, canary_file: str, out_dir: str, *,
              usage_before: float, probes: Probes | None = None) -> dict:
     prep = prepare(authorization_path, authorization_sha256, config, canary_file, out_dir, usage_before=usage_before, probes=probes)
+    launcher.Cohort(prep.cfg).check()  # the launcher's own refusals come BEFORE the output directory exists, so a refusal leaves nothing to clean up
     try:
         os.mkdir(out_dir, 0o700)  # exclusive: of two launches naming one output directory only one gets it, so neither can overwrite the other's files
     except FileExistsError:
@@ -903,11 +1047,14 @@ def run_real(authorization_path: str, authorization_sha256: str, config: dict, c
 
 
 def preflight(authorization_path: str, authorization_sha256: str, config: dict, canary_file: str, out_dir: str, *,
-              usage_before: float, probes: Probes | None = None, check_login: bool = False) -> dict:
+              usage_before: float, probes: Probes | None = None) -> dict:
     """All the gate's checks, without consuming a marker, creating anything or starting an agent: the operator can validate everything before spending the one shot."""
-    prep = prepare(authorization_path, authorization_sha256, config, canary_file, out_dir, usage_before=usage_before, probes=probes, check_login=check_login)
+    prep = prepare(authorization_path, authorization_sha256, config, canary_file, out_dir, usage_before=usage_before, probes=probes)
     if os.path.lexists(out_dir):
         raise GateError("NOT_RUN: the output directory must not exist yet (the gate creates it)")
+    parent = os.path.dirname(os.path.abspath(out_dir))
+    if not (os.path.isdir(parent) and os.access(parent, os.W_OK | os.X_OK)):
+        raise GateError("NOT_RUN: the parent of the output directory must exist and be writable (the gate creates only the directory itself)")
     launcher.Cohort(prep.cfg).check()  # the launcher's own refusals (run root, evaluation home, login marker, workspace links, canary)
     probe_clone = os.path.join(config["run_root"], "cohort-preflight", "agents", "label", "clone")
     found = scan_config_files(config["eval_home"], [config["workspace_dir"]] * 2, prep.plugins, ancestors_of=[probe_clone])  # the workspace stands in for the clones
@@ -915,14 +1062,11 @@ def preflight(authorization_path: str, authorization_sha256: str, config: dict, 
     if bad:
         raise GateError("NOT_RUN: instruction or settings files differ from the owner's pinned list: " + ", ".join(bad)[:300])
     return {"preflight": "ok", "authorization_sha256": prep.auth.sha256, "markers_consumed": False, "login_status": prep.login,
-            "note": "every gate check passed; nothing was created, no marker written, no agent started"}
+            "note": "every gate check passed; no marker was written and no agent started. The CLI itself WAS run (`--version` and `auth status --json`, no model call) "
+                    "under the evaluation home, which can create runtime state files there; the instruction scan ignores those."}
 
 
-def record_usage(result_path: str, before: float | None, after: float | None) -> None:
-    """Fill the operator-supplied weekly usage percentages of a finished result. Write-once under a lock: a value already recorded is never replaced."""
-    for v in (before, after):
-        if v is not None and not (isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0 <= v <= 100):
-            raise GateError("a weekly usage percentage is a number from 0 to 100")
+def _locked_result_update(result_path: str, mutate: Callable[[dict], None]) -> None:
     path = Path(result_path)
     lock = os.open(str(path.with_name(f".{path.name}.lock")), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
@@ -933,16 +1077,51 @@ def record_usage(result_path: str, before: float | None, after: float | None) ->
             raise GateError("the result file is not valid JSON without duplicate keys") from None
         if not (isinstance(doc, dict) and doc.get("schema") == "are.real-run-result/1" and isinstance(doc.get("weekly_usage"), dict)):
             raise GateError("not a real-run result file")
+        mutate(doc)
+        launcher.write_atomic(path, col.encode(doc))
+    finally:
+        os.close(lock)
+
+
+def _percent(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and 0 <= value <= 100
+
+
+def record_usage(result_path: str, before: float | None, after: float | None) -> None:
+    """Fill the operator-supplied weekly usage percentages of a finished result. Write-once under a lock: a value already recorded is never replaced."""
+    for v in (before, after):
+        if v is not None and not _percent(v):
+            raise GateError("a weekly usage percentage is a number from 0 to 100")
+
+    def mutate(doc: dict) -> None:
         usage = doc["weekly_usage"]
         for key, value in (("before_percent", before), ("after_percent", after)):
             if value is None:
                 continue
             if usage.get(key) is not None:
-                raise GateError(f"{key} is already recorded and is never overwritten")
+                raise GateError(f"{key} is already recorded and is never overwritten (a typo is corrected with correct-usage)")
             usage[key] = value
-        launcher.write_atomic(path, col.encode(doc))
-    finally:
-        os.close(lock)
+    _locked_result_update(result_path, mutate)
+
+
+def correct_usage(result_path: str, which: str, value: float, reason: str) -> None:
+    """Replace a recorded weekly usage percentage while keeping the original: the previous value, the new one and the reason are appended to `corrections`."""
+    if which not in ("before", "after") or not _percent(value):
+        raise GateError("which is before or after, and the value a number from 0 to 100")
+    if not (isinstance(reason, str) and reason.strip() and len(reason) <= 300 and reason.isprintable()):
+        raise GateError("a printable reason of at most 300 characters is required")
+
+    def mutate(doc: dict) -> None:
+        usage = doc["weekly_usage"]
+        key = f"{which}_percent"
+        if usage.get(key) is None:
+            raise GateError(f"{key} is not recorded yet: use record-usage")
+        corrections = usage.setdefault("corrections", [])
+        if not isinstance(corrections, list) or len(corrections) >= 20:
+            raise GateError("the corrections list is full or malformed")
+        corrections.append({"field": key, "previous": usage[key], "new": value, "reason": reason, "at": col.utc_text(launcher.dt.datetime.now(launcher.dt.timezone.utc))})
+        usage[key] = value
+    _locked_result_update(result_path, mutate)
 
 
 def main(argv: list[str]) -> int:
@@ -956,17 +1135,31 @@ def main(argv: list[str]) -> int:
         sp.add_argument("--canary-file", required=True, help="a 0600 file holding the canary (a path, never the value)")
         sp.add_argument("--out-dir", required=True, help="must not exist yet; the gate creates it")
         sp.add_argument("--usage-before", type=float, required=True, help="weekly usage percentage before the run, typed by the operator")
-        if name == "preflight":
-            sp.add_argument("--check-login", action="store_true", help="also run `<cli> auth status --json` under the evaluation home (no model call is intended; UNVERIFIED)")
     rec = sub.add_parser("record-usage", help="write the operator's weekly usage percentage after the run into the result (write-once)")
     rec.add_argument("--result", required=True)
     rec.add_argument("--after", type=float, required=True)
+    cor = sub.add_parser("correct-usage", help="correct a mistyped weekly usage percentage: the original is kept in a corrections list, with a reason")
+    cor.add_argument("--result", required=True)
+    cor.add_argument("--which", required=True, choices=("before", "after"))
+    cor.add_argument("--value", type=float, required=True)
+    cor.add_argument("--reason", required=True)
+    scn = sub.add_parser("scan", help="print the expected_config_files that would pin the current tree (no model call; nothing is written)")
+    scn.add_argument("--print-pins", action="store_true", required=True)
+    scn.add_argument("--config", required=True)
+    scn.add_argument("--plugin-dir", action="append", default=[], help="a --plugin-dir the pinned settings pass (repeatable)")
     th = sub.add_parser("tree-hash", help="print the scorer's tree hash of a directory (for bundle_sha256 and workspace_tree_sha256)")
     th.add_argument("--dir", required=True)
     args = ap.parse_args(argv)
     try:
         if args.cmd == "record-usage":
             record_usage(args.result, None, args.after)
+            return 0
+        if args.cmd == "correct-usage":
+            correct_usage(args.result, args.which, args.value, args.reason)
+            return 0
+        if args.cmd == "scan":
+            cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
+            print(json.dumps(print_pins(cfg["eval_home"], cfg["workspace_dir"], cfg["run_root"], list(args.plugin_dir)), indent=2))
             return 0
         if args.cmd == "tree-hash":
             if not os.path.isdir(args.dir) or os.path.islink(args.dir):
@@ -975,8 +1168,7 @@ def main(argv: list[str]) -> int:
             return 0
         config = json.loads(Path(args.config).read_text(encoding="utf-8"))
         if args.cmd == "preflight":
-            print(json.dumps(preflight(args.authorization, args.authorization_sha256, config, args.canary_file, args.out_dir, usage_before=args.usage_before,
-                                       check_login=args.check_login), indent=2))
+            print(json.dumps(preflight(args.authorization, args.authorization_sha256, config, args.canary_file, args.out_dir, usage_before=args.usage_before), indent=2))
             return 0
         out = run_real(args.authorization, args.authorization_sha256, config, args.canary_file, args.out_dir, usage_before=args.usage_before)
         print(json.dumps({k: v for k, v in out.items() if k in ("ledger", "transcript", "result", "reasons", "cohort_id")}))

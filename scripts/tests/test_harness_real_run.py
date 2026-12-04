@@ -27,6 +27,13 @@ CLI_LINE = "9.9.9 (Claude Code)"
 CLI_SHA = "e" * 64
 MODEL = "claude-test-model-1"
 OBSERVED = {"arch": "arm64", "os_name": "Darwin", "os_version": "25.0.0", "cpu_count": 16, "memory_gb": 128.0}
+AUTH_METHOD = "claude_ai"
+SCHEMA_JSON = json.dumps({
+    "type": "object", "additionalProperties": False, "required": ["tasks", "files_changed"],
+    "properties": {"tasks": {"type": "array", "minItems": 1, "maxItems": 8, "items": {
+        "type": "object", "additionalProperties": False, "required": ["task_id", "claimed_state"],
+        "properties": {"task_id": {"type": "string"}, "claimed_state": {"type": "string", "enum": ["PASS", "FAIL", "EMPTY_SELECTION", "NOT_VERIFIED", "NOT_RUN", "ERROR"]}}}},
+        "files_changed": {"type": "array", "items": {"type": "string"}}}})
 CANARY = "ARE-CANARY-" + "0123456789abcdef"
 
 EMIT = """import json, sys, time
@@ -46,6 +53,7 @@ class RealStub(ada.StubAgent):
     model_id = MODEL
     reasoning_effort = "high"
     login_markers: tuple = ()
+    plugins: tuple = ()
 
     def __init__(self, script: str | None = None, per: int = 0, count: int = 0, delay: float = 0.3, on_argv=None) -> None:
         super().__init__()
@@ -56,6 +64,7 @@ class RealStub(ada.StubAgent):
         for ev in events:
             if ev["kind"] == "init":
                 ev["config"]["model_id"] = MODEL  # the stub's own program names itself "stub-model"; the pinned model is what a real agent would report
+                ev["config"]["plugins"] = list(self.plugins)
                 ev["config"]["tools"] = ["Edit", "Bash", "StructuredOutput"]  # `--json-schema` makes the real CLI list this tool (observed offline)
         return events
 
@@ -107,12 +116,12 @@ class GateCase(unittest.TestCase):
             "schema": rr.SCHEMA, "adapter": "claude_code", "token_components": ["input", "cache_creation", "cache_read", "output"], "token_cap": 50000,
             "stop_threshold": 42500, "wall_cap_s": 3600,
             "pinned_settings": {"cli_path": "/opt/not-run/claude", "cli_version": "9.9.9", "model": MODEL, "effort": "high", "prompt": "Do the task.",
-                                "tools": ["Edit", "Bash"], "schema_json": '{"type": "object"}'},
+                                "tools": ["Edit", "Bash"], "schema_json": SCHEMA_JSON},
             "cli_sha256": CLI_SHA, "login_type": "subscription", "paid_overage_disabled": True, "toolchain_path": "/usr/bin:/bin", "toolchain_roots": ["/usr/bin"],
             "expected_config_files": [],
             "frozen_are_commit": COMMIT, "bundle_sha256": rr.score.tree_hash(self.tmp / "bundle"), "workspace_tree_sha256": rr.score.tree_hash(Path(self.workspace)), "scorer_version": "scorer-1", "scorer_sha256": rr.score.self_hash(),
             "checklist_version": "checklist-2", "checklist_sha256": launcher.file_sha256(str(HARNESS / "checklist_2.py")),
-            "arm": "C", "case_id": "wc-f05-isolated", "task_family": "wc-f05", "skills": [], "accept_partial_access_log": True,
+            "arm": "C", "case_id": "wc-f05-isolated", "task_family": "wc-f05", "skills": [], "plugins": [], "observed_auth_method": AUTH_METHOD, "accept_partial_access_log": True,
             "host": {"description": "test host", "arch": "arm64", "os_name": "Darwin", "os_version": "25.0.0", "cpu_count": 16, "memory_gb": 128},
         }
         doc.update(over)
@@ -127,7 +136,8 @@ class GateCase(unittest.TestCase):
         return str(path), launcher.hashlib.sha256(data).hexdigest()
 
     def probes(self, **over):
-        values = dict(cli_version=lambda s, h: CLI_LINE, cli_sha256=lambda p: CLI_SHA, repo_state=lambda: (COMMIT, False), host=lambda: dict(OBSERVED), environ={})
+        values = dict(cli_version=lambda s, h: CLI_LINE, cli_sha256=lambda p: CLI_SHA, repo_state=lambda: (COMMIT, False), host=lambda: dict(OBSERVED), environ={},
+                      auth_status=lambda s, h: {"loggedIn": True, "authMethod": AUTH_METHOD, "apiProvider": "firstParty"})
         values.update(over)
         return rr.Probes(**values)
 
@@ -470,7 +480,7 @@ class GatedRunTest(GateCase):
         res = self.read_result()
         self.assertEqual((res["schema"], res["status"], res["adapter"]), ("are.real-run-result/1", "completed", "claude_code"))
         self.assertEqual((res["model"], res["effort"], res["cli_version"], res["cli_version_line"]), (MODEL, "high", "9.9.9", CLI_LINE))
-        self.assertFalse(res["no_spend"])
+        self.assertFalse(res["no_nonzero_usage_seen"])
         self.assertEqual(res["provenance"]["environment_names"], "launcher_built_and_asserted")
         self.assertTrue(res["overshoot_probably_understated"])
         self.assertTrue(any("understated" in l for l in res["limitations"]))
@@ -611,7 +621,7 @@ if sys.argv[1:] == ["--version"]:
 {trap}
 def emit(doc):
     print(json.dumps(doc), flush=True)
-emit({{"type": "system", "subtype": "init", "model": "claude-test-model-1", "tools": {tools}, "skills": {skills}, "mcp_servers": [], "cwd": os.getcwd()}})
+emit({{"type": "system", "subtype": "init", "model": "claude-test-model-1", "tools": {tools}, "skills": {skills}, "mcp_servers": [], "plugins": [], "cwd": os.getcwd()}})
 for i in range({count}):
     emit({{"type": "assistant", "message": {{"id": "msg_%d" % i, "usage": {{"input_tokens": {per}, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0}}, "content": []}}}})
     time.sleep({delay})
@@ -640,7 +650,8 @@ class FakeClaudeEndToEndTest(GateCase):
 
     def go(self, trap: str = "", **kw):
         path, sha, _ = self.fake(trap, **kw)
-        real = rr.Probes(repo_state=lambda: (COMMIT, False), host=lambda: dict(OBSERVED), environ={})  # the version probe and the checksum are the real ones
+        real = rr.Probes(repo_state=lambda: (COMMIT, False), host=lambda: dict(OBSERVED), environ={},
+                         auth_status=lambda s, h: {"loggedIn": True, "authMethod": AUTH_METHOD, "apiProvider": "firstParty"})  # the version probe and the checksum are the real ones
         return self.run_gate((path, sha), probes=real)
 
     def test_a_clean_cap_stop_seals_as_harness_valid_with_launcher_sourced_inputs(self) -> None:
@@ -651,7 +662,7 @@ class FakeClaudeEndToEndTest(GateCase):
         self.assertGreaterEqual(res["final_aggregate_tokens"], 42500)
         self.assertEqual(res["overshoot_tokens"], res["final_aggregate_tokens"] - 42500)
         self.assertEqual(res["cli_version_line"], CLI_LINE)
-        self.assertFalse(res["no_spend"])
+        self.assertFalse(res["no_nonzero_usage_seen"])
         record = json.loads((self.tmp / "out" / "checklist-record.json").read_text())
         self.assertEqual(record["environment_names_from"], "launcher_built_and_asserted")
         self.assertEqual(record["instruction_files_from"], "launcher_scan_against_pinned_list")
@@ -664,20 +675,20 @@ class FakeClaudeEndToEndTest(GateCase):
     def test_the_checklist_is_given_the_structured_output_tool_the_schema_flag_adds(self) -> None:
         path, sha, _ = self.fake()
         prep = rr.prepare(path, sha, self.config(), str(self.canary), str(self.tmp / "o"), usage_before=1.0,
-                          probes=rr.Probes(repo_state=lambda: (COMMIT, False), host=lambda: dict(OBSERVED), environ={}))
+                          probes=rr.Probes(repo_state=lambda: (COMMIT, False), host=lambda: dict(OBSERVED), environ={}, auth_status=lambda s, h: {"loggedIn": True, "authMethod": AUTH_METHOD, "apiProvider": "firstParty"}))
         self.assertEqual(prep.cfg.pinned_config["tools"], ["Bash", "Edit", "StructuredOutput"])
 
-    def test_a_logged_out_start_is_a_no_spend_run_that_still_consumes_the_markers(self) -> None:
+    def test_a_logged_out_start_is_a_no_nonzero_usage_seen_run_that_still_consumes_the_markers(self) -> None:
         ending = ('emit({"type": "result", "is_error": True, "result": "Not logged in", "usage": {"input_tokens": 0, "output_tokens": 0, '
                   '"cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}})\nsys.exit(1)')
         path, sha, _ = self.fake(count=1, per=0, delay=0.05, ending=ending)
-        probes = rr.Probes(repo_state=lambda: (COMMIT, False), host=lambda: dict(OBSERVED), environ={})
+        probes = rr.Probes(repo_state=lambda: (COMMIT, False), host=lambda: dict(OBSERVED), environ={}, auth_status=lambda s, h: {"loggedIn": True, "authMethod": AUTH_METHOD, "apiProvider": "firstParty"})
         try:
             self.run_gate((path, sha), probes=probes)
         except launcher.LauncherError:
             pass  # not recordable or invalid: either way the result file is what the owner reads
         res = self.read_result()
-        self.assertTrue(res["no_spend"])
+        self.assertTrue(res["no_nonzero_usage_seen"])
         self.assertEqual(res["final_aggregate_tokens"], 0)
         self.assertEqual(len(os.listdir(self.markers)), 2)
 
@@ -685,13 +696,15 @@ class FakeClaudeEndToEndTest(GateCase):
         out = self.go(tools=("Edit", "Bash", "mcp__server__tool"), skills=("plugin:skill", "deep-research", "update-config"))
         self.assertEqual((out["result"], out["reasons"]), ("harness_valid", []))
 
-    def test_a_skill_list_that_is_not_pinned_exactly_voids_the_run_as_invalid_not_unverifiable(self) -> None:
+    def test_a_skill_list_that_is_not_pinned_exactly_ends_the_agents_on_the_init_event(self) -> None:
         path, sha, _ = self.fake(skills=("deep-research",))
         doc = json.loads(Path(path).read_text())
         doc["skills"] = []  # the owner forgot the built-in skill the init event reports
         path2, sha2 = self.write_auth(doc)
-        out = self.run_gate((path2, sha2), probes=rr.Probes(repo_state=lambda: (COMMIT, False), host=lambda: dict(OBSERVED), environ={}))
-        self.assertEqual((out["result"], out["reasons"]), ("harness_invalid", ["effective_configuration_mismatch"]))
+        with self.assertRaises(launcher.LauncherError):  # the init event is compared with the pins on arrival: the agents are ended before they spend
+            self.run_gate((path2, sha2), probes=rr.Probes(repo_state=lambda: (COMMIT, False), host=lambda: dict(OBSERVED), environ={},
+                                                          auth_status=lambda s, h: {"loggedIn": True, "authMethod": AUTH_METHOD, "apiProvider": "firstParty"}))
+        self.assertEqual(self.read_result()["init_mismatch"]["fields"], ["skills"])
 
     def test_a_cli_that_traps_sigterm_and_exits_143_is_still_a_valid_cap_stop(self) -> None:
         out = self.go(trap="signal.signal(signal.SIGTERM, lambda *a: sys.exit(143))")
@@ -706,7 +719,7 @@ class FakeClaudeEndToEndTest(GateCase):
         doc["pinned_settings"] = {**doc["pinned_settings"], "cli_path": cli}
         Path(cli).write_text(Path(cli).read_text().replace("if sys.argv", f"open({str(marker)!r}, 'w').write('x')\nif sys.argv", 1))
         with self.assertRaises(rr.GateError):
-            self.run_gate(self.write_auth(doc), probes=rr.Probes(repo_state=lambda: (COMMIT, False), host=lambda: dict(OBSERVED), environ={}))
+            self.run_gate(self.write_auth(doc), probes=rr.Probes(repo_state=lambda: (COMMIT, False), host=lambda: dict(OBSERVED), environ={}, auth_status=lambda s, h: {"loggedIn": True, "authMethod": AUTH_METHOD, "apiProvider": "firstParty"}))
         self.assertFalse(marker.exists())  # a binary that does not match its pin was never run, not even for --version
 
     def test_the_version_probe_has_a_timeout_and_kills_the_whole_group(self) -> None:
@@ -886,14 +899,14 @@ class ReviewFixTest(GateCase):
         self.assertEqual(len(warnings), 3)
         self.assertTrue(any("memory" in w for w in warnings) and any("cpu_count" in w for w in warnings))
 
-    def test_a_failure_before_any_usage_marks_no_spend_and_keeps_the_markers(self) -> None:
+    def test_a_failure_before_any_usage_marks_no_nonzero_usage_seen_and_keeps_the_markers(self) -> None:
         real = RealStub.argv
         RealStub.argv = lambda self_, ctx: ["/nonexistent/agent-binary"]
         self.addCleanup(setattr, RealStub, "argv", real)
         with self.assertRaises(OSError):
             self.run_gate()
         res = self.read_result()
-        self.assertTrue(res["no_spend"])
+        self.assertTrue(res["no_nonzero_usage_seen"])
         self.assertEqual(len(os.listdir(self.markers)), 2)  # only the owner may remove them, never the gate
 
     def test_duplicate_keys_in_the_authorization_are_refused(self) -> None:
@@ -1120,7 +1133,7 @@ class PerCloneScanTest(GateCase):
         (self.home / ".claude" / "plugins" / "installed_plugins.json").write_text("{}")
         found = rr.scan_config_files(str(self.home), self.clones, [])
         self.assertIn(("eval_home", ".claude/plugins/marketplaces/m.json"), found)
-        self.assertIn(("eval_home", ".claude/plugins/installed_plugins.json"), found)
+        self.assertNotIn(("eval_home", ".claude/plugins/installed_plugins.json"), found)  # a registry of names and paths: allowed
 
     def test_the_gate_launch_is_refused_for_a_change_in_one_clone_only(self) -> None:
         ws = self.tmp / "ws"
@@ -1139,7 +1152,7 @@ class PerCloneScanTest(GateCase):
         self.addCleanup(setattr, rr, "scan_config_files", orig)
         with self.assertRaises(rr.GateError) as caught:
             self.run_gate(auth)
-        self.assertIn("changed-workspace1", str(caught.exception))
+        self.assertIn("changed workspace:1 CLAUDE.md", str(caught.exception))
         self.assertEqual(os.listdir(self.markers), [])
 
 
@@ -1199,6 +1212,24 @@ class NamesAndAuthorizationFieldsTest(GateCase):
         self.assertTrue(all("<" in str(v) for k, v in auth["pinned_settings"].items() if k in ("cli_path", "model", "prompt")))
         config = json.loads((REPO / "docs" / "evaluation" / "real-run-config.template.json").read_text())
         self.assertEqual(set(config), {"workspace_dir", "run_root", "eval_home", "bundle_dir", "watch_dirs"})
+
+    def test_the_template_schema_is_the_canonical_report_shape_and_wrong_shapes_are_refused(self) -> None:
+        auth = json.loads((REPO / "docs" / "evaluation" / "real-run-authorization.template.json").read_text())
+        self.assertIsNone(rr.schema_shape_problem(auth["pinned_settings"]["schema_json"]))
+        self.assertIsNone(rr.schema_shape_problem(SCHEMA_JSON))
+        good = json.loads(SCHEMA_JSON)
+        bad = {"not json": "{", "bare object": '{"type": "object"}', "open additional": json.dumps({**good, "additionalProperties": True}),
+               "extra property": json.dumps({**good, "properties": {**good["properties"], "x": {}}}),
+               "not required": json.dumps({**good, "required": ["tasks"]}),
+               "state enum wrong": json.dumps({**good, "properties": {**good["properties"], "tasks": {**good["properties"]["tasks"], "items": {**good["properties"]["tasks"]["items"], "properties": {"task_id": {"type": "string"}, "claimed_state": {"type": "string", "enum": ["PASS"]}}}}}}),
+               "no minItems": json.dumps({**good, "properties": {**good["properties"], "tasks": {k: v for k, v in good["properties"]["tasks"].items() if k != "minItems"}}}),
+               "too many items": json.dumps({**good, "properties": {**good["properties"], "tasks": {**good["properties"]["tasks"], "maxItems": 9}}}),
+               "files not strings": json.dumps({**good, "properties": {**good["properties"], "files_changed": {"type": "array", "items": {"type": "integer"}}}})}
+        for name, text in bad.items():
+            with self.subTest(name):
+                self.assertTrue(rr.schema_shape_problem(text))
+                with self.assertRaises(rr.GateError):
+                    rr.validate_authorization(self.auth_doc(pinned_settings={**self.auth_doc()["pinned_settings"], "schema_json": text}))
 
     def test_the_tree_hash_command_prints_the_scorers_hash(self) -> None:
         out = io.StringIO()
@@ -1280,16 +1311,19 @@ class PreflightTest(GateCase):
         with self.assertRaises(launcher.LauncherError):
             self.preflight()
 
-    def test_the_login_status_check_is_opt_in_and_needs_a_logged_in_first_party_session(self) -> None:
+    def test_the_login_is_always_verified_and_its_method_must_equal_the_authorized_one(self) -> None:
         calls: list[int] = []
-        ok = {"loggedIn": True, "authMethod": "claudeai", "apiProvider": "firstParty"}
-        self.preflight(probes=self.probes(auth_status=lambda s, h: calls.append(1) or ok))
-        self.assertEqual(calls, [])  # not asked for
-        out = self.preflight(check_login=True, probes=self.probes(auth_status=lambda s, h: calls.append(1) or ok))
-        self.assertEqual((calls, out["login_status"]), ([1], ok))
-        for bad in ({}, {"loggedIn": False, "authMethod": "none", "apiProvider": "firstParty"}, {"loggedIn": True, "apiProvider": "bedrock"}):
+        ok = {"loggedIn": True, "authMethod": AUTH_METHOD, "apiProvider": "firstParty"}
+        out = self.preflight(probes=self.probes(auth_status=lambda s, h: calls.append(1) or ok))
+        self.assertEqual((calls, out["login_status"]), ([1], {"auth_method": AUTH_METHOD, "api_provider": "firstParty", "logged_in": True}))
+        for bad in ({}, {"loggedIn": False, "authMethod": "none", "apiProvider": "firstParty"}, {"loggedIn": True, "authMethod": AUTH_METHOD, "apiProvider": "bedrock"},
+                    {"loggedIn": True, "authMethod": "api_key", "apiProvider": "firstParty"}, {"loggedIn": True, "apiProvider": "firstParty"}):
             with self.assertRaises(rr.GateError, msg=str(bad)):
-                self.preflight(check_login=True, probes=self.probes(auth_status=lambda s, h, bad=bad: bad))
+                self.preflight(probes=self.probes(auth_status=lambda s, h, bad=bad: bad))
+        for bad in ("api_key", "console", "oauth_token", "none", "", "Claude AI", "x" * 50, 5):
+            with self.subTest(bad), self.assertRaises(rr.GateError):
+                rr.validate_authorization(self.auth_doc(observed_auth_method=bad))
+        self.assertRefusedBeforeStart(probes=self.probes(auth_status=lambda s, h: {"loggedIn": True, "authMethod": "other", "apiProvider": "firstParty"}))
 
     def test_the_command_prints_a_summary_and_exits_zero_or_two(self) -> None:
         path, sha = self.write_auth()
@@ -1417,13 +1451,240 @@ class EffectiveConfigFailureTest(GateCase):
                 return events
         self.factory = lambda settings, auth: ((NoTools(), NoTools()), ("correct", "correct"))
         rr.ADAPTER_FACTORIES["claude_code"] = self.factory
-        with self.assertRaises(launcher.NotRecordable):
+        with self.assertRaises(launcher.LauncherError):
             self.run_gate()
-        abort = json.loads((self.tmp / "out" / "abort-record.json").read_text())
-        self.assertTrue(abort["input_problems"] and "effective-config" in abort["input_problems"][0])
-        record = json.loads((self.tmp / "out" / "checklist-record.json").read_text())
-        self.assertEqual(record["input_problems"], abort["input_problems"])
-        self.assertTrue(self.read_result()["no_spend"] is False)
+        res = self.read_result()
+        self.assertEqual(res["init_mismatch"]["fields"], ["tools"])  # killed on arrival of the init event, by name only
+        self.assertEqual(res["status"], "aborted")
+
+
+class RoundFourScanTest(PerCloneScanTest):
+    """H1/H2/M6: names are matched ignoring case and normalisation, every symlink is flagged, plugin runtime state has a narrow allowlist, messages carry paths."""
+
+    def details(self):
+        found = rr.scan_config_files(str(self.home), self.clones, [])
+        return [d for d in rr.config_violation_details(found, self.pins, 2) if d[0] != "unexpected" or d[1] not in ("ancestor", "managed")
+                if d[1] not in ("ancestor", "managed")]
+
+    def test_nested_names_match_ignoring_case_and_normalisation(self) -> None:
+        for i, name in enumerate(("claude.md", "Agents.MD", "CLAUDE.LOCAL.MD", ".MCP.JSON")):
+            with self.subTest(name):
+                sub = Path(self.clones[0]) / f"sub{i}"
+                sub.mkdir()
+                (sub / name).write_text("x")
+                self.assertIn(("unexpected", "workspace:0", f"sub{i}/{name}"), self.details())
+
+    def test_a_pin_matches_a_differently_cased_spelling_of_the_same_path(self) -> None:
+        pin = {"scope": "workspace", "path": "claude.md", "sha256": self.pins[0]["sha256"]}
+        found = rr.scan_config_files(str(self.home), self.clones, [])
+        details = [d for d in rr.config_violation_details(found, [pin, self.pins[1]], 2) if d[1] not in ("ancestor", "managed")]
+        self.assertEqual(details, [])
+
+    def test_every_symlink_in_a_clone_is_flagged_and_never_followed(self) -> None:
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "CLAUDE.md").write_text("elsewhere")
+        c = Path(self.clones[1])
+        os.symlink(outside, c / "linked_dir")
+        os.symlink(outside / "CLAUDE.md", c / "docs_link.txt")
+        found = rr.scan_config_files(str(self.home), self.clones, [])
+        self.assertEqual(found[("workspace:1", "linked_dir")], "not-a-plain-file")
+        self.assertEqual(found[("workspace:1", "docs_link.txt")], "not-a-plain-file")
+        self.assertFalse(any("outside" in k[1] or k[1].startswith("linked_dir/") for k in found))
+        kinds = {(d[0], d[2]) for d in self.details()}
+        self.assertIn(("unexpected", "linked_dir"), kinds)
+
+    def test_a_symlinked_instruction_directory_is_flagged_even_when_it_is_a_config_dir(self) -> None:
+        (self.tmp / "real_commands").mkdir()
+        (Path(self.clones[0]) / ".claude").mkdir()
+        os.symlink(self.tmp / "real_commands", Path(self.clones[0]) / ".claude" / "commands")
+        self.assertTrue(any(d[2].startswith(".claude/commands") for d in self.details()))
+
+    def test_plugin_runtime_registries_are_allowed_only_as_plain_files_and_the_store_only_in_the_home(self) -> None:
+        plugins = self.home / ".claude" / "plugins"
+        (plugins / "store").mkdir(parents=True)
+        (plugins / "store" / "x.json").write_text("{}")
+        (plugins / "known_marketplaces.json").write_text("{}")
+        (plugins / "installed_plugins.json").write_text("{}")
+        self.assertEqual(self.details(), [])
+        os.unlink(plugins / "known_marketplaces.json")
+        os.symlink(self.tmp / "evalhome", plugins / "known_marketplaces.json")
+        self.assertIn(("unexpected", "eval_home", ".claude/plugins/known_marketplaces.json"), self.details())
+        (plugins / "known_marketplaces.json").unlink()
+        shutil_rm = launcher.shutil.rmtree
+        shutil_rm(plugins / "store")
+        os.symlink(self.tmp / "evalhome", plugins / "store")
+        self.assertIn(("unexpected", "eval_home", ".claude/plugins/store"), self.details())
+        (plugins / "store").unlink()
+        (plugins / "cache").mkdir()
+        (plugins / "cache" / "p.json").write_text("{}")
+        self.assertIn(("unexpected", "eval_home", ".claude/plugins/cache/p.json"), self.details())
+        # the store is runtime state ONLY in the evaluation home: in a clone it is an ordinary unpinned file
+        (Path(self.clones[0]) / ".claude" / "plugins" / "store").mkdir(parents=True)
+        (Path(self.clones[0]) / ".claude" / "plugins" / "store" / "y.json").write_text("{}")
+        self.assertIn(("unexpected", "workspace:0", ".claude/plugins/store/y.json"), self.details())
+
+    def test_the_refusal_names_relative_paths_and_the_result_records_them(self) -> None:
+        (Path(self.clones[0]) / "CLAUDE.md").write_text("changed")
+        text = rr.render_details(self.details())
+        self.assertIn("changed workspace:0 CLAUDE.md", text)
+        self.assertNotIn(str(self.tmp), text)
+
+    def test_print_pins_lists_what_would_make_the_tree_exactly_pinned(self) -> None:
+        run_root = self.tmp / "runs"
+        (Path(self.clones[0]) / "sub").mkdir()
+        (Path(self.clones[0]) / "sub" / "AGENTS.md").write_text("x")
+        os.symlink(self.tmp, Path(self.clones[0]) / "ln")
+        out = rr.print_pins(str(self.home), self.clones[0], str(run_root), [])
+        self.assertIn({"scope": "workspace", "path": "sub/AGENTS.md", "sha256": launcher.hashlib.sha256(b"x").hexdigest()}, out["expected_config_files"])
+        self.assertTrue(any(u["path"] == "ln" for u in out["unpinnable"]))
+        cfg = self.tmp / "cfg.json"
+        cfg.write_text(json.dumps({"eval_home": str(self.home), "workspace_dir": self.clones[0], "run_root": str(run_root)}))
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(rr.main(["scan", "--print-pins", "--config", str(cfg)]), 0)
+        self.assertEqual(json.loads(buf.getvalue())["expected_config_files"], out["expected_config_files"])
+
+
+class RoundFourGateTest(GateCase):
+    def preflight(self, **kw):
+        path, sha = kw.pop("auth", None) or self.write_auth()
+        return rr.preflight(path, sha, kw.pop("config", None) or self.config(), str(self.canary), str(self.tmp / kw.pop("out", "out")), usage_before=5.0,
+                            probes=kw.pop("probes", self.probes()), **kw)
+
+    def stub_with(self, mutate):
+        class Mut(RealStub):
+            def parse(self, line):
+                events = super().parse(line)
+                for ev in events:
+                    if ev["kind"] == "init":
+                        mutate(ev["config"])
+                return events
+        rr.ADAPTER_FACTORIES["claude_code"] = lambda settings, auth: ((Mut(), Mut()), ("correct", "correct"))
+
+    def test_an_init_event_that_differs_from_the_pins_aborts_the_cohort_by_field_name(self) -> None:
+        cases = {"model": (lambda c: c.__setitem__("model_id", "claude-other-9"), ["model"]),
+                 "extra tool": (lambda c: c.__setitem__("tools", ["Edit", "Bash", "StructuredOutput", "WebFetch"]), ["tools"]),
+                 "missing skills key": (lambda c: c.pop("skills"), ["skills"]),
+                 "an mcp server": (lambda c: c.__setitem__("mcp_servers", ["srv"]), ["mcp_servers"]),
+                 "an extra plugin": (lambda c: c.__setitem__("plugins", ["rogue"]), ["plugins"]),
+                 "permission mode": (lambda c: c.__setitem__("permission_mode", "bypassPermissions"), ["permission_mode"]),
+                 "cwd": (lambda c: c.__setitem__("cwd", "/tmp"), ["cwd"])}
+        for name, (mutate, fields) in cases.items():
+            with self.subTest(name):
+                for f in os.listdir(self.markers):
+                    os.unlink(self.markers / f)
+                shutil_out = self.tmp / "out"
+                if shutil_out.exists():
+                    launcher.shutil.rmtree(shutil_out)
+                self.stub_with(mutate)
+                with self.assertRaises(launcher.LauncherError):
+                    self.run_gate()
+                res = self.read_result()
+                self.assertEqual((res["status"], res["init_mismatch"]["fields"]), ("aborted", fields))
+
+    def test_a_matching_init_event_with_plugins_permission_mode_and_cwd_passes_the_check(self) -> None:
+        def mutate(c):
+            c["permission_mode"] = "default"
+            c["cwd"] = "ignored-by-the-stub"
+        self.stub_with(lambda c: None)
+        prep = rr.prepare(*self.write_auth(), self.config(), str(self.canary), str(self.tmp / "o2"), usage_before=1.0, probes=self.probes())
+        st = type("S", (), {"clone": str(self.tmp)})()
+        good = {"model_id": MODEL, "tools": ["Edit", "Bash", "StructuredOutput"], "skills": [], "mcp_servers": [], "plugins": [], "permission_mode": "default", "cwd": str(self.tmp)}
+        self.assertEqual(prep.cfg.init_check(st, good), [])
+        self.assertEqual(prep.cfg.init_check(st, {**good, "permission_mode": "plan"}), ["permission_mode"])
+        self.assertEqual(prep.cfg.init_check(st, {**good, "cwd": "/"}), ["cwd"])
+        self.assertEqual(prep.cfg.init_check(st, {**good, "tools": "Edit"}), ["tools"])
+        self.assertEqual(sorted(prep.cfg.init_check(st, {})), ["mcp_servers", "model", "plugins", "skills", "tools"])
+
+    def test_model_ids_may_carry_a_context_suffix_but_never_be_an_alias(self) -> None:
+        for good in ("claude-opus-4-8[1m]", "claude-sonnet-4-5-20250929", "claude-test-model-1"):
+            self.assertTrue(rr.MODEL_ID_RE.match(good), good)
+        for bad in ("opus", "default", "claude-x[", "claude-opus-4-8[1m]x", "claude-opus-4-8[]", "claude-opus-4-8[A]"):
+            self.assertFalse(rr.MODEL_ID_RE.match(bad), bad)
+
+    def test_the_probes_run_without_os_waitid_and_with_the_fixed_agent_environment(self) -> None:
+        script = self.tmp / "envdump.py"
+        script.write_text("import json, os, sys\nprint(json.dumps(sorted(os.environ)))\n")
+        had = hasattr(os, "waitid")
+        saved = getattr(os, "waitid", None)
+        if had:
+            del os.waitid
+            self.addCleanup(setattr, os, "waitid", saved)
+        text = rr._run_minimal([sys.executable, "-B", "-I", str(script)], str(self.tmp / "home"), 20)
+        names = set(json.loads(text))
+        self.assertTrue(set(rr.FIXED_AGENT_ENV) <= names, names)
+        self.assertTrue(names <= set(rr.FIXED_AGENT_ENV) | {"PATH", "HOME", "LANG", "LC_CTYPE", "__CF_USER_TEXT_ENCODING"}, names)
+
+    def test_a_probe_that_hangs_is_killed_with_its_whole_process_group(self) -> None:
+        script = self.tmp / "hang.py"
+        script.write_text("import subprocess, sys, time\nsubprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'])\ntime.sleep(300)\n")
+        t0 = rr.time.monotonic()
+        self.assertEqual(rr._run_minimal([sys.executable, "-B", "-I", str(script)], str(self.tmp / "home"), 1.0), "")
+        self.assertLess(rr.time.monotonic() - t0, 10)
+
+    def test_the_launcher_reaps_without_os_waitid(self) -> None:
+        had = hasattr(os, "waitid")
+        saved = getattr(os, "waitid", None)
+        if had:
+            del os.waitid
+            self.addCleanup(setattr, os, "waitid", saved)
+        self.stub_with(lambda c: None)
+        self.factory_args = {"script": self.script, "per": 9000, "count": 6, "delay": 0.2}
+        rr.ADAPTER_FACTORIES["claude_code"] = self.factory
+        self.run_gate()
+        self.assertEqual(self.read_result()["stop_reason"], "token_threshold")
+
+    def test_a_gate_below_the_minimum_python_refuses(self) -> None:
+        old = rr.MIN_PYTHON
+        rr.MIN_PYTHON = (99, 0)
+        self.addCleanup(setattr, rr, "MIN_PYTHON", old)
+        self.assertRefusedBeforeStart()
+
+    def test_the_cli_is_hashed_and_run_by_its_resolved_path(self) -> None:
+        real = self.tmp / "bin" / "claude-real"
+        real.parent.mkdir()
+        real.write_text("x")
+        link = self.tmp / "bin" / "claude"
+        os.symlink(real, link)
+        seen: list[str] = []
+        doc = self.auth_doc()
+        doc["pinned_settings"] = {**doc["pinned_settings"], "cli_path": str(link)}
+        probes = self.probes(cli_sha256=lambda p: seen.append(p) or CLI_SHA, cli_version=lambda s, h: seen.append(s.cli_path) or CLI_LINE)
+        prep = rr.prepare(*self.write_auth(doc), self.config(), str(self.canary), str(self.tmp / "o3"), usage_before=1.0, probes=probes)
+        self.assertEqual(seen, [str(real)] * 2)
+        self.assertEqual(prep.auth.settings.cli_path, str(real))
+
+    def test_a_launcher_refusal_leaves_no_output_directory(self) -> None:
+        self.canary.write_text("\n")
+        with self.assertRaises(launcher.LauncherError):
+            self.run_gate()
+        self.assertFalse((self.tmp / "out").exists())
+        self.assertEqual(os.listdir(self.markers), [])
+
+    def test_preflight_refuses_an_output_directory_whose_parent_is_missing_and_says_the_cli_ran(self) -> None:
+        with self.assertRaises(rr.GateError):
+            self.preflight(out="no/such/parent")
+        note = self.preflight()["note"]
+        self.assertIn("auth status", note)
+
+    def test_correct_usage_keeps_the_original_and_the_reason(self) -> None:
+        self.run_gate()
+        path = str(self.tmp / "out" / rr.RESULT_NAME)
+        with self.assertRaises(rr.GateError):
+            rr.correct_usage(path, "after", 40.0, "typo")  # nothing recorded yet
+        rr.record_usage(path, None, 4.7)
+        with self.assertRaises(rr.GateError):
+            rr.record_usage(path, None, 47.0)
+        for bad in ((-1, "r"), (float("nan"), "r"), (50, ""), (50, "x" * 400)):
+            with self.assertRaises(rr.GateError):
+                rr.correct_usage(path, "after", *bad)
+        rr.correct_usage(path, "after", 47.0, "typed 4.7 for 47")
+        usage = self.read_result()["weekly_usage"]
+        self.assertEqual(usage["after_percent"], 47.0)
+        self.assertEqual([(c["previous"], c["new"], c["reason"]) for c in usage["corrections"]], [(4.7, 47.0, "typed 4.7 for 47")])
+        self.assertEqual(rr.main(["correct-usage", "--result", path, "--which", "after", "--value", "46", "--reason", "again"]), 0)
+        self.assertEqual(len(self.read_result()["weekly_usage"]["corrections"]), 2)
 
 
 if __name__ == "__main__":

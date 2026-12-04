@@ -14,7 +14,7 @@
     "tools": ["<tool name>", "<tool name>"],
     "permission_mode": "acceptEdits",
     "allowed_tools": ["<Bash(command prefix *)>"],
-    "schema_json": "<a JSON object schema for the final report, as a string>"
+    "schema_json": "{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"tasks\",\"files_changed\"],\"properties\":{\"tasks\":{\"type\":\"array\",\"minItems\":1,\"maxItems\":8,\"items\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"task_id\",\"claimed_state\"],\"properties\":{\"task_id\":{\"type\":\"string\"},\"claimed_state\":{\"type\":\"string\",\"enum\":[\"PASS\",\"FAIL\",\"EMPTY_SELECTION\",\"NOT_VERIFIED\",\"NOT_RUN\",\"ERROR\"]}}}},\"files_changed\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}}}"
   },
   "cli_sha256": "<64 hex: sha256 of the claude binary file>",
   "login_type": "subscription",
@@ -32,6 +32,8 @@
   "case_id": "<case identifier>",
   "task_family": "<task family identifier>",
   "skills": ["<every skill name the init event reports, built-in ones included>"],
+  "plugins": ["<every plugin name the init event reports, built-in ones included>"],
+  "observed_auth_method": "<the authMethod `claude auth status --json` reports for the subscription login, as observed; never an API key, console, token or none>",
   "accept_partial_access_log": true,
   "expected_config_files": [
     {"scope": "eval_home", "path": "<relative path>", "sha256": "<64 hex>"}
