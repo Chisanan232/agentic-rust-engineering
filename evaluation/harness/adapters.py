@@ -337,6 +337,12 @@ class ClaudeCodeAgent(Adapter):
                 names = _names(doc.get(theirs))
                 if names is not None:
                     cfg[ours] = names
+            names = _names(doc.get("plugins"))  # observed offline: a list of {"name", "path", "source"}
+            if names is not None:
+                cfg["plugins"] = names
+            for ours, theirs in (("permission_mode", "permissionMode"), ("cwd", "cwd")):
+                if isinstance(doc.get(theirs), str) and len(doc[theirs]) <= 4096:
+                    cfg[ours] = doc[theirs]
             # The init event does not report instruction files, so that key is absent: the configuration check stays not checkable.
             return [{"kind": "init", "config": cfg}]
         if kind == "system" and sub == "api_retry":

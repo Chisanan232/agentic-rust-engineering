@@ -202,6 +202,7 @@ class CohortConfig:
     monotonic: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
     sampler: Callable[[set[int], int], list[str]] | None = None
+    init_check: Callable[["AgentState", dict], list[str]] | None = None  # real-run gate only: names of the fields of an agent's init event that differ from the pins; any means kill both agents at once
     before_start: Callable[["Cohort"], None] | None = None  # called once, after setup and before the first agent starts (the real-run gate consumes its one-shot marker here)
     on_finish: Callable[["Cohort", dict | None, BaseException | None], None] | None = None  # called with the outcome, before the run directory is removed
     stop_signal: int = signal.SIGTERM  # the signal that ends an agent's process group at a stop; the real-run gate uses SIGKILL (a negative status, never a CLI's own positive one)
@@ -307,6 +308,7 @@ class Cohort:
         self.stop_at = 0.0
         self.stop_total: int | None = None  # the enforced aggregate at the moment the stop was decided
         self.all_started = False
+        self.init_mismatch: dict | None = None  # {"agent_label", "fields"}: an init event that does not match the pins, names only
         self.input_problems: list[str] = []  # why a checklist input could not be supplied: named in the checklist record and the abort record, never silent
 
     # -- setup -------------------------------------------------------------------------------------------------
@@ -497,6 +499,13 @@ class Cohort:
                 kind = ev["kind"]
                 if kind == "init":
                     st.config = ev["config"]
+                    if self.cfg.init_check is not None and self.init_mismatch is None:
+                        bad = self.cfg.init_check(st, ev["config"])
+                        if bad:  # before the agent has spent anything worth the name: end every agent now, never wait for the poll cadence
+                            self.init_mismatch = {"agent_label": st.label, "fields": sorted(set(bad))}
+                            for other in self.states:
+                                if other.proc is not None:
+                                    self.kill_group(other, signal.SIGKILL)
                 elif kind == "usage":
                     if ev["id"] not in st.calls and len(st.calls) >= MAX_CALLS:
                         raise LauncherError("an agent reported too many distinct usage ids")
@@ -552,14 +561,20 @@ class Cohort:
             return self.cfg.token_definition.total([c for s in self.states for c in s.calls.values()])
 
     def exited(self, st: AgentState) -> bool:
-        """True once the agent's leader has exited, without reaping it: an unreaped leader still owns its pid, so its process group
-        cannot have been taken over by an unrelated process when we signal it."""
+        """True once the agent's leader has exited. Portable (no waitid, which some macOS Python builds lack): the leader is reaped by `poll()`, and in the
+        same breath, before anything else runs, the process group it led is killed, so a stray child of an agent that already exited never outlives
+        it. A pid is not recycled within that instant, which is the only window in which signalling the group could reach an unrelated process."""
         if st.proc.returncode is not None:
             return True
-        try:
-            return os.waitid(os.P_PID, st.proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
-        except ChildProcessError:
-            return st.proc.poll() is not None
+        if st.proc.poll() is None:
+            return False
+        if not st.stray_killed:
+            st.stray_killed = True
+            try:
+                os.killpg(st.proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        return True
 
     def kill_group(self, st: AgentState, sig: int) -> None:
         if st.proc.returncode is not None:  # reaped: the pid may belong to someone else now
@@ -623,6 +638,9 @@ class Cohort:
         last_sample = -1e9
         try:
             while not all(self.exited(s) for s in self.states):
+                if self.init_mismatch is not None:
+                    self.abort_label = self.init_mismatch["agent_label"]
+                    raise LauncherError("run aborted: an agent's init event does not match the pins (fields: " + ", ".join(self.init_mismatch["fields"]) + ")")
                 if self.reader_failure or self.push_unverified:
                     raise LauncherError(f"run aborted: {'a stream reader failed (' + self.reader_failure + ')' if self.reader_failure else 'a push could not be attributed'}")
                 for s in self.states:
@@ -666,6 +684,9 @@ class Cohort:
             self.abort_label = held[0].label
             raise LauncherError("run aborted: a process outside the agent's process group still holds its output pipe")
         self.drain_pushes()
+        if self.init_mismatch is not None:  # the agents ended before the loop saw it
+            self.abort_label = self.init_mismatch["agent_label"]
+            raise LauncherError("run aborted: an agent's init event does not match the pins (fields: " + ", ".join(self.init_mismatch["fields"]) + ")")
         if self.reader_failure:
             raise LauncherError(f"run aborted: a stream reader failed ({self.reader_failure})")
         if self.push_unverified:
@@ -858,6 +879,9 @@ class Cohort:
                 found = cfg.instruction_files_check(self)
                 for rep in reports.values():
                     rep["instruction_files"] = list(found)
+            for rep in reports.values():
+                if isinstance(rep.get("model_id"), str):
+                    rep["model_id"] = utc_ident(rep["model_id"])  # the transcript stores the sanitized form; both sides of the checklist's comparison must be the same string
             eff = col.effective_config(reports)
             (inputs / "effective-config.json").write_text(json.dumps(eff), encoding="utf-8")
             (inputs / "pinned-config.json").write_text(json.dumps(cfg.pinned_config), encoding="utf-8")
@@ -943,7 +967,8 @@ class Cohort:
             out_dir.mkdir(parents=True, exist_ok=True)
             reason = str(exc)[:300] if isinstance(exc, LauncherError) else type(exc).__name__
             doc = {"kind": type(exc).__name__, "reason": reason, "agent_label": self.abort_label, "cohort_id": getattr(self, "cohort_id", None),
-                   "agent_labels": [s.label for s in getattr(self, "states", [])], "input_problems": list(getattr(self, "input_problems", []))}
+                   "agent_labels": [s.label for s in getattr(self, "states", [])], "input_problems": list(getattr(self, "input_problems", [])),
+                   "init_mismatch": getattr(self, "init_mismatch", None)}
             write_atomic(out_dir / "abort-record.json", json.dumps(doc, indent=2).encode("utf-8"))  # first: a failed removal below must not lose it
         except OSError:
             print("launcher: could not write the abort record", file=sys.stderr)
