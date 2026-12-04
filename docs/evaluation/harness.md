@@ -99,7 +99,7 @@ account database; the directory is created by the owner with mode 0700 and is fi
 move it only through a module attribute that the command line cannot reach). One marker is keyed by the authorization's SHA-256 and one is the global
 `single-cohort.used`. A marker that exists refuses the launch whatever the authorization; of several concurrent launches exactly one wins and the losers remove
 only the keyed marker they had just created. The markers stay after a crash. Deleting a marker is an owner action and the only way to run again: **the gate never
-removes one**, not even after a failure before any spend (the result file then says `no_spend: true` so that the owner can decide). A refusal that happens before
+removes one**, not even after a failure before any spend (the result file then says `no_nonzero_usage_seen: true` so that the owner can decide). A refusal that happens before
 the markers are written costs nothing. A launch that did not consume the markers writes no result file, and the gate creates the output directory exclusively,
 so a losing launch can never overwrite the winner's files. The directory must be outside the run root, output, workspace, evaluation home, watched and bundle
 directories and the repository, compared case-insensitively.
@@ -128,7 +128,7 @@ with SIGKILL of their process group, so their recorded status is negative whatev
 read as a crash, and the cohort would be voided under checklist-2); the real exit status is recorded, never invented. `real-run-result.json` records the final aggregate,
 the aggregate at the stop decision, `overshoot_tokens = max(0, final - 42,500)`, the per-component and per-agent totals, the start and end times, the duration, model,
 effort, CLI version and the host. The overshoot is probably understated: `output_tokens` in a stream message can be partial, and calls in flight when the agents are
-ended are never seen. `token_cap_exceeded` says whether the 50,000 cap itself was crossed, and `no_spend` is true when the total of all usage figures is zero (a login or CLI error: the zero-usage message of a
+ended are never seen. `token_cap_exceeded` says whether the 50,000 cap itself was crossed, and `no_nonzero_usage_seen` is true when the total of all usage figures is zero (a login or CLI error: the zero-usage message of a
 logged-out start counts). It is written beside the ledger on success and on abort once the markers were consumed; if the write itself fails after the run, the full result is printed to stderr and the command exits non-zero; it is not a frozen schema and the ledger and transcript schemas are unchanged.
 
 Weekly usage: `--usage-before` is required at launch; the after value is added with `record-usage --result <file> --after <percent>` (there is no `--before` option: the before value is set at launch).
@@ -172,7 +172,7 @@ Findings:
   scanned. `.claude/backups`, `projects` and `sessions` are not on any scanned path. UNVERIFIED (not seen, not scanned either): `todos`, `statsig`, `shell-snapshots`, `cache`, `ide`.
 - **Outside HOME:** the init event names `messaging_socket_path: /tmp/cc-socks/<pid>.sock`, and `/tmp/cc-socks/` holds `<pid>.sock` files on this host. The CLI therefore creates a socket outside the
   evaluation home; the launcher does not scan or isolate it.
-- **A logged-out run is a no-spend run** and shows up as one zero-usage message: the result file's `no_spend` is true when the total of all usage figures is zero.
+- **A logged-out run is a no-spend run** and shows up as one zero-usage message: the result file's `no_nonzero_usage_seen` is true when the total of all usage figures is zero.
 
 ### Login storage and the owner's actions (official documentation, retrieved 2026-12-04, https://code.claude.com/docs/en/authentication and https://code.claude.com/docs/en/env-vars)
 
@@ -181,7 +181,7 @@ Findings:
   the default configuration directory moves to `<eval-home>/.claude`): UNVERIFIED, and the observed `configDirectory` above shows only that the directory follows `HOME`. The owner must therefore log in
   under the evaluation home and confirm the status there, instead of assuming the login carries over.
 - `claude auth status --json` (and `--text`) exists and answers `loggedIn`, `authMethod`, `apiProvider` without a prompt. It made no model call and finished in 0.1 s on the logged-out start; whether it
-  contacts the account service when a login exists is UNVERIFIED, which is why `real_run.py preflight --check-login` is opt-in and keeps only those three keys. The value of `authMethod` for a subscription
+  contacts the account service when a login exists is UNVERIFIED, which is why the login check (`auth status --json`, no model call intended) keeps only those three keys, and it is now ALWAYS run by `preflight` and `run`. The value of `authMethod` for a subscription
   login was never observed; the gate requires `loggedIn: true` and `apiProvider: firstParty`, and prints `authMethod` for the owner to read.
 - Credential precedence puts `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, `apiKeyHelper`, `CLAUDE_CODE_OAUTH_TOKEN` and Anthropic profiles (`ANTHROPIC_PROFILE`, the federation variables, a profile file under
   `~/.config/anthropic`, which would sit under the evaluation home) above the subscription login, and a Console login can leave a saved API key that outranks it. The gate refuses the environment
@@ -212,9 +212,10 @@ Findings:
 
 `real_run.py preflight` (same arguments as `run`) makes every gate check without writing a marker, creating the output directory or starting an agent: authorization and digest, the environment, host,
 commit, scorer and checklist hashes, the CLI binary hash and `--version` line, the bundle and workspace hashes, billing keys, the launcher's own refusals (run root, evaluation home, canary, workspace links)
-and the instruction-file scan (with the workspace standing in for the clones). `--check-login` also runs `<cli> auth status --json` under the evaluation home (see above for what is UNVERIFIED).
+and the instruction-file scan (with the workspace standing in for the clones). The login is always verified: `<cli> auth status --json` runs under the evaluation home and must report `loggedIn` true, `apiProvider` `firstParty` and an `authMethod` equal to the authorization's `observed_auth_method` (never an API key, console, token or none). The CLI therefore runs twice in a preflight (`--version`, `auth status`), under the fixed agent environment variables, and can create runtime state files in the evaluation home; the instruction scan ignores the known ones. `real_run.py scan --print-pins --config <config> [--plugin-dir <dir> ...]` prints the `expected_config_files` that would pin the current tree exactly (and what cannot be pinned, such as symlinks); it reads only files and runs nothing.
 `real_run.py tree-hash --dir <directory>` prints the scorer's tree hash for `bundle_sha256` and `workspace_tree_sha256`.
 
+0. Python 3.9 or newer (the gate tests pass on 3.9.6, 3.12 and 3.14 on the reference host; `preflight` and `run` refuse an older interpreter before doing anything). The gate and its probes never use `os.waitid`, which some macOS builds lack.
 1. Create the private marker directory once: `mkdir -m 0700 ~/.are-real-run`. Fixed in code; it must not be inside the repository, run root, output, workspace, evaluation home, bundle or watched directories.
 2. `run_root` must be an existing directory outside `$HOME` and outside this repository; `eval_home` must be its own directory and not your real home. Log in under it with the subscription
    (`HOME=<eval-home> claude auth login --claudeai`, never `--console`) and confirm with `HOME=<eval-home> claude auth status --text`. Leave no `settings*.json` there unless it is pinned in `expected_config_files`.
@@ -222,19 +223,21 @@ and the instruction-file scan (with the workspace standing in for the clones). `
 4. Write the canary to a file and `chmod 600` it. Never pass it on a command line.
 5. Compute the pins: `shasum -a 256 "$(readlink -f "$(command -v claude)")"` for `cli_sha256`; `claude --version` for the version; `git rev-parse HEAD` for the frozen commit;
    `python3 -B -I evaluation/harness/score_cohort.py version` and `python3 -B -I evaluation/harness/checklist_2.py version`; `python3 -B -I evaluation/harness/real_run.py tree-hash --dir <bundle>` and `--dir <workspace>`;
-   the skills and tools the pinned binary reports with the no-login command in the observations above, run with the same flags as the agents; and `shasum -a 256 <file>` for every instruction or settings file you
+   `claude auth status --json` under the evaluation home for `observed_auth_method`; the skills, tools and plugins the pinned binary reports (see the pin-derivation command below), and `real_run.py scan --print-pins` for `expected_config_files`; and `shasum -a 256 <file>` for every instruction or settings file you
    leave in place (`expected_config_files`; empty if none).
 6. Fill in the two templates, `chmod 600` the authorization, and take its digest: `shasum -a 256 authorization.json`. Pass that digest on the command line.
 7. Run `real_run.py preflight ...` until it reports `ok`. Choose an output directory that does not exist, and type the weekly usage percentage you see now.
 8. Run `python3 -B -I evaluation/harness/real_run.py run --authorization authorization.json --authorization-sha256 <digest> --config config.json --canary-file canary.txt --out-dir <new-dir> --usage-before <percent>`.
 9. Afterwards read `real-run-result.json`, then add the after percentage once: `real_run.py record-usage --result <out-dir>/real-run-result.json --after <percent>`. The files produced are the ledger, the
    transcript, the checklist inputs and record, `real-run-result.json`, and on an abort an `abort-record.json`. Scoring is a separate step.
-10. The markers now exist and the gate never removes them, whatever happened. If the run spent nothing (`no_spend: true`), or if it aborted after spending, the owner alone decides whether a second attempt is
+    Pin-derivation command (offline, no login, no model call): `env -i PATH=/usr/bin:/bin HOME="$(mktemp -d)" LANG=C DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1 <cli> -p ... --output-format stream-json --verbose --tools <tools> --json-schema '<schema>'` with the exact agent flags; read `model`, `tools`, `skills`, `plugins`, `mcp_servers`, `permissionMode` from the `system/init` line. A scratch HOME is mandatory: never run it with your real home or with credentials in the environment, and stop if it asks for a browser login. The agents' init event is compared with these pins on arrival (model exactly, tools, skills and plugins as sets, `mcp_servers` empty, `permissionMode`, and `cwd` equal to the clone); a difference ends both agents at once and the result names the fields (`init_mismatch`).
+10. Practical notes. `watch_dirs`: existing directories that must stay untouched during the run (for example the bundle's held-out cases and the canary's directory); without one there is no file-access evidence and the gate refuses. The agents share one `eval_home`, so one agent's memory directory under `.claude/projects/` is readable by the other: this is an exposure the harness does not close, and it is recorded here rather than hidden. Grade-team walkthrough: a held-out control case at 60 minutes, 50,000 tokens and three repetitions per `protocol.md` is a separate, owner-decided step and is not what this single approved cohort provides. Overshoot: the stop is decided at 42,500 (85%) on the usage events seen, the agents are killed with SIGKILL, and calls in flight are never seen, so the final count can exceed 42,500 and, in the worst case, the 50,000 cap itself (`token_cap_exceeded`); the recorded overshoot is probably understated. A mistyped weekly percentage is corrected with `real_run.py correct-usage --result <file> --which before|after --value <n> --reason "<text>"`, which keeps the original and the reason in `weekly_usage.corrections`.
+11. The markers now exist and the gate never removes them, whatever happened. If the run spent nothing (`no_nonzero_usage_seen: true`), or if it aborted after spending, the owner alone decides whether a second attempt is
     acceptable and removes `~/.are-real-run/authorization-<digest>.used` and `~/.are-real-run/single-cohort.used`. A run that spent tokens and was not recordable is still a spent run: removing the markers
     for it is a decision about the budget, not a technicality.
 
 Not covered: the seed file is not read; the stream-based count has not been compared with the provider's billing; a deliberately hostile agent running as the same
-user can still tamper with files the launcher trusts (see the isolation limits); the binary is hashed and then executed by path, so a swap between the two is not excluded.
+user can still tamper with files the launcher trusts (see the isolation limits); the binary is hashed and then executed by its resolved path (one `realpath`, taken once), so a swap of the file's contents between the two is not excluded.
 
 Sources (retrieved 2026-12-03): the Claude Code CLI reference (code.claude.com/docs/en/cli-reference), its headless mode page
 (code.claude.com/docs/en/headless: stream-json, `system/init`, `system/api_retry`, SIGTERM exit status 143) and Agent SDK reference
