@@ -1545,6 +1545,44 @@ class RoundFourScanTest(PerCloneScanTest):
             self.assertEqual(rr.main(["scan", "--print-pins", "--config", str(cfg)]), 0)
         self.assertEqual(json.loads(buf.getvalue())["expected_config_files"], out["expected_config_files"])
 
+    def _restore(self, *paths) -> None:
+        for path in paths:
+            self.addCleanup(os.chmod, path, 0o755)
+
+    def test_an_unreadable_directory_is_a_violation_never_a_silent_skip(self) -> None:
+        hidden = Path(self.clones[0]) / "hidden"
+        hidden.mkdir()
+        (hidden / "CLAUDE.md").write_text("rules")
+        os.chmod(hidden, 0)
+        self._restore(hidden)
+        found = rr.scan_config_files(str(self.home), self.clones, [])
+        self.assertEqual(found[("workspace:0", "hidden")], "unreadable")
+        self.assertIn(("unexpected", "workspace:0", "hidden"), self.details())
+
+    def test_a_directory_with_search_but_no_read_permission_still_has_its_file_hashed(self) -> None:
+        anc = self.tmp / "anc" / "deep"
+        (anc / "c").mkdir(parents=True)
+        (self.tmp / "anc" / "CLAUDE.md").write_text("above")
+        os.chmod(self.tmp / "anc", 0o111)  # may be searched, not listed
+        self._restore(self.tmp / "anc")
+        found = rr.scan_config_files(str(self.home), self.clones, [], ancestors_of=[str(anc / "c")])
+        key = ("ancestor", str(self.tmp / "anc") + "/CLAUDE.md")
+        self.assertEqual(found.get(key), launcher.hashlib.sha256(b"above").hexdigest())
+        self.assertEqual(found[("ancestor", str(self.tmp / "anc") + "/.")], "unreadable")
+
+    def test_an_unreadable_ancestor_and_an_unreadable_eval_home_directory_are_violations(self) -> None:
+        anc = self.tmp / "anc2"
+        (anc / "deep" / "c").mkdir(parents=True)
+        os.chmod(anc, 0)
+        cmds = self.home / ".claude" / "commands"
+        cmds.mkdir()
+        (cmds / "x.md").write_text("x")
+        os.chmod(cmds, 0)
+        self._restore(anc, cmds)
+        found = rr.scan_config_files(str(self.home), self.clones, [], ancestors_of=[str(anc / "deep" / "c")])
+        self.assertTrue(any(k[0] == "ancestor" and v == "unreadable" for k, v in found.items()), found)
+        self.assertEqual(found[("eval_home", ".claude/commands")], "unreadable")
+
 
 class RoundFourGateTest(GateCase):
     def preflight(self, **kw):

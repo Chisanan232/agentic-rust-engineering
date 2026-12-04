@@ -590,7 +590,13 @@ def _ci_matches(base: str, rel: str, found: dict, scope: str, shown_base: str | 
             here = os.path.join(base, c) if c else base
             try:
                 names = os.listdir(here)
+            except (FileNotFoundError, NotADirectoryError):
+                continue  # nothing is there: not a violation
             except OSError:
+                # Fail closed: a directory that cannot be listed (mode 000, or search without read permission) is a violation, and the literal name is still tried
+                # with an exact lstat by the caller, so a file that can be opened but not listed is hashed or flagged and never silently skipped.
+                found[(scope, (shown_base or "") + (c or "."))] = "unreadable"
+                nxt.append(os.path.join(c, part) if c else part)
                 continue
             for n in names:
                 if n == part or _fold(n) == _fold(part):
@@ -639,7 +645,7 @@ def _walk_dir(base: str, rel_dir: str, scope: str, found: dict, skip: tuple[str,
                 found[(scope, (shown_prefix or "") + actual_dir)] = "not-a-plain-directory"
             continue
         count = 0
-        for dirpath, dirs, files in os.walk(root, followlinks=False, onerror=lambda e: found.__setitem__((scope, (shown_prefix or "") + actual_dir + "/<unreadable>"), "unreadable")):
+        for dirpath, dirs, files in os.walk(root, followlinks=False, onerror=lambda e: found.__setitem__((scope, (shown_prefix or "") + os.path.relpath(e.filename or root, base)), "unreadable")):
             rel_here = os.path.normpath(os.path.relpath(dirpath, base))
             if nested and dirpath == root:
                 dirs[:] = [d for d in dirs if d != ".git"]
