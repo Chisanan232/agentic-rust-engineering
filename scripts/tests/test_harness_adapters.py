@@ -92,9 +92,15 @@ class ClaudeParseTest(unittest.TestCase):
     def setUp(self) -> None:
         self.ev = events(ada.ClaudeCodeAgent(settings("claude-settings.json")), "claude-stream.jsonl")
 
+    def test_the_init_event_of_the_observed_shape_gives_plugins_permission_mode_and_cwd(self) -> None:
+        line = json.dumps({"type": "system", "subtype": "init", "cwd": "/w/clone", "tools": ["Bash", "Edit", "StructuredOutput"], "mcp_servers": [], "model": "claude-x-1",
+                           "permissionMode": "acceptEdits", "skills": ["debug"], "plugins": [{"name": "cc-plugin-privacy", "path": "builtin", "source": "cc-plugin-privacy@builtin"}]}).encode()
+        cfg = ada.ClaudeCodeAgent(settings("claude-settings.json")).parse(line)[0]["config"]
+        self.assertEqual((cfg["plugins"], cfg["permission_mode"], cfg["cwd"], cfg["tools"]), (["cc-plugin-privacy"], "acceptEdits", "/w/clone", ["Bash", "Edit", "StructuredOutput"]))
+
     def test_init_config_lacks_instruction_files_so_the_check_stays_open(self) -> None:
         init = self.ev[0]
-        self.assertEqual(init["config"], {"model_id": "model-under-test", "tools": ["Read", "Edit", "Bash"], "skills": [], "mcp_servers": []})
+        self.assertEqual(init["config"], {"model_id": "model-under-test", "tools": ["Read", "Edit", "Bash"], "skills": [], "mcp_servers": [], "plugins": [], "cwd": "<clone>"})
         with self.assertRaises(ValueError):
             launcher.col.effective_config({"ag7k2m": init["config"]})
 
@@ -500,10 +506,10 @@ class LaunchGateTest(CohortCase):
         a = ada.CodexAgent(settings("codex-settings.json"))
         (self.tmp / "home" / ".codex").mkdir()
         (self.tmp / "home" / ".codex" / "auth.json").write_text("login state, never read")
-        cfg = self.config(adapters=(a, ada.CodexAgent(settings("codex-settings.json"))), token_definition=launcher.TokenDefinition(["output"]), real_run_authorization="owner-record-1")
+        cfg = self.config(adapters=(a, ada.CodexAgent(settings("codex-settings.json"))), token_definition=launcher.TokenDefinition(["output"]), real_run_authorization="owner-record-1", real_run_gate=launcher.REAL_RUN_GATE, before_start=lambda c: None, observed_env_from_launcher=True)
         with self.assertRaisesRegex(launcher.LauncherError, "mid-run"):
             launcher.Cohort(cfg).check()
-        wrong = self.config(adapters=(a, ada.CodexAgent(settings("codex-settings.json"))), token_definition=launcher.TokenDefinition(["input", "output"]), real_run_authorization="owner-record-1")
+        wrong = self.config(adapters=(a, ada.CodexAgent(settings("codex-settings.json"))), token_definition=launcher.TokenDefinition(["input", "output"]), real_run_authorization="owner-record-1", real_run_gate=launcher.REAL_RUN_GATE, before_start=lambda c: None, observed_env_from_launcher=True)
         with self.assertRaisesRegex(launcher.LauncherError, "cannot measure"):
             launcher.Cohort(wrong).check()
 
@@ -512,7 +518,7 @@ class LaunchGateTest(CohortCase):
         a, b = ada.ClaudeCodeAgent(settings("claude-settings.json")), ada.ClaudeCodeAgent(settings("claude-settings.json"))
         with self.assertRaisesRegex(launcher.LauncherError, "NOT_RUN"):
             launcher.Cohort(self.config(adapters=(a, b))).check()
-        launcher.Cohort(self.config(adapters=(a, b), real_run_authorization="owner-record-1")).check()  # authorized, measurable, logged in: allowed to start
+        launcher.Cohort(self.config(adapters=(a, b), real_run_authorization="owner-record-1", real_run_gate=launcher.REAL_RUN_GATE, before_start=lambda c: None, observed_env_from_launcher=True)).check()  # authorized, measurable, logged in: allowed to start
         with self.assertRaisesRegex(launcher.LauncherError, "NOT_RUN"):
             launcher.Cohort(self.config(adapters=(a, b), real_run_authorization="  ")).check()
 

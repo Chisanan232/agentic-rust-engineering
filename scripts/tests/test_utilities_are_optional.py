@@ -23,6 +23,7 @@ UTILITIES = (
     "evaluation/harness/checklist.py",
     "evaluation/harness/checklist_2.py",
     "evaluation/harness/launcher.py",
+    "evaluation/harness/real_run.py",
     "evaluation/harness/adapters.py",
     "evaluation/harness/collectors.py",
     "evaluation/harness/score_cohort.py",

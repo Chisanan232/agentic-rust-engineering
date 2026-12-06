@@ -497,6 +497,33 @@ class ReviewFixTest(CohortCase):
         with self.assertRaises(launcher.NotRecordable):
             launcher.run_cohort(cfg)
 
+    def test_gated_provenance_lets_a_silent_agent_seal_only_when_the_launcher_vouches(self) -> None:
+        class Silent(ada.StubAgent):
+            def parse(self, line):
+                out = super().parse(line)
+                for e in out:
+                    if e["kind"] == "init":
+                        e["config"].pop("env_names", None)
+                        e["config"].pop("instruction_files", None)
+                return out
+        real = launcher.subprocess_checklist(str(HARNESS / "checklist_2.py"))
+        out = launcher.run_cohort(self.config(adapters=(Silent(), Silent()), checklist=real, observed_env_from_launcher=True, instruction_files_check=lambda c: [],
+                                              out_dir=str(self.tmp / "vouched")))
+        self.assertEqual((out["result"], out["reasons"]), ("harness_valid", []))
+        record = json.loads((self.tmp / "vouched" / "checklist-record.json").read_text())
+        self.assertEqual((record["environment_names_from"], record["instruction_files_from"]), ("launcher_built_and_asserted", "launcher_scan_against_pinned_list"))
+        # The launcher's list is what the checklist sees: a finding in it is an effective-configuration violation.
+        out = launcher.run_cohort(self.config(adapters=(Silent(), Silent()), checklist=real, observed_env_from_launcher=True,
+                                              instruction_files_check=lambda c: ["unexpected-workspace-0123456789"], out_dir=str(self.tmp / "found")))
+        self.assertEqual((out["result"], out["reasons"]), ("harness_invalid", ["effective_configuration_mismatch"]))
+
+    def test_the_stop_signal_is_configurable_and_sigkill_gives_a_negative_status_a_cli_cannot_choose(self) -> None:
+        for sig, expected in ((signal.SIGTERM, -15), (signal.SIGKILL, -9)):
+            out = launcher.run_cohort(self.config(("usage_hang", "usage_hang"), stub_usage=((400, 25), (401, 24)), token_cap=1000, stop_signal=sig,
+                                                  out_dir=str(self.tmp / f"sig{int(sig)}")))
+            ledger = json.loads(Path(out["ledger"]).read_text())
+            self.assertEqual({e["exit_code"] for e in ledger["events"] if e["type"] == "agent_exit"}, {expected})
+
     def test_refusals_for_unsafe_or_unknown_settings(self) -> None:
         for kw, text in ((dict(eval_home=os.path.expanduser("~")), "real home"), (dict(wall_cap_s=float("inf")), "finite"), (dict(wall_cap_s=float("nan")), "finite"),
                          (dict(token_cap=10), "token cap"), (dict(token_cap=True), "caps")):
@@ -515,7 +542,12 @@ class ReviewFixTest(CohortCase):
             evidence_class = "real_agent_run"
         with self.assertRaisesRegex(launcher.LauncherError, "NOT_RUN"):
             launcher.Cohort(self.config(adapters=(Real(), Real()))).check()
-        launcher.Cohort(self.config(adapters=(Real(), Real()), real_run_authorization="record-1")).check()
+        with self.assertRaisesRegex(launcher.LauncherError, "NOT_RUN"):  # a record string alone is not enough: only the gate passes the gate object
+            launcher.Cohort(self.config(adapters=(Real(), Real()), real_run_authorization="record-1")).check()
+        with self.assertRaisesRegex(launcher.LauncherError, "NOT_RUN"):  # the gate object alone is not enough either: the gate's own hooks are required
+            launcher.Cohort(self.config(adapters=(Real(), Real()), real_run_authorization="record-1", real_run_gate=launcher.REAL_RUN_GATE)).check()
+        launcher.Cohort(self.config(adapters=(Real(), Real()), real_run_authorization="record-1", real_run_gate=launcher.REAL_RUN_GATE, before_start=lambda c: None,
+                                    observed_env_from_launcher=True)).check()
 
     def test_a_cleanup_failure_does_not_mask_the_result(self) -> None:
         orig = launcher.safe_rmtree
@@ -1071,6 +1103,63 @@ class FollowUpTest(CohortCase):
             Path.unlink = real
         self.assertTrue((out / "abort-record.json").exists())  # the record is there although the removal failed
         self.assertIn("abort record takes precedence", errors.getvalue())
+
+
+class UsageEventStopTest(CohortCase):
+    """The token stop is decided on the usage event that reaches the threshold, not on the next poll."""
+
+    def started(self):
+        import types
+        cohort = launcher.Cohort(self.config(token_cap=1000))  # threshold 850
+        cohort.check()
+        cohort.setup()
+        self.addCleanup(cohort.close)
+        cohort.ledger = launcher.col.Ledger("wc-f05-isolated", cohort.cohort_id, "stub-host", 0.5, "cold", launcher.dt.datetime.now(launcher.dt.timezone.utc).astimezone)
+        for st in cohort.states:
+            st.proc = types.SimpleNamespace(returncode=0, pid=0)  # already exited: nothing is signalled
+        return cohort
+
+    @staticmethod
+    def usage(call_id: str, tokens: int) -> bytes:
+        return (json.dumps({"event": "usage", "id": call_id, "input": tokens, "cache_creation": 0, "cache_read": 0, "output": 0}) + "\n").encode()
+
+    def test_the_stop_is_decided_inside_the_event_that_reaches_the_threshold(self) -> None:
+        cohort = self.started()
+        cohort.all_started = True
+        cohort.handle(cohort.states[0], self.usage("m1", 500))
+        self.assertIsNone(cohort.stop_reason)
+        cohort.handle(cohort.states[1], self.usage("m2", 350))  # 850: exactly the threshold
+        self.assertEqual((cohort.stop_reason, cohort.stop_total), ("token_threshold", 850))
+        cohort.handle(cohort.states[0], self.usage("m3", 900))  # later events do not make a second decision
+        stops = [e for e in cohort.ledger.doc["events"] if e["type"] == "stop_started_by_harness"]
+        self.assertEqual(len(stops), 1)
+        self.assertEqual(cohort.stop_total, 850)
+
+    def test_one_below_the_threshold_does_not_stop(self) -> None:
+        cohort = self.started()
+        cohort.all_started = True
+        cohort.handle(cohort.states[0], self.usage("m1", 849))
+        self.assertIsNone(cohort.stop_reason)
+
+    def test_no_stop_is_decided_before_every_agent_has_started(self) -> None:
+        cohort = self.started()
+        cohort.handle(cohort.states[0], self.usage("m1", 5000))
+        self.assertIsNone(cohort.stop_reason)  # the poll loop will see it once both agents exist
+
+    def test_concurrent_readers_make_one_stop_decision(self) -> None:
+        cohort = self.started()
+        cohort.all_started = True
+        barrier = launcher.threading.Barrier(2)
+
+        def feed(i: int) -> None:
+            barrier.wait()
+            cohort.handle(cohort.states[i], self.usage(f"m{i}", 900))
+        threads = [launcher.threading.Thread(target=feed, args=(i,)) for i in (0, 1)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(len([e for e in cohort.ledger.doc["events"] if e["type"] == "stop_started_by_harness"]), 1)
 
 
 class ChecklistGateTest(CohortCase):
