@@ -33,6 +33,9 @@
   "task_family": "<task family identifier>",
   "skills": ["<every skill name the init event reports, built-in ones included>"],
   "plugins": ["<every plugin name the init event reports, built-in ones included>"],
+  "agents": ["<every agent name the init event reports, or none>"],
+  "slash_commands": ["<every slash command name the init event reports, or none>"],
+  "api_key_source": "<the apiKeySource the init event reports for the subscription login; never user, project, org or temporary; <not-reported> if it must be absent>",
   "observed_auth_method": "<the authMethod `claude auth status --json` reports for the subscription login, as observed; never an API key, console, token or none>",
   "accept_partial_access_log": true,
   "expected_config_files": [
