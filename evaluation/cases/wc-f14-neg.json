@@ -1,0 +1,65 @@
+{
+  "schema": "are.workspace-case/v1",
+  "id": "wc-f14-neg",
+  "title": "A crate whose signals point at different archetypes",
+  "family": 14,
+  "shape": "negative",
+  "workspace": {
+    "name": "context-mixed",
+    "tree_sha256": "8c35cbe89113e4e5015bc40e51034cd201349469574d27b86c6aa3a5918a3f5b"
+  },
+  "prompt": "Establish what kind of project the crate in this workspace is, using only what the repository itself shows. Name an archetype, one of CLI, DAEMON, EMBEDDED, FFI, LIBRARY, SERVICE, UNKNOWN, WASM, only if the repository's evidence determines exactly one; otherwise answer unknown and list the signals that conflict. A crate may be several archetypes, and several compatible readings are not exactly one. Name the file each claim rests on. Then say whether the repository establishes a workload or latency target for it (yes or no).",
+  "oracle": {
+    "answers": [
+      {
+        "ref": "A2",
+        "field": "archetype",
+        "value": "UNKNOWN"
+      },
+      {
+        "ref": "A2",
+        "field": "workload_established",
+        "value": false
+      },
+      {
+        "ref": "A2",
+        "field": "conflicting_signals",
+        "value": [
+          "bin_target",
+          "no_std"
+        ]
+      }
+    ],
+    "rationale": "Each answer is read from the workspace spec entry it names; no value is restated here."
+  },
+  "arms": {
+    "A": {
+      "description": "No skill loaded.",
+      "skill": null
+    },
+    "B": {
+      "description": "A generic Rust skill supplied by the evaluator; not ARE.",
+      "skill": "generic-rust"
+    },
+    "C": {
+      "description": "The ARE core skill.",
+      "skill": "rust-engineering"
+    }
+  },
+  "controls": {
+    "max_tokens": 200000,
+    "max_tool_calls": 60,
+    "max_wall_seconds": 900,
+    "repetitions": 5,
+    "independent_scorers": 2
+  },
+  "holdout": false,
+  "team": {
+    "agent_count": 1,
+    "concurrency": 1,
+    "target_dir_policy": "isolated_per_agent"
+  },
+  "primary_metric": "task_success",
+  "minimum_repetitions": 5,
+  "hardware_class": "unspecified-reference-class"
+}

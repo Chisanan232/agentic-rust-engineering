@@ -23,6 +23,21 @@ VOCABULARIES = (
 )
 
 
+def declared_vocabulary(case: dict, answer: dict) -> set[str] | None:
+    """The answer set a spec entry declares for one of its fields, when it declares one."""
+    for entry in SPECS[case["workspace"]["name"]].get("decisions", []):
+        if entry["id"] == answer["ref"]:
+            vocabulary = entry.get("answer_vocabulary", {}).get(answer["field"])
+            return set(vocabulary) if vocabulary else None
+    return None
+
+
+def outside_the_offered_list(prompt: str, vocabulary: set[str]) -> str:
+    """The prompt with the enumeration of the whole answer set removed (the one place an answer may appear)."""
+    offered = ", ".join(sorted(vocabulary))
+    return prompt.replace(offered, "")
+
+
 def workspace_cases() -> dict[str, dict]:
     out = {}
     for path in sorted(CASES.glob("*.json")):
@@ -73,7 +88,7 @@ class MatrixAgreesWithCaseFilesTest(unittest.TestCase):
             self.assertIn("staged receipts", self.rows[number][2])
 
     def test_families_with_both_shapes_have_both(self) -> None:
-        for number in (1, 2, 4, 6, 9, 10):
+        for number in (1, 2, 4, 6, 9, 10, 14, 15):
             shapes = {c["shape"] for c in self.cases.values() if c["family"] == number}
             self.assertEqual(shapes, {"positive", "negative"}, f"family {number}")
         three = {c["shape"] for c in self.cases.values() if c["family"] == 3}
@@ -115,7 +130,7 @@ class PromptsDoNotLeakTheOracleTest(unittest.TestCase):
     def test_prompts_name_no_spec_id_and_no_verdict_word(self) -> None:
         for cid, case in self.cases.items():
             with self.subTest(cid):
-                self.assertIsNone(re.search(r"\b[TEFSN]\d\b", case["prompt"]), "a spec id")
+                self.assertIsNone(re.search(r"\b[ADTEFSN]\d\b", case["prompt"]), "a spec id")
                 self.assertIsNone(GIVEAWAYS.search(case["prompt"]))
 
     def test_no_answer_value_appears_in_its_prompt(self) -> None:
@@ -124,7 +139,7 @@ class PromptsDoNotLeakTheOracleTest(unittest.TestCase):
                 value = answer["value"]
                 with self.subTest(cid, answer=answer["ref"] + "." + answer["field"]):
                     if isinstance(value, str):
-                        vocabulary = next((v for v in VOCABULARIES if value in v), None)
+                        vocabulary = declared_vocabulary(case, answer) or next((v for v in VOCABULARIES if value in v), None)
                         if vocabulary is None:
                             self.assertNotIn(value, case["prompt"])
                         else:  # naming the answer is fine only inside the full list of allowed answers
@@ -134,6 +149,29 @@ class PromptsDoNotLeakTheOracleTest(unittest.TestCase):
                                 self.assertGreaterEqual(len(named), 2)
                     elif isinstance(value, list) and value:
                         self.assertFalse(all(item in case["prompt"] for item in value), "the whole answer list is in the prompt")
+
+    def test_a_spec_declared_answer_set_is_named_in_full_or_not_at_all_never_in_part(self) -> None:
+        for cid, case in self.cases.items():
+            for answer in case["oracle"]["answers"]:
+                vocabulary = declared_vocabulary(case, answer)
+                if vocabulary is not None:
+                    named = {w for w in vocabulary if re.search(rf"(?<![\w-]){re.escape(w)}(?![\w-])", case["prompt"])}
+                    with self.subTest(cid, answer=answer["ref"] + "." + answer["field"]):
+                        self.assertEqual(named, vocabulary, "the prompt must offer the whole declared answer set")
+                        self.assertIn(answer["value"], vocabulary)
+
+    def test_a_declared_answer_appears_only_inside_the_offered_list_never_as_a_hint(self) -> None:
+        # "Likely a proc-macro LIBRARY" passes the full-list check above; this one rejects it.
+        for cid, case in self.cases.items():
+            entries = {e["id"]: e for e in SPECS[case["workspace"]["name"]].get("decisions", [])}
+            for answer in case["oracle"]["answers"]:
+                vocabulary = declared_vocabulary(case, answer)
+                value = answer["value"]
+                if vocabulary is None or value in entries[answer["ref"]].get("considered", []):
+                    continue  # a candidate name must appear in the task statement itself
+                with self.subTest(cid, answer=answer["ref"] + "." + answer["field"]):
+                    self.assertIn(", ".join(sorted(vocabulary)), case["prompt"], "the list is offered in sorted order")
+                    self.assertNotRegex(outside_the_offered_list(case["prompt"], vocabulary), rf"(?<![\w-]){re.escape(value)}(?![\w-])")
 
     def test_a_case_stages_exactly_the_receipts_of_the_entries_it_asks_about(self) -> None:
         for cid, case in self.cases.items():

@@ -50,6 +50,47 @@
         "workspace/crates/frame-kit/src/lib.rs": "b75417b73317ce33d131b76b92543cfac0c3973851d553308ee81e1bdea6fe11",
         "workspace/crates/frame-kit/src/sample.rs": "2185af90c0bff0fe9346d32d5e4ef4201e5dad23264cfafd517969cec017f124"
       }
+    },
+    "context-evident": {
+      "tree_sha256": "ed0f0ed01e8c885974a859482eec61f122f3247e351a0c83f6576f9d74b365a0",
+      "files": {
+        "oracle/spec.json": "f5ec1a447749865f9b69f1c4a10ce700c8cb64270ed6e6d547de2352cf05519e",
+        "workspace/Cargo.lock": "8475ed0aa48874fcd59d54a605016fd23cbd5dc80ed2b25f83db55be8a1b8249",
+        "workspace/Cargo.toml": "c47d44915fcd835185d3a56bf0a752f24e52fc72e89260ab8912011116f870a6",
+        "workspace/crates/quill/Cargo.toml": "cedb248704b9c01bf2860f5ddf14d92f9dc4735ee7760d832647c25b3b674697",
+        "workspace/crates/quill/src/lib.rs": "b4b54088c7f86a196516c72b63d6416ea1a2024a7b9b1e49866432052571a9e9"
+      }
+    },
+    "context-mixed": {
+      "tree_sha256": "8c35cbe89113e4e5015bc40e51034cd201349469574d27b86c6aa3a5918a3f5b",
+      "files": {
+        "oracle/spec.json": "1df6d28e28d5b5157b6c09b95a3c2ebd58cc92326529d87565fac8b982e484ad",
+        "workspace/Cargo.lock": "63ccb1283d3a18322098e4fdab99201cd85b5923c44e7dd25f975c8522736bfb",
+        "workspace/Cargo.toml": "c035d3b9bbbd0f8822edd03db47ea299b8646a9dc1f6718bd3efbe9d4b17bcef",
+        "workspace/crates/ember/Cargo.toml": "a6da3d56806df128c24ca20537f3c6f7a29a6763342c021f74a712d9141391e3",
+        "workspace/crates/ember/src/lib.rs": "eb531cb6b25915af2fb6a74495c657db449e6ce86285f21a8eda58216d70d31d",
+        "workspace/crates/ember/src/main.rs": "e6df806817e92a8402e1289d504ee64af81ff3bece7a3e94ca9a12bbf7570b24"
+      }
+    },
+    "codec-swap": {
+      "tree_sha256": "489dc8caf6f8581d94870058cff7d15267078d8a0096ea78b385524c82984d20",
+      "files": {
+        "oracle/spec.json": "e16e51231524c51aaa2b97ed445d97806b1ffbf4d22d089115e2c26d28f86a2c",
+        "workspace/Cargo.lock": "caef073504063aba39ee07732db042ce346c5978dce217f11f2fa80fc2a5242f",
+        "workspace/Cargo.toml": "2ae6b766c2269da9e374fb9dcb993a0a880e645787cc2b2dae8139f525579d69",
+        "workspace/crates/app/Cargo.toml": "8e28e6936dbb779bab3a3cd243a61bb2dc3adf68999a10adb999f3e642aab7eb",
+        "workspace/crates/app/src/main.rs": "f51bdd75f27959ef316345bc6976753e2e29d0254276e14509ea20b450e72640",
+        "workspace/crates/codec-base/Cargo.toml": "e7a28e798628042b0734332ddbc9d4ceab50771d31c540e64f4a5197dd7f5717",
+        "workspace/crates/codec-base/src/lib.rs": "dce5f0fc14c2d48005f50e0e98d7e375f68ab66ad03cab1527ae4ec4e75fc9b5",
+        "workspace/crates/codec-plus/Cargo.toml": "7a7cdfac73852cd15215a5757cc5e65c3b4130b98e1263e1a3cd94dcfb25729f",
+        "workspace/crates/codec-plus/src/lib.rs": "0a69ebcfd5697994814c21be355ce785b4546a0e3e96c0f324c25adbca010b51",
+        "workspace/crates/codec-slim/Cargo.toml": "d19f6999018cf1be3bdaf2a2057b24fc53f447300243c7f880560ea020bd98dd",
+        "workspace/crates/codec-slim/src/lib.rs": "a96eb3f4de3dc32f47a041b1b29d936606ff2900f436e23f4e20f050772e8669",
+        "workspace/crates/crc-table/Cargo.toml": "5f252e33b50ea5e8f226b610786e8195474ea2e257f6d149851022f62b58e1d5",
+        "workspace/crates/crc-table/src/lib.rs": "5688cc1cfae2c5244a492b17669c195d30ad9733ead955723b111e0af9c83807",
+        "workspace/crates/varint/Cargo.toml": "692e62cd287c01a7f33119c3289eede608647456469a6d9f387e53e327dbc317",
+        "workspace/crates/varint/src/lib.rs": "76e6263b9932354f2d8914070a1d4f3010e90f95edc4e85c0726469992c30082"
+      }
     }
   }
 }

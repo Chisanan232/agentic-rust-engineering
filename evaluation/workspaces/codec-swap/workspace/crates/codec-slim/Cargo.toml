@@ -1,0 +1,10 @@
+[package]
+name = "codec-slim"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version = "1.74"
+
+[features]
+fast = []
+small = []

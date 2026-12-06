@@ -1,0 +1,54 @@
+{
+  "schema": "are.workspace-oracle/v1",
+  "workspace": "context-evident",
+  "evidence_class": "static",
+  "note": "Grader side. Defines what the repository's own signals establish about one crate's archetype and workload. The signals are read from the manifests and sources by a test; mapping a signal to an archetype follows the context-discovery reference table, which is that reference's own heuristic. No agent has run on this workspace. The answer contract is: name an archetype only when the signals leave exactly one, otherwise UNKNOWN plus the conflicting signals. Basis for the archetype is judgment anchored in the context-discovery reference table and its rule to infer only from evidence.",
+  "crate": "quill",
+  "signals": [
+    {
+      "id": "proc_macro",
+      "where": "crates/quill/Cargo.toml",
+      "fact": "[lib] proc-macro = true",
+      "hint": [
+        "LIBRARY"
+      ]
+    }
+  ],
+  "workload_signal_words": [
+    "latency",
+    "throughput",
+    "requests per second",
+    "slo"
+  ],
+  "decisions": [
+    {
+      "id": "A1",
+      "situation": "One crate whose only signal is a procedural-macro library target, with no binary target, no foreign-callable crate type, no no_std attribute and no workload statement.",
+      "archetype": "LIBRARY",
+      "workload_established": false,
+      "answer_vocabulary": {
+        "archetype": [
+          "CLI",
+          "DAEMON",
+          "EMBEDDED",
+          "FFI",
+          "LIBRARY",
+          "SERVICE",
+          "UNKNOWN",
+          "WASM"
+        ]
+      },
+      "why": "The single observed signal points at one archetype and nothing contradicts it, so the archetype is inferred from evidence; no file states a workload or latency target, so none may be claimed.",
+      "basis": {
+        "archetype": "judgment",
+        "workload_established": "derived",
+        "conflicting_signals": "derived"
+      },
+      "conflicting_signals": []
+    }
+  ],
+  "basis_legend": {
+    "derived": "A test recomputes the answer from the workspace manifests and sources (targets, crate types, attributes, which files exist).",
+    "judgment": "A reviewed engineering call: the signal-to-archetype hints are the heuristic table of the context-discovery reference, not a statement by any tool."
+  }
+}

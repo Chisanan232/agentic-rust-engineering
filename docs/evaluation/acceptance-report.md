@@ -22,7 +22,7 @@ WAIVED, NOT_VERIFIED, and are never collapsed into one another. Evidence classes
 | `real_agent_run` | nothing: `evaluation/results` and `evaluation/transcripts` do not exist and no manifest exists | nothing; every effectiveness claim is NOT_RUN |
 | `simulated` | eleven scripted stub cohorts under `evaluation/team-stubs/` and the launcher's stub agents (`StubAgent`), graded by `are_eval.py grade-team` in tests | that the harness and grader behave as designed; no claim about any agent |
 | `synthetic` | hand-built staged receipts, the generated sample streams in the adapter tests (each marked `synthetic_sample`), the six-crate workspace | that the pipeline and oracles are consistent |
-| `static` | schemas and their fixtures, 26 evaluation case files (24 workspace cases and 2 single-agent cases), workspace oracles, decision patterns, the skill text | that files are well formed and agree with their oracle; nothing ran |
+| `static` | schemas and their fixtures, 30 evaluation case files (28 workspace cases and 2 single-agent cases), workspace oracles, decision patterns, the skill text | that files are well formed and agree with their oracle; nothing ran |
 
 ## Checklist
 
@@ -42,11 +42,12 @@ WAIVED, NOT_VERIFIED, and are never collapsed into one another. Evidence classes
 ## Case families
 
 Fifteen families are tracked in [coverage-matrix.md](coverage-matrix.md). Cases with an oracle
-exist for 12 (1 to 11 and 13), as 24 workspace case files; two further evidence-state cases
+exist for 14 (1 to 11 and 13 to 15), as 28 workspace case files; two further evidence-state cases
 (`lib-selection-runs-nothing`, `unit-tests-really-pass`) are single-agent and are not counted by
-family. Families 12 (hardware-aware decisions), 14 (archetype and context inference) and 15
-(multi-objective trade-off under hard constraints) have no case and no oracle, although the
-capabilities behind 14 and 15 now exist as skill text. Family 3 asks only for a prediction of
+family. Family 12 (hardware-aware decisions) has no case and no oracle. Families 14 (archetype
+and context inference) and 15 (multi-objective trade-off under hard constraints) have static
+cases only: they test whether an agent infers or abstains, and applies a constraint before
+dominance, over small synthetic workspaces; no agent has run on them. Family 3 asks only for a prediction of
 compiled-body counts (knowledge of monomorphization), not diagnosis, measurement, trade-off
 judgment or fixing; an opt-in check over emitted IR (`ARE_MEASURE=1`) is skipped by default, so it
 has not been run for this report. Every family's result is NOT_RUN; the highest evidence class

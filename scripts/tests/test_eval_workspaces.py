@@ -33,7 +33,7 @@ GIVEAWAYS = re.compile(
     re.IGNORECASE,
 )
 # Workspaces whose cases hand an agent no receipt; every other workspace must have `staged/`.
-WITHOUT_STAGED = frozenset({"generic-bloat"})
+WITHOUT_STAGED = frozenset({"generic-bloat", "context-evident", "context-mixed", "codec-swap"})
 FORBIDDEN_IN_BUILD_SCRIPTS = re.compile(r"std::net|Command::new|TcpStream|reqwest|curl|http://|https://")
 
 

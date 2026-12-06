@@ -1,0 +1,9 @@
+[package]
+name = "quill"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+rust-version = "1.70"
+
+[lib]
+proc-macro = true
