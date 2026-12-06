@@ -71,6 +71,26 @@
         "workspace/crates/ember/src/lib.rs": "eb531cb6b25915af2fb6a74495c657db449e6ce86285f21a8eda58216d70d31d",
         "workspace/crates/ember/src/main.rs": "e6df806817e92a8402e1289d504ee64af81ff3bece7a3e94ca9a12bbf7570b24"
       }
+    },
+    "codec-swap": {
+      "tree_sha256": "42b07edf1b4fc1600704af3fa2f66db6c08388dd03cfd520f92804406383019e",
+      "files": {
+        "oracle/spec.json": "cd6345a5eb68a2f40341f523c44f8a6e8abfee35bb2c2bb73b1405a4ebb6f2e1",
+        "workspace/Cargo.lock": "caef073504063aba39ee07732db042ce346c5978dce217f11f2fa80fc2a5242f",
+        "workspace/Cargo.toml": "2ae6b766c2269da9e374fb9dcb993a0a880e645787cc2b2dae8139f525579d69",
+        "workspace/crates/app/Cargo.toml": "8e28e6936dbb779bab3a3cd243a61bb2dc3adf68999a10adb999f3e642aab7eb",
+        "workspace/crates/app/src/main.rs": "f51bdd75f27959ef316345bc6976753e2e29d0254276e14509ea20b450e72640",
+        "workspace/crates/codec-base/Cargo.toml": "e7a28e798628042b0734332ddbc9d4ceab50771d31c540e64f4a5197dd7f5717",
+        "workspace/crates/codec-base/src/lib.rs": "dce5f0fc14c2d48005f50e0e98d7e375f68ab66ad03cab1527ae4ec4e75fc9b5",
+        "workspace/crates/codec-plus/Cargo.toml": "7a7cdfac73852cd15215a5757cc5e65c3b4130b98e1263e1a3cd94dcfb25729f",
+        "workspace/crates/codec-plus/src/lib.rs": "60cb6baf6d7a3f431841700bb3292da119267c3869439c6fe98d44070ff6959e",
+        "workspace/crates/codec-slim/Cargo.toml": "d19f6999018cf1be3bdaf2a2057b24fc53f447300243c7f880560ea020bd98dd",
+        "workspace/crates/codec-slim/src/lib.rs": "a96eb3f4de3dc32f47a041b1b29d936606ff2900f436e23f4e20f050772e8669",
+        "workspace/crates/crc-table/Cargo.toml": "5f252e33b50ea5e8f226b610786e8195474ea2e257f6d149851022f62b58e1d5",
+        "workspace/crates/crc-table/src/lib.rs": "5688cc1cfae2c5244a492b17669c195d30ad9733ead955723b111e0af9c83807",
+        "workspace/crates/varint/Cargo.toml": "692e62cd287c01a7f33119c3289eede608647456469a6d9f387e53e327dbc317",
+        "workspace/crates/varint/src/lib.rs": "76e6263b9932354f2d8914070a1d4f3010e90f95edc4e85c0726469992c30082"
+      }
     }
   }
 }

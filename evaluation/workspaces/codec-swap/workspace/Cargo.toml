@@ -1,0 +1,17 @@
+[workspace]
+members = [
+    "crates/app",
+    "crates/codec-base",
+    "crates/codec-plus",
+    "crates/codec-slim",
+    "crates/crc-table",
+    "crates/varint",
+]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+publish = false
+# The oldest toolchain the project supports; every member must build on it.
+rust-version = "1.70"
