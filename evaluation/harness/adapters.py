@@ -340,6 +340,17 @@ class ClaudeCodeAgent(Adapter):
             names = _names(doc.get("plugins"))  # observed offline: a list of {"name", "path", "source"}
             if names is not None:
                 cfg["plugins"] = names
+            for ours in ("agents", "slash_commands"):  # reported by the CLI's init event on some versions; compared by the real-run gate when present
+                names = _names(doc.get(ours))
+                if names is not None:
+                    cfg[ours] = names
+            for ours in ("additional_directories", "memory_paths"):
+                v = doc.get(ours)
+                if isinstance(v, list) and len(v) <= 64 and all(isinstance(x, str) and len(x) <= 4096 for x in v):
+                    cfg[ours] = list(v)
+            for ours, theirs in (("api_key_source", "apiKeySource"), ("output_style", "output_style")):
+                if isinstance(doc.get(theirs), str) and len(doc[theirs]) <= 100:
+                    cfg[ours] = doc[theirs]
             for ours, theirs in (("permission_mode", "permissionMode"), ("cwd", "cwd")):
                 if isinstance(doc.get(theirs), str) and len(doc[theirs]) <= 4096:
                     cfg[ours] = doc[theirs]

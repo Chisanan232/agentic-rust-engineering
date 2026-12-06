@@ -64,6 +64,7 @@ Heavy step
 from __future__ import annotations
 
 import argparse
+import atexit
 import datetime as dt
 import hashlib
 import importlib.util
@@ -200,6 +201,8 @@ class CohortConfig:
     real_run_authorization: str = ""  # a reference to the owner's authorization record; required for any real_agent_run adapter
     utc_now: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.timezone.utc)
     monotonic: Callable[[], float] = time.monotonic
+    wall_clock: Callable[[], float] = time.time  # the wall cap is the larger of the monotonic and the wall-clock elapsed time: a host that sleeps stops one of them, never both
+    parent_watchdog: bool = False  # real-run gate only: a supervisor process that kills the agents' process groups if this process disappears (even by SIGKILL)
     sleep: Callable[[float], None] = time.sleep
     sampler: Callable[[set[int], int], list[str]] | None = None
     init_check: Callable[["AgentState", dict], list[str]] | None = None  # real-run gate only: names of the fields of an agent's init event that differ from the pins; any means kill both agents at once
@@ -308,6 +311,9 @@ class Cohort:
         self.stop_at = 0.0
         self.stop_total: int | None = None  # the enforced aggregate at the moment the stop was decided
         self.all_started = False
+        self.signal_cause: str | None = None  # the name of the signal that ended the launcher, if one did
+        self.end_scan_ran = False  # the instruction-file scan at the end of the run executed
+        self.watchdog: subprocess.Popen | None = None
         self.init_mismatch: dict | None = None  # {"agent_label", "fields"}: an init event that does not match the pins, names only
         self.input_problems: list[str] = []  # why a checklist input could not be supplied: named in the checklist record and the abort record, never silent
 
@@ -619,7 +625,11 @@ class Cohort:
         started_at = self.now_text()
         self.started_at = started_at
         start = cfg.monotonic()
+        wall_start = cfg.wall_clock()
         threads = []
+        if cfg.parent_watchdog:
+            self.start_watchdog()
+        _LIVE.add(self)
         for st in self.states:
             usage = cfg.stub_usage[st.index]
             ctx = ada.AgentContext(st.label, st.index, st.clone, self.base, self.states[1 - st.index].label, self.canary_copies.get(st.label),
@@ -627,6 +637,7 @@ class Cohort:
             with open(Path(self.run_dir) / "agents" / st.label / "stderr.log", "wb") as err:  # closed on every path, including a failed spawn
                 st.proc = subprocess.Popen(st.adapter.argv(ctx), cwd=st.clone, env=st.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
                                            start_new_session=True, close_fds=True, shell=False)
+            self.watch_group(st.proc.pid)
             with self.lock:
                 self.ledger.add("spawn", agent_label=st.label)
             t = threading.Thread(target=self.reader, args=(st,), daemon=True)
@@ -638,6 +649,8 @@ class Cohort:
         last_sample = -1e9
         try:
             while not all(self.exited(s) for s in self.states):
+                if self.signal_cause is not None:
+                    raise LauncherError(f"run aborted: the launcher received {self.signal_cause} (cause=launcher_signal); both agent process groups were killed")
                 if self.init_mismatch is not None:
                     self.abort_label = self.init_mismatch["agent_label"]
                     raise LauncherError("run aborted: an agent's init event does not match the pins (fields: " + ", ".join(self.init_mismatch["fields"]) + ")")
@@ -658,7 +671,7 @@ class Cohort:
                         raise LauncherError("a counted token component was not measured during the run")
                     if total is not None and total * 100 >= cfg.token_cap * 85:  # exact: no rounding of the threshold
                         self.stop("token_threshold")
-                    elif now - start >= cfg.wall_cap_s:
+                    elif max(now - start, cfg.wall_clock() - wall_start) >= cfg.wall_cap_s:
                         self.stop("time_limit")
                 elif now - self.stop_at >= cfg.grace_s:
                     for s in self.states:
@@ -684,6 +697,8 @@ class Cohort:
             self.abort_label = held[0].label
             raise LauncherError("run aborted: a process outside the agent's process group still holds its output pipe")
         self.drain_pushes()
+        if self.signal_cause is not None:
+            raise LauncherError(f"run aborted: the launcher received {self.signal_cause} (cause=launcher_signal)")
         if self.init_mismatch is not None:  # the agents ended before the loop saw it
             self.abort_label = self.init_mismatch["agent_label"]
             raise LauncherError("run aborted: an agent's init event does not match the pins (fields: " + ", ".join(self.init_mismatch["fields"]) + ")")
@@ -692,6 +707,46 @@ class Cohort:
         if self.push_unverified:
             raise NotRecordable("a push could not be attributed to an agent")
         self.ended_at = self.now_text()
+
+    def start_watchdog(self) -> None:
+        """A supervisor in its own session that holds the read end of a pipe from this process: if this process disappears by any means, even SIGKILL, the pipe
+        closes and the supervisor kills every agent process group it was told about. Stdlib only; the group ids are sent right after each spawn."""
+        self.watchdog = subprocess.Popen([sys.executable, "-B", "-I", "-c", WATCHDOG_SOURCE], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+
+    def watch_group(self, pgid: int) -> None:
+        if self.watchdog is not None and self.watchdog.stdin is not None:
+            try:
+                self.watchdog.stdin.write(f"{int(pgid)}\n".encode())
+                self.watchdog.stdin.flush()
+            except OSError:
+                pass
+
+    def stop_watchdog(self) -> None:
+        """Normal end: tell the supervisor everything is over so that it exits without killing anything."""
+        wd, self.watchdog = self.watchdog, None
+        if wd is None:
+            return
+        try:
+            if wd.stdin is not None:
+                wd.stdin.write(b"done\n")
+                wd.stdin.close()
+        except OSError:
+            pass
+        try:
+            wd.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            wd.kill()
+            wd.wait()
+
+    def kill_all_groups(self) -> None:
+        """Signal-handler safe: SIGKILL every agent group that is not yet reaped. Idempotent, never raises."""
+        for s in list(getattr(self, "states", [])):
+            try:
+                if s.proc is not None:
+                    self.kill_group(s, signal.SIGKILL)
+            except BaseException:  # noqa: BLE001 - a handler must not raise
+                pass
 
     def abort_all(self) -> None:
         for s in self.states:
@@ -877,6 +932,7 @@ class Cohort:
             reports = {s.label: dict(s.config or {}) for s in self.states}
             if cfg.instruction_files_check is not None:  # provenance: the launcher's own file scan against the owner's pinned list
                 found = cfg.instruction_files_check(self)
+                self.end_scan_ran = True
                 for rep in reports.values():
                     rep["instruction_files"] = list(found)
             for rep in reports.values():
@@ -968,7 +1024,8 @@ class Cohort:
             reason = str(exc)[:300] if isinstance(exc, LauncherError) else type(exc).__name__
             doc = {"kind": type(exc).__name__, "reason": reason, "agent_label": self.abort_label, "cohort_id": getattr(self, "cohort_id", None),
                    "agent_labels": [s.label for s in getattr(self, "states", [])], "input_problems": list(getattr(self, "input_problems", [])),
-                   "init_mismatch": getattr(self, "init_mismatch", None)}
+                   "init_mismatch": getattr(self, "init_mismatch", None), "cause": "launcher_signal" if getattr(self, "signal_cause", None) else None,
+                   "signal": getattr(self, "signal_cause", None), "end_scan_ran": bool(getattr(self, "end_scan_ran", False))}
             write_atomic(out_dir / "abort-record.json", json.dumps(doc, indent=2).encode("utf-8"))  # first: a failed removal below must not lose it
         except OSError:
             print("launcher: could not write the abort record", file=sys.stderr)
@@ -997,9 +1054,47 @@ class Cohort:
                 print(f"launcher: could not remove the run directory ({type(exc).__name__}); it needs a manual look", file=sys.stderr)
 
 
+WATCHDOG_SOURCE = """import os, signal, sys
+groups = []
+for line in sys.stdin:
+    t = line.strip()
+    if t == "done":
+        sys.exit(0)
+    if t.isdigit():
+        groups.append(int(t))
+for g in groups:
+    try:
+        os.killpg(g, signal.SIGKILL)
+    except OSError:
+        pass
+"""
+_LIVE: set = set()
+HANDLED_SIGNALS = tuple(getattr(signal, n) for n in ("SIGHUP", "SIGTERM", "SIGINT") if hasattr(signal, n))
+
+
+def _kill_live_cohorts() -> None:
+    """Best effort at interpreter exit (atexit): no agent group outlives the launcher."""
+    for c in list(_LIVE):
+        c.kill_all_groups()
+
+
+atexit.register(_kill_live_cohorts)
+
+
 def run_cohort(cfg: CohortConfig) -> dict:
     cohort = Cohort(cfg)
     cohort.check()
+    previous: dict = {}
+
+    def on_signal(signum, frame):  # noqa: ARG001
+        # Re-entrant safe: the cause is recorded once, the kill is idempotent and nothing is raised, so a second Ctrl-C during cleanup changes nothing.
+        if cohort.signal_cause is None:
+            cohort.signal_cause = signal.Signals(signum).name
+        cohort.kill_all_groups()
+
+    if threading.current_thread() is threading.main_thread():
+        for sig in HANDLED_SIGNALS:
+            previous[sig] = signal.signal(sig, on_signal)
     try:
         cohort.setup()
         result = cohort.execute()
@@ -1011,7 +1106,11 @@ def run_cohort(cfg: CohortConfig) -> dict:
         raise
     finally:
         cohort.abort_all() if getattr(cohort, "states", None) else None
+        cohort.stop_watchdog()
+        _LIVE.discard(cohort)
         cohort.close()
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 VERDICT_OF_EXIT = {0: "harness_valid", 1: "harness_invalid", 3: "stop", 4: "unverifiable"}

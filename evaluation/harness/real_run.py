@@ -111,7 +111,12 @@ DENIED_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL",
 # reference (https://code.claude.com/docs/en/env-vars, retrieved 2026-12-04): DISABLE_AUTOUPDATER=1 disables automatic background updates;
 # CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC disables auto-updates, telemetry, error reporting, the feedback command and feature-flag fetching;
 # DISABLE_TELEMETRY and DISABLE_ERROR_REPORTING opt out of telemetry and error reporting. Nothing else is added.
-FIXED_AGENT_ENV = {"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1"}
+# ENABLE_CLAUDEAI_MCP_SERVERS=false stops the CLI from fetching the account's claude.ai MCP servers (official page code.claude.com/docs/en/env-vars, retrieved
+# 2026-12-04: "Set to `false` to stop Claude Code from fetching claude.ai MCP servers. Enabled by default for logged-in users"). CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1
+# skips registering the official plugin marketplace (same page and date: "Set to `1`"; read once, usually at a machine's first interactive launch, so it may
+# have no effect on a home that has already been used: UNVERIFIED for `-p` runs).
+FIXED_AGENT_ENV = {"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_TELEMETRY": "1", "DISABLE_ERROR_REPORTING": "1",
+                   "ENABLE_CLAUDEAI_MCP_SERVERS": "false", "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1"}
 # The complete set of names an agent's process may have. Anything else is refused: the launcher's environment builder and this list must agree.
 AGENT_ENV_ALLOWED = frozenset({
     "GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL", "PATH", "HOME", "CARGO_HOME", "CARGO_TARGET_DIR",
@@ -120,10 +125,14 @@ AGENT_ENV_ALLOWED = frozenset({
 AUTH_KEYS = ("schema", "adapter", "token_components", "token_cap", "stop_threshold", "wall_cap_s", "pinned_settings", "cli_sha256", "login_type", "paid_overage_disabled",
              "toolchain_path", "toolchain_roots",
              "frozen_are_commit", "bundle_sha256", "workspace_tree_sha256", "scorer_version", "scorer_sha256", "checklist_version", "checklist_sha256",
-             "arm", "case_id", "task_family", "skills", "plugins", "observed_auth_method", "accept_partial_access_log", "expected_config_files", "host")
+             "arm", "case_id", "task_family", "skills", "plugins", "agents", "slash_commands", "observed_auth_method", "api_key_source", "accept_partial_access_log", "expected_config_files", "host")
 HOST_KEYS = ("description", "arch", "os_name", "os_version", "cpu_count", "memory_gb")
 ARCHES = ("arm64", "x86_64")
-CONFIG_SCOPES = ("eval_home", "workspace", "ancestor", "managed", "plugin")
+CONFIG_SCOPES = ("eval_home", "workspace", "ancestor", "managed")
+PLUGIN_SCOPE_RE = re.compile(r"plugin:[0-9]{1,2}\Z")  # the index of the `--plugin-dir` in the pinned arguments: two plugin directories never share a key
+API_KEY_SOURCES_REFUSED = ("user", "project", "org", "temporary")  # the apiKeySource values that name a stored API key (Agent SDK reference, from memory of its type: UNVERIFIED)
+NOT_REPORTED = "<not-reported>"  # the pin that says the init event must NOT carry apiKeySource
+API_KEY_SOURCE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_.\-]{0,39}\Z")
 HEX40, HEX64 = re.compile(r"[0-9a-f]{40}\Z"), re.compile(r"[0-9a-f]{64}\Z")
 MAX_AUTH_BYTES = 64 * 1024
 MIN_PYTHON = (3, 9)  # the gate tests pass on 3.9.6, 3.12 and 3.14 on the reference host; older interpreters are refused up front
@@ -141,6 +150,8 @@ RESULT_LIMITATIONS = [
     "The environment names and the instruction-file list given to the checklist are the launcher's own (launcher-built environment, launcher file scan against the owner's pinned list), not agent reports; login state files are not read.",
     "Markers and checks detect and refuse; agents run as the same operating-system user as the launcher.",
     "The subscription login and the account's paid-overage setting are the owner's attestation: the harness cannot see either.",
+    "A Claude agent ended by SIGKILL sends no result event, so the transcript's tokens are not_measured; the authoritative numbers are the stream-based ones in real-run-result.json.",
+    "The launcher can be ended by SIGHUP, SIGTERM and SIGINT without leaving an agent running, and a supervisor process kills the agent groups if the launcher disappears; a launcher killed by SIGKILL while the supervisor is also killed cannot be handled.",
     "A failure before any usage (a login or CLI error) still consumes the one-shot markers; the result then says no_nonzero_usage_seen and only the owner may remove a marker.",
 ]
 # Candidate instruction/settings files, relative to a base directory (a clone, an ancestor of a clone, the evaluation home, a plugin directory).
@@ -254,7 +265,7 @@ def _valid_expected(entries: object) -> None:
         raise _refuse("expected_config_files must be a list of at most %d entries" % MAX_CONFIG_FILES)
     seen = set()
     for e in entries:
-        if not (isinstance(e, dict) and set(e) == {"scope", "path", "sha256"} and e["scope"] in CONFIG_SCOPES and isinstance(e["path"], str) and e["path"]
+        if not (isinstance(e, dict) and set(e) == {"scope", "path", "sha256"} and (e["scope"] in CONFIG_SCOPES or PLUGIN_SCOPE_RE.match(e["scope"]) is not None) and isinstance(e["path"], str) and e["path"]
                 and len(e["path"]) <= 500 and "\0" not in e["path"] and isinstance(e["sha256"], str) and HEX64.match(e["sha256"])):
             raise _refuse("each expected config file is {scope, path, sha256}")
         absolute = e["scope"] in ("ancestor", "managed")
@@ -340,6 +351,12 @@ def validate_authorization(doc: object) -> "ada.PinnedSettings":
         raise _refuse("skills must be a list of names (plugin:skill is accepted); pin exactly the list the init event reports, built-in skills included")
     if not (isinstance(doc["plugins"], list) and all(isinstance(x, str) and col.NAME_RE.match(x) for x in doc["plugins"])):
         raise _refuse("plugins must be a list of plugin names: exactly the list the init event reports (built-in plugins included)")
+    for key in ("agents", "slash_commands"):
+        if not (isinstance(doc[key], list) and all(isinstance(x, str) and col.NAME_RE.match(x) for x in doc[key])):
+            raise _refuse(f"{key} must be a list of names: exactly the list the init event reports, or [] when it reports none")
+    source = doc["api_key_source"]
+    if not (isinstance(source, str) and (API_KEY_SOURCE_RE.match(source) or source == NOT_REPORTED)) or source in API_KEY_SOURCES_REFUSED:
+        raise _refuse("api_key_source must be the apiKeySource the init event reports for the subscription login (never a stored API key source), or " + NOT_REPORTED)
     method = doc["observed_auth_method"]
     if not (isinstance(method, str) and AUTH_METHOD_RE.match(method)) or any(bad in method for bad in AUTH_METHOD_REFUSED):
         raise _refuse("observed_auth_method must be the authMethod that `auth status --json` reports for the subscription login (never an API key, console, token or none)")
@@ -631,6 +648,42 @@ def _hash_under(base: str, rel: str, scope: str, found: dict, shown_prefix: str 
             found[key] = "unreadable"
 
 
+NESTED_DIRS_FOLDED = frozenset({"skills", "commands", "agents", "rules"})
+REGISTRY_FILES = (".claude/plugins/known_marketplaces.json", ".claude/plugins/installed_plugins.json")
+MAX_REGISTRY_BYTES = 1024 * 1024
+
+
+def _nested_selected(rel: str) -> bool:
+    """Whether a file under a clone is one the CLI could read as instruction or settings: an instruction file by name at any depth, anything under a
+    `.claude/{skills,commands,agents,rules}` at any depth, or a `.claude/settings*.json` at any depth. Names are compared case- and normalisation-insensitively."""
+    parts = [_fold(x) for x in rel.split(os.sep) if x]
+    if not parts:
+        return False
+    if parts[-1] in NESTED_FOLDED:
+        return True
+    for i, part in enumerate(parts[:-1]):
+        if part == ".claude":
+            if len(parts) > i + 2 and parts[i + 1] in NESTED_DIRS_FOLDED:
+                return True
+            if len(parts) == i + 2 and parts[i + 1].startswith("settings") and parts[i + 1].endswith(".json"):
+                return True
+    return False
+
+
+def _registry_problem(path: str) -> str | None:
+    """None for a plain, size-bounded file holding a JSON object, else the marker the scan records. Only the structure is judged, never the content."""
+    try:
+        st = os.lstat(path)
+        if stat_mod.S_ISLNK(st.st_mode) or not stat_mod.S_ISREG(st.st_mode) or st.st_size > MAX_REGISTRY_BYTES:
+            return "not-a-plain-file"
+        doc = json.loads(Path(path).read_bytes().decode("utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RecursionError, UnicodeDecodeError):
+        return "unreadable"
+    return None if isinstance(doc, dict) else "not-a-json-object"
+
+
 def _skipped(rel: str, skip: tuple[str, ...]) -> bool:
     return any(rel == sk or rel.startswith(sk + os.sep) for sk in skip)
 
@@ -650,13 +703,22 @@ def _walk_dir(base: str, rel_dir: str, scope: str, found: dict, skip: tuple[str,
             if nested and dirpath == root:
                 dirs[:] = [d for d in dirs if d != ".git"]
             linked_dirs = [d for d in dirs if os.path.islink(os.path.join(dirpath, d))]
+            for d in dirs:  # a directory standing where an allowlisted registry file belongs
+                if d not in linked_dirs and os.path.normpath(os.path.join(rel_here, d)) in REGISTRY_FILES and skip:
+                    found[(scope, (shown_prefix or "") + os.path.normpath(os.path.join(rel_here, d)))] = "not-a-plain-file"
             dirs[:] = [d for d in dirs if d in linked_dirs or not _skipped(os.path.normpath(os.path.join(rel_here, d)), skip)]
             for name in files + linked_dirs:
                 rel = os.path.normpath(os.path.join(rel_here, name))
                 is_link = os.path.islink(os.path.join(dirpath, name))
                 if _skipped(rel, skip) and not is_link:
-                    continue  # runtime state; a link in its place is flagged below
-                if nested and not is_link and _fold(name) not in NESTED_FOLDED:
+                    if rel in REGISTRY_FILES:  # allowed by name; it must be a plain, bounded JSON object
+                        problem = _registry_problem(os.path.join(base, rel))
+                        if problem:
+                            found[(scope, (shown_prefix or "") + rel)] = problem
+                    elif rel in skip:  # a plain file where the directory `plugins/store` belongs
+                        found[(scope, (shown_prefix or "") + rel)] = "not-a-plain-directory"
+                    continue  # the rest is runtime state; a link in its place is flagged below
+                if nested and not is_link and not _nested_selected(rel):
                     continue
                 count += 1
                 if count > MAX_SCAN_FILES:
@@ -698,8 +760,8 @@ def scan_config_files(eval_home: str, clones: list[str], plugin_dirs: list[str],
     for d in MANAGED_DIRS:
         parent, name = os.path.split(d)
         _walk_dir(os.path.realpath(parent), name, "managed", found, shown_prefix=parent + "/")
-    for d in plugin_dirs:
-        _walk_dir(d, ".", "plugin", found)
+    for i, d in enumerate(plugin_dirs):
+        _walk_dir(d, ".", f"plugin:{i}", found)
     return found
 
 
@@ -896,6 +958,10 @@ def build_result(cohort, ctx: dict, result: dict | None, exc: BaseException | No
         "limitations": list(RESULT_LIMITATIONS),
     }
     doc["init_mismatch"] = getattr(cohort, "init_mismatch", None)
+    doc["cause"] = "launcher_signal" if getattr(cohort, "signal_cause", None) else None
+    doc["signal"] = getattr(cohort, "signal_cause", None)
+    doc["start_scan_ran"] = ctx.get("scans_run", 0) >= 1
+    doc["end_scan_ran"] = bool(getattr(cohort, "end_scan_ran", False))  # false: config_violations describes the start scan only, an empty list does not mean the end was checked
     doc["config_violations"] = [{"kind": k, "scope": sc, "path": pth} for k, sc, pth in ctx.get("config_violation_details", [])]
     doc["login_check"] = ctx.get("login")
     if result is not None:
@@ -967,17 +1033,20 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
 
     def violations(cohort) -> list[str]:
         clones = [s.clone for s in cohort.states]
+        ctx["scans_run"] = ctx.get("scans_run", 0) + 1  # the first call is the start scan (before_start), the second the end scan (the launcher's input provenance)
         details = config_violation_details(scan_config_files(config["eval_home"], clones, plugins), doc["expected_config_files"], len(clones))
         ctx["config_violation_details"] = details
         return sorted({violation_ident(*d) for d in details})
 
     pinned_tools = set(settings.tools) | {STRUCTURED_OUTPUT_TOOL}
     pinned_skills, pinned_plugins = set(doc["skills"]), set(doc["plugins"])
+    pinned_agents, pinned_commands = set(doc["agents"]), set(doc["slash_commands"])
     pinned_mode = settings.permission_mode or "default"
+    allowed_roots = [os.path.realpath(config["eval_home"]), os.path.realpath(config["run_root"])]
 
     def init_check(st, found: dict) -> list[str]:
-        """Names of the init-event fields that differ from the pins. A missing or malformed field counts as a difference; the cwd and the permission mode are
-        compared when the event reports them."""
+        """Names of the init-event fields that differ from the pins. A missing or malformed field counts as a difference; the permission mode, the cwd and the
+        apiKeySource are REQUIRED. The agents, slash commands, output style, extra directories and memory paths are compared when the event reports them."""
         def names(key):
             v = found.get(key)
             return set(v) if isinstance(v, (list, tuple, set)) and all(isinstance(x, str) for x in v) else None
@@ -992,13 +1061,35 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
             bad.append("mcp_servers")
         if names("plugins") != pinned_plugins:
             bad.append("plugins")
-        if "permission_mode" in found and found["permission_mode"] != pinned_mode:
+        if found.get("permission_mode") != pinned_mode:
             bad.append("permission_mode")
-        if "cwd" in found and not (isinstance(found["cwd"], str) and os.path.realpath(found["cwd"]) == os.path.realpath(st.clone)):
+        if not (isinstance(found.get("cwd"), str) and os.path.realpath(found["cwd"]) == os.path.realpath(st.clone)):
             bad.append("cwd")
+        source = found.get("api_key_source")
+        if (source is not None) if doc["api_key_source"] == NOT_REPORTED else source != doc["api_key_source"]:
+            bad.append("api_key_source")
+        for key, pinned in (("agents", pinned_agents), ("slash_commands", pinned_commands)):
+            if key in found and names(key) != pinned:
+                bad.append(key)
+        if "output_style" in found and found["output_style"] != "default":
+            bad.append("output_style")
+        if "additional_directories" in found and found["additional_directories"] != []:
+            bad.append("additional_directories")
+        if "memory_paths" in found:
+            paths = found["memory_paths"]
+            roots = [os.path.realpath(st.clone), *allowed_roots]
+            if not (isinstance(paths, list) and all(isinstance(x, str) and any(os.path.realpath(x) == r or os.path.realpath(x).startswith(r + os.sep) for r in roots) for x in paths)):
+                bad.append("memory_paths")
         return bad
 
     def before_start(cohort) -> None:
+        # Hash again at spawn time: what was checked at preparation is what is about to run (the CLI file, the workspace and the bundle).
+        try:
+            if not hmac.compare_digest(probes.cli_sha256(settings.cli_path), doc["cli_sha256"]):
+                raise GateError("NOT_RUN: the CLI binary changed between the checks and the launch")
+        except OSError:
+            raise GateError("NOT_RUN: the CLI binary cannot be read at launch") from None
+        verify_trees(auth, config)
         verify_agent_environment(cohort.states)  # assertion at launch, on the environments the launcher actually built
         bad = violations(cohort)
         if bad:
@@ -1029,7 +1120,7 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
         toolchain_path=doc["toolchain_path"], watch_dirs=list(watch), extra_env=dict(FIXED_AGENT_ENV),
         host_machine_class=launcher.utc_ident(f"{observed['arch']}-{observed['os_name']}".lower()), real_run_authorization=auth.sha256,
         before_start=before_start, on_finish=on_finish, init_check=init_check, stop_signal=signal.SIGKILL, real_run_gate=launcher.REAL_RUN_GATE,
-        observed_env_from_launcher=True, instruction_files_check=violations)
+        observed_env_from_launcher=True, instruction_files_check=violations, parent_watchdog=True)
     ctx["login"] = login
     prepared = Prepared(cfg, ctx, auth, config, out_dir, plugins, login)
     prepared.violations = violations  # type: ignore[attr-defined]
