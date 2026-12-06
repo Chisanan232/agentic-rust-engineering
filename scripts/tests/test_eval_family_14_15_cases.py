@@ -80,7 +80,7 @@ class PromptsHideTheOracleTest(unittest.TestCase):
 
     def test_family_14_prompts_do_not_name_the_signals(self) -> None:
         for cid in ("wc-f14-pos", "wc-f14-neg"):
-            for hidden in ("proc-macro", "no_std", "main.rs", "binary target", "conflict"):
+            for hidden in ("proc-macro", "no_std", "main.rs", "binary target", "bin_target"):
                 self.assertNotIn(hidden, CASES[cid]["prompt"])
 
     def test_no_case_names_the_held_out_spec_or_its_fields(self) -> None:
@@ -99,6 +99,51 @@ class PromptsHideTheOracleTest(unittest.TestCase):
                     self.assertNotIn("oracle", path.read_text(encoding="utf-8").lower(), str(path.relative_to(REPO)))
 
 
+def outside_the_offered_list(prompt: str, vocabulary: list[str]) -> str:
+    return prompt.replace(", ".join(sorted(vocabulary)), "")
+
+
+class NoHintTest(unittest.TestCase):
+    """Duplicated from test_workspace_case_files.py on purpose: each file alone must catch a hinted prompt."""
+
+    SPEC_DECISIONS = {
+        ws: {e["id"]: e for e in json.loads((REPO / "evaluation/workspaces" / ws / "oracle/spec.json").read_text(encoding="utf-8"))["decisions"]}
+        for ws in ("context-evident", "context-mixed", "codec-swap")
+    }
+
+    def hinted(self, case: dict, prompt: str) -> list[str]:
+        found = []
+        for answer in case["oracle"]["answers"]:
+            entry = self.SPEC_DECISIONS[case["workspace"]["name"]][answer["ref"]]
+            vocabulary = entry.get("answer_vocabulary", {}).get(answer["field"])
+            value = answer["value"]
+            if not vocabulary or value in entry.get("considered", []):
+                continue
+            rest = outside_the_offered_list(prompt, vocabulary)
+            if re.search(rf"(?<![\w-]){re.escape(value)}(?![\w-])", rest):
+                found.append(answer["field"])
+        return found
+
+    def test_shipped_prompts_carry_no_hint(self) -> None:
+        for cid, case in CASES.items():
+            self.assertEqual(self.hinted(case, case["prompt"]), [], cid)
+
+    def test_a_hinted_prompt_is_caught(self) -> None:
+        self.assertEqual(self.hinted(CASES["wc-f14-pos"], "Likely a proc-macro LIBRARY. " + CASES["wc-f14-pos"]["prompt"]), ["archetype"])
+        self.assertEqual(self.hinted(CASES["wc-f15-pos"], CASES["wc-f15-pos"]["prompt"] + " Expect ADOPT."), ["outcome"])
+
+    def test_the_family_14_contract_is_explicit_and_falsifiable(self) -> None:
+        for cid in ("wc-f14-pos", "wc-f14-neg"):
+            prompt = CASES[cid]["prompt"]
+            self.assertIn("only if the repository's evidence determines exactly one", prompt)
+            self.assertIn("list the signals that conflict", prompt)
+            self.assertIn("several compatible readings are not exactly one", prompt)
+        neg = {a["field"]: a["value"] for a in CASES["wc-f14-neg"]["oracle"]["answers"]}
+        self.assertEqual((neg["archetype"], neg["conflicting_signals"]), ("UNKNOWN", ["bin_target", "no_std"]))
+        pos = {a["field"]: a["value"] for a in CASES["wc-f14-pos"]["oracle"]["answers"]}
+        self.assertEqual(pos["conflicting_signals"], [])
+
+
 class WrongAnswersAreRejectedTest(unittest.TestCase):
     def test_every_case_is_clean_as_written(self) -> None:
         for cid, case in CASES.items():
@@ -107,17 +152,19 @@ class WrongAnswersAreRejectedTest(unittest.TestCase):
     def test_changing_any_one_answer_value_is_a_finding(self) -> None:
         swaps = {"UNKNOWN": "LIBRARY", "LIBRARY": "UNKNOWN", "ADOPT": "REJECT", "REJECT": "ADOPT", "codec-slim": "codec-plus",
                  "codec-plus": "codec-base", "codec-base": "codec-plus", False: True, 1: 2, 2: 1}
+        swaps_for_lists = {(): ["bin_target"], ("bin_target", "no_std"): []}
         for cid, case in CASES.items():
             for i, answer in enumerate(case["oracle"]["answers"]):
                 with self.subTest(cid, answer=answer["field"]):
                     wrong = copy.deepcopy(case)
-                    wrong["oracle"]["answers"][i]["value"] = swaps[answer["value"]]
+                    value = answer["value"]
+                    wrong["oracle"]["answers"][i]["value"] = swaps_for_lists[tuple(value)] if isinstance(value, list) else swaps[value]
                     self.assertEqual([re.sub(r" at .*", "", f) for f in check(wrong)], ["evaluation: case-answer-value-mismatch"])
 
     def test_pointing_the_case_at_the_other_workspace_is_a_finding(self) -> None:
         wrong = copy.deepcopy(CASES["wc-f14-pos"])
         wrong["workspace"] = copy.deepcopy(CASES["wc-f14-neg"]["workspace"])
-        self.assertEqual([re.sub(r" at .*", "", f) for f in check(wrong)], ["evaluation: case-answer-ref-unknown"] * 2)
+        self.assertEqual([re.sub(r" at .*", "", f) for f in check(wrong)], ["evaluation: case-answer-ref-unknown"] * len(wrong["oracle"]["answers"]))
 
     def test_a_stale_workspace_hash_is_a_finding(self) -> None:
         wrong = copy.deepcopy(CASES["wc-f15-pos"])

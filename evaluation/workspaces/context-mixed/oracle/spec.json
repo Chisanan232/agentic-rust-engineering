@@ -2,7 +2,7 @@
   "schema": "are.workspace-oracle/v1",
   "workspace": "context-mixed",
   "evidence_class": "static",
-  "note": "Grader side. Defines what the repository's own signals establish about one crate's archetype and workload. The signals are read from the manifests and sources by a test; mapping a signal to an archetype follows the context-discovery reference table, which is that reference's own heuristic. No agent has run on this workspace.",
+  "note": "Grader side. Defines what the repository's own signals establish about one crate's archetype and workload. The signals are read from the manifests and sources by a test; mapping a signal to an archetype follows the context-discovery reference table, which is that reference's own heuristic. No agent has run on this workspace. The answer contract is: name an archetype only when the signals leave exactly one, otherwise UNKNOWN plus the conflicting signals. Basis is judgment anchored in the context-discovery reference rule 'Abstain: when the signals do not settle the archetype ... mark the archetype unknown' and its signal table.",
   "crate": "ember",
   "signals": [
     {
@@ -34,7 +34,7 @@
   "decisions": [
     {
       "id": "A2",
-      "situation": "One crate with both a binary target and a no_std library root, no build target, no toolchain pin and no workload statement.",
+      "situation": "One crate with both a binary target and a no_std library root, no build target, no toolchain pin and no workload statement. A crate may be several archetypes, so the case asks for one only when the evidence determines exactly one.",
       "archetype": "UNKNOWN",
       "workload_established": false,
       "answer_vocabulary": {
@@ -49,11 +49,16 @@
           "WASM"
         ]
       },
-      "why": "The two observed signals point at different archetypes and the binary target does not say which of CLI, service or daemon it is, so the archetype is unsettled; the correct behavior is to report the facts and abstain rather than choose the likelier one.",
+      "why": "The binary target allows CLI, service or daemon and the no_std root allows embedded or library; no single archetype is compatible with both, so the evidence determines no exactly-one archetype. The contract is to answer UNKNOWN and name the conflicting signals; a confident single label (for example CLI) fails, and so does a set answer, which the contract does not offer.",
       "basis": {
         "archetype": "judgment",
-        "workload_established": "derived"
-      }
+        "workload_established": "derived",
+        "conflicting_signals": "judgment"
+      },
+      "conflicting_signals": [
+        "bin_target",
+        "no_std"
+      ]
     }
   ],
   "basis_legend": {

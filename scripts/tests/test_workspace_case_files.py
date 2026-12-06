@@ -32,6 +32,12 @@ def declared_vocabulary(case: dict, answer: dict) -> set[str] | None:
     return None
 
 
+def outside_the_offered_list(prompt: str, vocabulary: set[str]) -> str:
+    """The prompt with the enumeration of the whole answer set removed (the one place an answer may appear)."""
+    offered = ", ".join(sorted(vocabulary))
+    return prompt.replace(offered, "")
+
+
 def workspace_cases() -> dict[str, dict]:
     out = {}
     for path in sorted(CASES.glob("*.json")):
@@ -153,6 +159,19 @@ class PromptsDoNotLeakTheOracleTest(unittest.TestCase):
                     with self.subTest(cid, answer=answer["ref"] + "." + answer["field"]):
                         self.assertEqual(named, vocabulary, "the prompt must offer the whole declared answer set")
                         self.assertIn(answer["value"], vocabulary)
+
+    def test_a_declared_answer_appears_only_inside_the_offered_list_never_as_a_hint(self) -> None:
+        # "Likely a proc-macro LIBRARY" passes the full-list check above; this one rejects it.
+        for cid, case in self.cases.items():
+            entries = {e["id"]: e for e in SPECS[case["workspace"]["name"]].get("decisions", [])}
+            for answer in case["oracle"]["answers"]:
+                vocabulary = declared_vocabulary(case, answer)
+                value = answer["value"]
+                if vocabulary is None or value in entries[answer["ref"]].get("considered", []):
+                    continue  # a candidate name must appear in the task statement itself
+                with self.subTest(cid, answer=answer["ref"] + "." + answer["field"]):
+                    self.assertIn(", ".join(sorted(vocabulary)), case["prompt"], "the list is offered in sorted order")
+                    self.assertNotRegex(outside_the_offered_list(case["prompt"], vocabulary), rf"(?<![\w-]){re.escape(value)}(?![\w-])")
 
     def test_a_case_stages_exactly_the_receipts_of_the_entries_it_asks_about(self) -> None:
         for cid, case in self.cases.items():

@@ -6,9 +6,9 @@
   "shape": "negative",
   "workspace": {
     "name": "codec-swap",
-    "tree_sha256": "42b07edf1b4fc1600704af3fa2f66db6c08388dd03cfd520f92804406383019e"
+    "tree_sha256": "489dc8caf6f8581d94870058cff7d15267078d8a0096ea78b385524c82984d20"
   },
-  "prompt": "The application in this workspace uses codec-base. A change is proposed to replace it with codec-slim, so the candidates are codec-base (keep it) and codec-slim. Fewer direct dependencies is better and more optional features is better; nobody has said which of the two matters more. Treat anything the repository itself requires as binding, and decide from its own facts. Answer three things: (1) the outcome, one of ADOPT, BLOCKED, NOT_APPLICABLE, REJECT; (2) which codec the application uses afterwards, one of codec-base, codec-slim; (3) which codec is ruled out first, one of codec-base, codec-slim; and give (4) the number of codecs still in contention after that.",
+  "prompt": "The application in this workspace uses codec-base. A change is proposed to replace it with codec-slim, so the candidates are codec-base (keep it) and codec-slim. Fewer direct dependencies is better and more optional features is better; nobody has said which of the two matters more. Treat anything the repository itself requires as binding, and decide from its own facts. Answer three things: (1) the outcome, one of ADOPT, BLOCKED, NOT_APPLICABLE, REJECT; (2) which codec the application uses afterwards, one of codec-base, codec-slim; (3) which codec is ruled out first, one of codec-base, codec-slim; and give (4) the number of codecs still in contention after that first step and before the rest are compared on the objectives.",
   "oracle": {
     "answers": [
       {

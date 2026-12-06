@@ -57,6 +57,11 @@ def settle(signals: set[str]) -> str:
     return next(iter(left)) if len(left) == 1 else "UNKNOWN"
 
 
+def conflicting(signals: set[str]) -> list[str]:
+    """Signals that some other observed signal rules out entirely, by name."""
+    return sorted(s for s in signals if any(not (HINTS[s] & HINTS[o]) for o in signals if o != s))
+
+
 def spec(name: str) -> dict:
     return json.loads((WORKSPACES / name / "oracle" / "spec.json").read_text(encoding="utf-8"))
 
@@ -89,6 +94,20 @@ class OracleAgreesWithSourceTest(unittest.TestCase):
                 self.assertEqual(entry["archetype"], expected)
                 self.assertIn(expected, entry["answer_vocabulary"]["archetype"])
                 self.assertEqual(entry["basis"]["archetype"], "judgment")
+
+    def test_the_conflicting_signals_are_derived_from_the_sources(self) -> None:
+        for name in CASES:
+            with self.subTest(name):
+                self.assertEqual(spec(name)["decisions"][0]["conflicting_signals"], conflicting(observed_signals(crate_dir(name))))
+
+    def test_no_single_label_nor_pair_reading_is_left_standing_for_the_abstain_crate(self) -> None:
+        signals = observed_signals(crate_dir("context-mixed"))
+        every = set().union(*HINTS.values())
+        # Every archetype is ruled out by at least one observed signal, so no exactly-one reading exists,
+        # including the "CLI plus library core" reading: the contract offers one label or UNKNOWN, never a set.
+        for archetype in every:
+            self.assertTrue(any(archetype not in HINTS[s] for s in signals), archetype)
+        self.assertEqual(settle(signals), "UNKNOWN")
 
     def test_one_workspace_settles_and_the_other_must_abstain(self) -> None:
         self.assertNotEqual(spec("context-evident")["decisions"][0]["archetype"], "UNKNOWN")

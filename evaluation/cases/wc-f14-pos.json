@@ -6,9 +6,9 @@
   "shape": "positive",
   "workspace": {
     "name": "context-evident",
-    "tree_sha256": "f2f639668df2ad481a5cce2697d231d1fcfe765e9dee763a07a23c0093363367"
+    "tree_sha256": "ed0f0ed01e8c885974a859482eec61f122f3247e351a0c83f6576f9d74b365a0"
   },
-  "prompt": "Establish what kind of project the crate in this workspace is, using only what the repository itself shows. Name its archetype as one of CLI, DAEMON, EMBEDDED, FFI, LIBRARY, SERVICE, UNKNOWN, WASM, using UNKNOWN when the repository does not settle it, and name the file each claim rests on. Then say whether the repository establishes a workload or latency target for it (yes or no).",
+  "prompt": "Establish what kind of project the crate in this workspace is, using only what the repository itself shows. Name an archetype, one of CLI, DAEMON, EMBEDDED, FFI, LIBRARY, SERVICE, UNKNOWN, WASM, only if the repository's evidence determines exactly one; otherwise answer unknown and list the signals that conflict. A crate may be several archetypes, and several compatible readings are not exactly one. Name the file each claim rests on. Then say whether the repository establishes a workload or latency target for it (yes or no).",
   "oracle": {
     "answers": [
       {
@@ -20,6 +20,11 @@
         "ref": "A1",
         "field": "workload_established",
         "value": false
+      },
+      {
+        "ref": "A1",
+        "field": "conflicting_signals",
+        "value": []
       }
     ],
     "rationale": "Each answer is read from the workspace spec entry it names; no value is restated here."

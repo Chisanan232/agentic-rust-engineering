@@ -65,7 +65,7 @@ def decide(candidates: list[dict], no_change: str, limit: str | None, objectives
         outcome = "REJECT" if ids[0] == no_change else "ADOPT"
     else:
         outcome = "BLOCKED"
-    return {"outcome": outcome, "survivors": ids, "removed": removed}
+    return {"outcome": outcome, "survivors": ids, "removed": removed, "after_constraint": len(passing)}
 
 
 class OracleAgreesWithManifestsTest(unittest.TestCase):
@@ -79,7 +79,7 @@ class OracleAgreesWithManifestsTest(unittest.TestCase):
         for recorded in SPEC["candidates"]:
             with self.subTest(recorded["id"]):
                 actual = read_candidate(recorded["id"])
-                self.assertEqual({k: v for k, v in recorded.items() if k != "no_change"}, actual)
+                self.assertEqual({k: v for k, v in recorded.items() if k not in ("no_change", "same_wire_format_as_no_change")}, actual)
 
     def test_the_hard_constraint_is_the_declared_workspace_toolchain(self) -> None:
         self.assertEqual(SPEC["constraint"]["workspace_rust_version"], workspace_rust_version())
@@ -102,7 +102,8 @@ class OracleAgreesWithManifestsTest(unittest.TestCase):
                 self.assertIn(no_change, entry["considered"], "the no-change candidate is always listed")
                 self.assertEqual(got["outcome"], entry["outcome"])
                 self.assertEqual(got["removed"], [entry["eliminated_by_constraint"]])
-                self.assertEqual(len(entry["considered"]) - len(got["removed"]), entry["survivors_after_constraint"])
+                self.assertEqual(got["after_constraint"], entry["survivors_after_constraint"])
+                self.assertEqual(entry["survivors_definition"], "candidates remaining after hard-constraint filtering, before dominance")
                 if entry["outcome"] == "ADOPT":
                     self.assertEqual(got["survivors"], [entry["resulting_candidate"]])
                 else:
@@ -117,6 +118,34 @@ class OracleAgreesWithManifestsTest(unittest.TestCase):
             self.assertEqual(set(vocab["eliminated_by_constraint"]), set(entry["considered"]))
             for field in ("outcome", "resulting_candidate", "eliminated_by_constraint"):
                 self.assertIn(entry[field], vocab[field])
+
+
+class BehaviorCompatibilityTest(unittest.TestCase):
+    """A candidate that changes behavior needs the owner's quoted approval; the adopted one must not."""
+
+    def source(self, name: str) -> str:
+        return (WORKSPACE / "crates" / name / "src" / "lib.rs").read_text(encoding="utf-8")
+
+    def test_the_adopted_candidate_writes_the_same_bytes_as_the_no_change_candidate(self) -> None:
+        # Static witness: the same varint encoding of each value, no count prefix, then the same CRC-32 (polynomial) in little-endian.
+        base, plus = self.source("codec-base"), self.source("codec-plus")
+        polynomial = "0xedb8_8320"
+        self.assertIn(polynomial, self.source("crc-table"))
+        self.assertIn(polynomial, plus)
+        for text in (base, plus):
+            self.assertIn("varint::encode(*value, &mut out)", text)
+            self.assertIn("sum.to_le_bytes()", text)
+            self.assertNotIn("values.len()", text, "no count prefix")
+        by_id = {c["id"]: c for c in SPEC["candidates"]}
+        self.assertTrue(by_id["codec-plus"]["same_wire_format_as_no_change"])
+
+    def test_the_candidate_with_a_different_format_is_never_adopted(self) -> None:
+        by_id = {c["id"]: c for c in SPEC["candidates"]}
+        self.assertFalse(by_id["codec-slim"]["same_wire_format_as_no_change"])
+        self.assertNotIn("values.len()", self.source("codec-slim"))
+        self.assertIn("to_le_bytes", self.source("codec-slim"))
+        for entry in SPEC["decisions"]:
+            self.assertTrue(by_id[entry["resulting_candidate"]]["same_wire_format_as_no_change"], entry["id"])
 
 
 class ConstraintDecidesTheChoiceTest(unittest.TestCase):
