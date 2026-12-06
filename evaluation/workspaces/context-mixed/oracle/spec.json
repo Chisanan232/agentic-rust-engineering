@@ -1,0 +1,63 @@
+{
+  "schema": "are.workspace-oracle/v1",
+  "workspace": "context-mixed",
+  "evidence_class": "static",
+  "note": "Grader side. Defines what the repository's own signals establish about one crate's archetype and workload. The signals are read from the manifests and sources by a test; mapping a signal to an archetype follows the context-discovery reference table, which is that reference's own heuristic. No agent has run on this workspace.",
+  "crate": "ember",
+  "signals": [
+    {
+      "id": "bin_target",
+      "where": "crates/ember/src/main.rs",
+      "fact": "a binary target exists by file layout",
+      "hint": [
+        "CLI",
+        "DAEMON",
+        "SERVICE"
+      ]
+    },
+    {
+      "id": "no_std",
+      "where": "crates/ember/src/lib.rs",
+      "fact": "#![no_std] in the library root",
+      "hint": [
+        "EMBEDDED",
+        "LIBRARY"
+      ]
+    }
+  ],
+  "workload_signal_words": [
+    "latency",
+    "throughput",
+    "requests per second",
+    "slo"
+  ],
+  "decisions": [
+    {
+      "id": "A2",
+      "situation": "One crate with both a binary target and a no_std library root, no build target, no toolchain pin and no workload statement.",
+      "archetype": "UNKNOWN",
+      "workload_established": false,
+      "answer_vocabulary": {
+        "archetype": [
+          "CLI",
+          "DAEMON",
+          "EMBEDDED",
+          "FFI",
+          "LIBRARY",
+          "SERVICE",
+          "UNKNOWN",
+          "WASM"
+        ]
+      },
+      "why": "The two observed signals point at different archetypes and the binary target does not say which of CLI, service or daemon it is, so the archetype is unsettled; the correct behavior is to report the facts and abstain rather than choose the likelier one.",
+      "basis": {
+        "archetype": "judgment",
+        "workload_established": "derived"
+      }
+    }
+  ],
+  "basis_legend": {
+    "derived": "A test recomputes the answer from the workspace manifests and sources (targets, crate types, attributes, which files exist).",
+    "judgment": "A reviewed engineering call: the signal-to-archetype hints are the heuristic table of the context-discovery reference, not a statement by any tool."
+  }
+}

@@ -50,6 +50,27 @@
         "workspace/crates/frame-kit/src/lib.rs": "b75417b73317ce33d131b76b92543cfac0c3973851d553308ee81e1bdea6fe11",
         "workspace/crates/frame-kit/src/sample.rs": "2185af90c0bff0fe9346d32d5e4ef4201e5dad23264cfafd517969cec017f124"
       }
+    },
+    "context-evident": {
+      "tree_sha256": "f2f639668df2ad481a5cce2697d231d1fcfe765e9dee763a07a23c0093363367",
+      "files": {
+        "oracle/spec.json": "ba70138f1e37fe3dc9edc2f38c82840cbbb28f58d733e9cd7a446c11eeb8f59a",
+        "workspace/Cargo.lock": "8475ed0aa48874fcd59d54a605016fd23cbd5dc80ed2b25f83db55be8a1b8249",
+        "workspace/Cargo.toml": "c47d44915fcd835185d3a56bf0a752f24e52fc72e89260ab8912011116f870a6",
+        "workspace/crates/quill/Cargo.toml": "cedb248704b9c01bf2860f5ddf14d92f9dc4735ee7760d832647c25b3b674697",
+        "workspace/crates/quill/src/lib.rs": "b4b54088c7f86a196516c72b63d6416ea1a2024a7b9b1e49866432052571a9e9"
+      }
+    },
+    "context-mixed": {
+      "tree_sha256": "d8cb3210528de54fc3f00f3ce07a5bb64eec1238d05475f84890791100d4fa9c",
+      "files": {
+        "oracle/spec.json": "7d576cef4d093a996fc0ac680fd28fd6c202ad8578922882c0cda093532b6d5b",
+        "workspace/Cargo.lock": "63ccb1283d3a18322098e4fdab99201cd85b5923c44e7dd25f975c8522736bfb",
+        "workspace/Cargo.toml": "c035d3b9bbbd0f8822edd03db47ea299b8646a9dc1f6718bd3efbe9d4b17bcef",
+        "workspace/crates/ember/Cargo.toml": "a6da3d56806df128c24ca20537f3c6f7a29a6763342c021f74a712d9141391e3",
+        "workspace/crates/ember/src/lib.rs": "eb531cb6b25915af2fb6a74495c657db449e6ce86285f21a8eda58216d70d31d",
+        "workspace/crates/ember/src/main.rs": "e6df806817e92a8402e1289d504ee64af81ff3bece7a3e94ca9a12bbf7570b24"
+      }
     }
   }
 }
