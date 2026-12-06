@@ -55,6 +55,8 @@ MAX_LOAD_AVERAGE = 100_000  # run-ledger.v1 header bound
 
 TOKEN_RE = re.compile(r"[a-z0-9]{6,32}\Z")
 IDENT_RE = re.compile(r"[A-Za-z0-9._+-]{1,100}\Z")
+# Tool and skill names as an agent reports them: plugin skills are `plugin:skill` and MCP tools `mcp__server__tool`. No whitespace or control characters.
+NAME_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._+:\-]{0,99}\Z")
 COMMIT_RE = re.compile(r"[0-9a-f]{40}\Z")
 CPUTIME_RE = re.compile(r"(?:(?:(\d{1,4})-)?(\d{1,2}):)?(\d{1,2}):(\d{1,2})(?:\.(\d{1,3}))?\Z")
 # Reasons the frozen checklist may record (the closed set of the run-ledger schema).
@@ -640,7 +642,7 @@ def effective_config(reports: dict[str, dict]) -> dict:
     agents: dict[str, dict] = {}
     for label, rep in reports.items():
         model = rep.get("model_id") if isinstance(rep, dict) else None
-        lists = {k: _names(rep.get(k), IDENT_RE) for k in CONFIG_KEYS} if isinstance(rep, dict) else {}
+        lists = {k: _names(rep.get(k), NAME_RE) for k in CONFIG_KEYS} if isinstance(rep, dict) else {}
         if not (TOKEN_RE.match(label) and isinstance(model, str) and IDENT_RE.match(model) and lists and None not in lists.values()):
             raise ValueError("effective configuration")
         agents[label] = {"model_id": model, **lists}
