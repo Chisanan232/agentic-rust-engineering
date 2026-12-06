@@ -66,7 +66,8 @@ facts; contribute a generic version with its own evidence and exceptions.
   moving it. Re-run `check_policy.py` on your overlays after every update,
   because pattern ids and classes can change.
 - Run the repository checkers (`check_hygiene.py`, `check_skills.py`,
-  `check_patterns.py`, `check_schemas.py`, `evaluation/runner/are_eval.py static`)
+  `check_patterns.py`, `check_schemas.py`, `check_policy.py`,
+  `evaluation/runner/are_eval.py static`)
   on your copy before relying on it.
 
 ## Evidence classes

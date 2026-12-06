@@ -31,6 +31,11 @@ jobs:
         run: python3 -I scripts/check_skills.py
       - name: Check schemas and fixtures
         run: python3 -I scripts/check_schemas.py
+      # Fixture overlays only: the repository ships no real policy overlay, so
+      # a bare run would cover zero files. The invalid fixtures are exercised by
+      # the unit tests, which expect each to be refused.
+      - name: Check policy overlay fixtures
+        run: python3 -I scripts/check_policy.py scripts/tests/fixtures/check_policy/valid
       - name: Check evaluation fixtures, cases and results
         run: python3 -I evaluation/runner/are_eval.py static
       - name: Test the scan
