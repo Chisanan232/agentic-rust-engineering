@@ -64,6 +64,7 @@ Heavy step
 from __future__ import annotations
 
 import argparse
+import atexit
 import datetime as dt
 import hashlib
 import importlib.util
@@ -138,6 +139,9 @@ FROZEN_CHECKLIST_SHA256 = "76ce78b5ac83e19c53b2f03f17a0d230c4111b8e34ae550169268
 OS_INJECTED_NAMES = ("__CF_USER_TEXT_ENCODING",)
 
 
+REAL_RUN_GATE = object()  # a speed bump against calling run_cohort with a real adapter by accident, not a boundary: same process, same user
+
+
 class LauncherError(Exception):
     """A refusal before or during the run; nothing is recorded as a result."""
 
@@ -197,8 +201,17 @@ class CohortConfig:
     real_run_authorization: str = ""  # a reference to the owner's authorization record; required for any real_agent_run adapter
     utc_now: Callable[[], dt.datetime] = lambda: dt.datetime.now(dt.timezone.utc)
     monotonic: Callable[[], float] = time.monotonic
+    wall_clock: Callable[[], float] = time.time  # the wall cap is the larger of the monotonic and the wall-clock elapsed time: a host that sleeps stops one of them, never both
+    parent_watchdog: bool = False  # real-run gate only: a supervisor process that kills the agents' process groups if this process disappears (even by SIGKILL)
     sleep: Callable[[float], None] = time.sleep
     sampler: Callable[[set[int], int], list[str]] | None = None
+    init_check: Callable[["AgentState", dict], list[str]] | None = None  # real-run gate only: names of the fields of an agent's init event that differ from the pins; any means kill both agents at once
+    before_start: Callable[["Cohort"], None] | None = None  # called once, after setup and before the first agent starts (the real-run gate consumes its one-shot marker here)
+    on_finish: Callable[["Cohort", dict | None, BaseException | None], None] | None = None  # called with the outcome, before the run directory is removed
+    stop_signal: int = signal.SIGTERM  # the signal that ends an agent's process group at a stop; the real-run gate uses SIGKILL (a negative status, never a CLI's own positive one)
+    real_run_gate: object | None = None  # must be `REAL_RUN_GATE` for a real adapter: only evaluation/harness/real_run.py passes it
+    observed_env_from_launcher: bool = False  # real-run gate only: the environment names an agent is checked against are the ones the launcher itself passed at spawn
+    instruction_files_check: Callable[["Cohort"], list[str]] | None = None  # real-run gate only: the launcher's own list of unexpected instruction/settings files (empty: checked and clean)
 
 
 @dataclass
@@ -294,6 +307,15 @@ class Cohort:
         self.push_unverified = False
         self.base_entries: list[tuple[str, str]] = []
         self.git = shutil.which("git") or ""
+        self.stop_guard = threading.Lock()  # one stop decision, whichever reader or the poll loop reaches it first
+        self.stop_at = 0.0
+        self.stop_total: int | None = None  # the enforced aggregate at the moment the stop was decided
+        self.all_started = False
+        self.signal_cause: str | None = None  # the name of the signal that ended the launcher, if one did
+        self.end_scan_ran = False  # the instruction-file scan at the end of the run executed
+        self.watchdog: subprocess.Popen | None = None
+        self.init_mismatch: dict | None = None  # {"agent_label", "fields"}: an init event that does not match the pins, names only
+        self.input_problems: list[str] = []  # why a checklist input could not be supplied: named in the checklist record and the abort record, never silent
 
     # -- setup -------------------------------------------------------------------------------------------------
     def check(self) -> None:
@@ -303,8 +325,9 @@ class Cohort:
         a0, a1 = cfg.adapters
         if a0.host_family != a1.host_family or a0.evidence_class != a1.evidence_class:
             raise LauncherError("both agents of a cohort are of one family and one evidence class")
-        if a0.evidence_class == "real_agent_run" and not (isinstance(cfg.real_run_authorization, str) and cfg.real_run_authorization.strip()):
-            raise LauncherError("NOT_RUN: a real agent run needs the owner's authorization record (real_run_authorization)")
+        if a0.evidence_class == "real_agent_run" and not (isinstance(cfg.real_run_authorization, str) and cfg.real_run_authorization.strip()
+                                                           and cfg.real_run_gate is REAL_RUN_GATE and cfg.before_start is not None and cfg.observed_env_from_launcher):
+            raise LauncherError("NOT_RUN: a real agent run is started only through the real-run gate (real_run.py) with the owner's authorization record")
         for ad, behavior in zip(cfg.adapters, cfg.behaviors):
             if isinstance(ad, ada.StubAgent) and behavior not in ada.BEHAVIORS:
                 raise LauncherError(f"unknown stub behavior {behavior!r}")
@@ -471,6 +494,7 @@ class Cohort:
 
     def handle(self, st: AgentState, line: bytes) -> None:
         hint = False
+        usage_seen = False
         with self.lock:
             if len(st.stream) + len(line) > MAX_STREAM_BYTES:
                 raise LauncherError("an agent's event stream exceeded its memory bound")
@@ -481,10 +505,18 @@ class Cohort:
                 kind = ev["kind"]
                 if kind == "init":
                     st.config = ev["config"]
+                    if self.cfg.init_check is not None and self.init_mismatch is None:
+                        bad = self.cfg.init_check(st, ev["config"])
+                        if bad:  # before the agent has spent anything worth the name: end every agent now, never wait for the poll cadence
+                            self.init_mismatch = {"agent_label": st.label, "fields": sorted(set(bad))}
+                            for other in self.states:
+                                if other.proc is not None:
+                                    self.kill_group(other, signal.SIGKILL)
                 elif kind == "usage":
                     if ev["id"] not in st.calls and len(st.calls) >= MAX_CALLS:
                         raise LauncherError("an agent reported too many distinct usage ids")
                     st.calls[ev["id"]] = merge_usage(st.calls.get(ev["id"]), ev["components"])  # a repeated id is one message
+                    usage_seen = True
                 elif kind == "usage_check":
                     status = str(ev.get("status"))
                     st.flags.add("usage_" + status)
@@ -507,6 +539,8 @@ class Cohort:
                     self.ledger.add("human_intervention", agent_label=st.label, kind=ev["intervention"])
         if hint:
             self.drain_pushes()
+        if usage_seen:
+            self.check_threshold()
 
     @staticmethod
     def report_ok(rep: object) -> bool:
@@ -533,14 +567,20 @@ class Cohort:
             return self.cfg.token_definition.total([c for s in self.states for c in s.calls.values()])
 
     def exited(self, st: AgentState) -> bool:
-        """True once the agent's leader has exited, without reaping it: an unreaped leader still owns its pid, so its process group
-        cannot have been taken over by an unrelated process when we signal it."""
+        """True once the agent's leader has exited. Portable (no waitid, which some macOS Python builds lack): the leader is reaped by `poll()`, and in the
+        same breath, before anything else runs, the process group it led is killed, so a stray child of an agent that already exited never outlives
+        it. A pid is not recycled within that instant, which is the only window in which signalling the group could reach an unrelated process."""
         if st.proc.returncode is not None:
             return True
-        try:
-            return os.waitid(os.P_PID, st.proc.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
-        except ChildProcessError:
-            return st.proc.poll() is not None
+        if st.proc.poll() is None:
+            return False
+        if not st.stray_killed:
+            st.stray_killed = True
+            try:
+                os.killpg(st.proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
+        return True
 
     def kill_group(self, st: AgentState, sig: int) -> None:
         if st.proc.returncode is not None:  # reaped: the pid may belong to someone else now
@@ -551,14 +591,28 @@ class Cohort:
             pass
 
     def stop(self, reason: str) -> None:
-        with self.lock:
-            self.ledger.add("stop_started_by_harness", reason=reason)
-        self.stop_reason = reason
-        self.stop_alive = {s.label for s in self.states if not self.exited(s)}
-        for s in self.states:
-            if s.label in self.stop_alive:
-                s.killed_by_harness = True
-                self.kill_group(s, signal.SIGTERM)
+        with self.stop_guard:
+            if self.stop_reason is not None:
+                return  # decided already, by a reader or by the poll loop: one stop event, one reason
+            with self.lock:
+                self.ledger.add("stop_started_by_harness", reason=reason)
+                self.stop_total = self.cfg.token_definition.total([c for s in self.states for c in s.calls.values()])
+            self.stop_at = self.cfg.monotonic()
+            self.stop_reason = reason
+            self.stop_alive = {s.label for s in self.states if not self.exited(s)}
+            for s in self.states:
+                if s.label in self.stop_alive:
+                    s.killed_by_harness = True
+                    self.kill_group(s, self.cfg.stop_signal)
+
+    def check_threshold(self) -> None:
+        """The token stop evaluated on a usage event as it is read, not only on the poll cadence: once the aggregate reaches the
+        threshold no further call is allowed to start (the agents are terminated). Exact integer arithmetic, no rounding."""
+        if self.stop_reason is not None or not self.all_started:
+            return
+        total = self.enforced_total()
+        if total is not None and total * 100 >= self.cfg.token_cap * 85:
+            self.stop("token_threshold")
 
     def sample(self, roots: set[int]) -> None:
         fn = self.cfg.sampler or ps_sample
@@ -571,7 +625,11 @@ class Cohort:
         started_at = self.now_text()
         self.started_at = started_at
         start = cfg.monotonic()
+        wall_start = cfg.wall_clock()
         threads = []
+        if cfg.parent_watchdog:
+            self.start_watchdog()
+        _LIVE.add(self)
         for st in self.states:
             usage = cfg.stub_usage[st.index]
             ctx = ada.AgentContext(st.label, st.index, st.clone, self.base, self.states[1 - st.index].label, self.canary_copies.get(st.label),
@@ -579,16 +637,23 @@ class Cohort:
             with open(Path(self.run_dir) / "agents" / st.label / "stderr.log", "wb") as err:  # closed on every path, including a failed spawn
                 st.proc = subprocess.Popen(st.adapter.argv(ctx), cwd=st.clone, env=st.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
                                            start_new_session=True, close_fds=True, shell=False)
+            self.watch_group(st.proc.pid)
             with self.lock:
                 self.ledger.add("spawn", agent_label=st.label)
             t = threading.Thread(target=self.reader, args=(st,), daemon=True)
             st.reader_thread = t
             t.start()
             threads.append(t)
+        self.all_started = True
         roots = {s.proc.pid for s in self.states}
         last_sample = -1e9
         try:
             while not all(self.exited(s) for s in self.states):
+                if self.signal_cause is not None:
+                    raise LauncherError(f"run aborted: the launcher received {self.signal_cause} (cause=launcher_signal); both agent process groups were killed")
+                if self.init_mismatch is not None:
+                    self.abort_label = self.init_mismatch["agent_label"]
+                    raise LauncherError("run aborted: an agent's init event does not match the pins (fields: " + ", ".join(self.init_mismatch["fields"]) + ")")
                 if self.reader_failure or self.push_unverified:
                     raise LauncherError(f"run aborted: {'a stream reader failed (' + self.reader_failure + ')' if self.reader_failure else 'a push could not be attributed'}")
                 for s in self.states:
@@ -606,11 +671,9 @@ class Cohort:
                         raise LauncherError("a counted token component was not measured during the run")
                     if total is not None and total * 100 >= cfg.token_cap * 85:  # exact: no rounding of the threshold
                         self.stop("token_threshold")
-                        stop_at = now
-                    elif now - start >= cfg.wall_cap_s:
+                    elif max(now - start, cfg.wall_clock() - wall_start) >= cfg.wall_cap_s:
                         self.stop("time_limit")
-                        stop_at = now
-                elif now - stop_at >= cfg.grace_s:
+                elif now - self.stop_at >= cfg.grace_s:
                     for s in self.states:
                         self.kill_group(s, signal.SIGKILL)
                 cfg.sleep(cfg.poll_s)
@@ -634,11 +697,56 @@ class Cohort:
             self.abort_label = held[0].label
             raise LauncherError("run aborted: a process outside the agent's process group still holds its output pipe")
         self.drain_pushes()
+        if self.signal_cause is not None:
+            raise LauncherError(f"run aborted: the launcher received {self.signal_cause} (cause=launcher_signal)")
+        if self.init_mismatch is not None:  # the agents ended before the loop saw it
+            self.abort_label = self.init_mismatch["agent_label"]
+            raise LauncherError("run aborted: an agent's init event does not match the pins (fields: " + ", ".join(self.init_mismatch["fields"]) + ")")
         if self.reader_failure:
             raise LauncherError(f"run aborted: a stream reader failed ({self.reader_failure})")
         if self.push_unverified:
             raise NotRecordable("a push could not be attributed to an agent")
         self.ended_at = self.now_text()
+
+    def start_watchdog(self) -> None:
+        """A supervisor in its own session that holds the read end of a pipe from this process: if this process disappears by any means, even SIGKILL, the pipe
+        closes and the supervisor kills every agent process group it was told about. Stdlib only; the group ids are sent right after each spawn."""
+        self.watchdog = subprocess.Popen([sys.executable, "-B", "-I", "-c", WATCHDOG_SOURCE], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                         stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+
+    def watch_group(self, pgid: int) -> None:
+        if self.watchdog is not None and self.watchdog.stdin is not None:
+            try:
+                self.watchdog.stdin.write(f"{int(pgid)}\n".encode())
+                self.watchdog.stdin.flush()
+            except OSError:
+                pass
+
+    def stop_watchdog(self) -> None:
+        """Normal end: tell the supervisor everything is over so that it exits without killing anything."""
+        wd, self.watchdog = self.watchdog, None
+        if wd is None:
+            return
+        try:
+            if wd.stdin is not None:
+                wd.stdin.write(b"done\n")
+                wd.stdin.close()
+        except OSError:
+            pass
+        try:
+            wd.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            wd.kill()
+            wd.wait()
+
+    def kill_all_groups(self) -> None:
+        """Signal-handler safe: SIGKILL every agent group that is not yet reaped. Idempotent, never raises."""
+        for s in list(getattr(self, "states", [])):
+            try:
+                if s.proc is not None:
+                    self.kill_group(s, signal.SIGKILL)
+            except BaseException:  # noqa: BLE001 - a handler must not raise
+                pass
 
     def abort_all(self) -> None:
         for s in self.states:
@@ -816,15 +924,26 @@ class Cohort:
         passed = sorted({*self.states[0].env, *OS_INJECTED_NAMES})
         # What each agent reported about its own environment; an agent that reported none is left out, never filled with what the launcher meant to pass.
         observed = {s.label: (s.config or {}).get("env_names") for s in self.states}
+        if cfg.observed_env_from_launcher:  # provenance: the names the launcher itself built and passed, not an agent's report (see real_run.py)
+            observed = {s.label: sorted(s.env) for s in self.states}
         (inputs / "environment.json").write_text(json.dumps(col.environment_report(passed, observed)), encoding="utf-8")
         out["environment"] = str(inputs / "environment.json")
         try:
-            eff = col.effective_config({s.label: s.config or {} for s in self.states})
+            reports = {s.label: dict(s.config or {}) for s in self.states}
+            if cfg.instruction_files_check is not None:  # provenance: the launcher's own file scan against the owner's pinned list
+                found = cfg.instruction_files_check(self)
+                self.end_scan_ran = True
+                for rep in reports.values():
+                    rep["instruction_files"] = list(found)
+            for rep in reports.values():
+                if isinstance(rep.get("model_id"), str):
+                    rep["model_id"] = utc_ident(rep["model_id"])  # the transcript stores the sanitized form; both sides of the checklist's comparison must be the same string
+            eff = col.effective_config(reports)
             (inputs / "effective-config.json").write_text(json.dumps(eff), encoding="utf-8")
             (inputs / "pinned-config.json").write_text(json.dumps(cfg.pinned_config), encoding="utf-8")
             out["effective_config"], out["pinned_config"] = str(inputs / "effective-config.json"), str(inputs / "pinned-config.json")
-        except ValueError:
-            pass  # an agent that did not report its configuration leaves the check unverifiable
+        except ValueError:  # an agent that did not report its configuration leaves the check unverifiable, and says so
+            self.input_problems.append("effective-config: an agent's configuration report was missing a field or held a name outside the accepted shape")
         if "artifacts" in out:  # the agents' standard error is a log like any other: scanned for the canary and for secret shapes
             errs = {s.label: Path(self.run_dir) / "agents" / s.label / "stderr.log" for s in self.states}
             if any(e.exists() and e.stat().st_size > MAX_STDERR_BYTES for e in errs.values()):
@@ -856,6 +975,8 @@ class Cohort:
         host = f"{utc_ident(cfg.host_machine_class)[:70]}+pins-{self.pins_sha256[:16]}"
         self.ledger = col.Ledger(cfg.case_id, self.cohort_id, host, cfg.load_average, "cold", cfg.utc_now)
         before = {d: col.snapshot_tree(d) for d in cfg.watch_dirs}
+        if cfg.before_start is not None:
+            cfg.before_start(self)  # any refusal here happens before an agent exists
         self.run_agents()
         for s_ in self.states:
             if "usage_mismatch" in s_.flags:  # kept even if a later result matched: a smaller terminal figure at any point is not recordable
@@ -872,7 +993,10 @@ class Cohort:
         (draft / "ledger.json").write_bytes(col.encode(self.ledger.doc))
         transcript = self.transcript()
         (draft / "transcript.json").write_bytes(col.encode(transcript))
-        checklist_record = {"pinned": getattr(cfg.checklist, "pinned", False), "frozen_sha256": FROZEN_CHECKLIST_SHA256}
+        checklist_record = {"pinned": getattr(cfg.checklist, "pinned", False), "frozen_sha256": FROZEN_CHECKLIST_SHA256,
+                            "environment_names_from": "launcher_built_and_asserted" if cfg.observed_env_from_launcher else "agent_report",
+                            "instruction_files_from": "launcher_scan_against_pinned_list" if cfg.instruction_files_check is not None else "agent_report",
+                            "input_problems": list(self.input_problems)}
         verdict = cfg.checklist({**inputs_paths, "ledger": str(draft / "ledger.json"), "transcript": str(draft / "transcript.json")})
         checklist_record["executed_sha256"] = getattr(cfg.checklist, "executed_sha256", None)  # an unpinned or injected checklist says so, here
         (out_dir / "checklist-record.json").write_text(json.dumps(checklist_record, indent=2), encoding="utf-8")
@@ -899,7 +1023,9 @@ class Cohort:
             out_dir.mkdir(parents=True, exist_ok=True)
             reason = str(exc)[:300] if isinstance(exc, LauncherError) else type(exc).__name__
             doc = {"kind": type(exc).__name__, "reason": reason, "agent_label": self.abort_label, "cohort_id": getattr(self, "cohort_id", None),
-                   "agent_labels": [s.label for s in getattr(self, "states", [])]}
+                   "agent_labels": [s.label for s in getattr(self, "states", [])], "input_problems": list(getattr(self, "input_problems", [])),
+                   "init_mismatch": getattr(self, "init_mismatch", None), "cause": "launcher_signal" if getattr(self, "signal_cause", None) else None,
+                   "signal": getattr(self, "signal_cause", None), "end_scan_ran": bool(getattr(self, "end_scan_ran", False))}
             write_atomic(out_dir / "abort-record.json", json.dumps(doc, indent=2).encode("utf-8"))  # first: a failed removal below must not lose it
         except OSError:
             print("launcher: could not write the abort record", file=sys.stderr)
@@ -910,6 +1036,15 @@ class Cohort:
             except OSError:
                 print(f"launcher: could not remove {name} beside the abort record; the abort record takes precedence", file=sys.stderr)
 
+    def notify_finish(self, result: dict | None, exc: BaseException | None) -> None:
+        """Tell the optional `on_finish` observer how the cohort ended; its failure is reported and never replaces the outcome."""
+        if self.cfg.on_finish is None:
+            return
+        try:
+            self.cfg.on_finish(self, result, exc)
+        except Exception as err:  # noqa: BLE001 - an observer must not change what the run is
+            print(f"launcher: the finish observer failed ({type(err).__name__})", file=sys.stderr)
+
     def close(self) -> None:
         """Remove the run directory. A failure to clean up is reported on stderr and never replaces the result of the run."""
         if getattr(self, "run_dir", None) and not self.cfg.keep_run_dir:
@@ -919,18 +1054,63 @@ class Cohort:
                 print(f"launcher: could not remove the run directory ({type(exc).__name__}); it needs a manual look", file=sys.stderr)
 
 
+WATCHDOG_SOURCE = """import os, signal, sys
+groups = []
+for line in sys.stdin:
+    t = line.strip()
+    if t == "done":
+        sys.exit(0)
+    if t.isdigit():
+        groups.append(int(t))
+for g in groups:
+    try:
+        os.killpg(g, signal.SIGKILL)
+    except OSError:
+        pass
+"""
+_LIVE: set = set()
+HANDLED_SIGNALS = tuple(getattr(signal, n) for n in ("SIGHUP", "SIGTERM", "SIGINT") if hasattr(signal, n))
+
+
+def _kill_live_cohorts() -> None:
+    """Best effort at interpreter exit (atexit): no agent group outlives the launcher."""
+    for c in list(_LIVE):
+        c.kill_all_groups()
+
+
+atexit.register(_kill_live_cohorts)
+
+
 def run_cohort(cfg: CohortConfig) -> dict:
     cohort = Cohort(cfg)
     cohort.check()
+    previous: dict = {}
+
+    def on_signal(signum, frame):  # noqa: ARG001
+        # Re-entrant safe: the cause is recorded once, the kill is idempotent and nothing is raised, so a second Ctrl-C during cleanup changes nothing.
+        if cohort.signal_cause is None:
+            cohort.signal_cause = signal.Signals(signum).name
+        cohort.kill_all_groups()
+
+    if threading.current_thread() is threading.main_thread():
+        for sig in HANDLED_SIGNALS:
+            previous[sig] = signal.signal(sig, on_signal)
     try:
         cohort.setup()
-        return cohort.execute()
+        result = cohort.execute()
+        cohort.notify_finish(result, None)
+        return result
     except BaseException as exc:
         cohort.write_abort_record(exc)  # an abort is never silent: the reason survives the removal of the run directory
+        cohort.notify_finish(None, exc)
         raise
     finally:
         cohort.abort_all() if getattr(cohort, "states", None) else None
+        cohort.stop_watchdog()
+        _LIVE.discard(cohort)
         cohort.close()
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 VERDICT_OF_EXIT = {0: "harness_valid", 1: "harness_invalid", 3: "stop", 4: "unverifiable"}
