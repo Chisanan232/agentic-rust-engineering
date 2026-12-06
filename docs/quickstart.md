@@ -60,6 +60,7 @@ and `compare_benchmarks.py`; each prints its usage in its header.
     python3 -B -I scripts/check_skills.py
     python3 -B -I scripts/check_patterns.py
     python3 -B -I scripts/check_schemas.py
+    python3 -B -I scripts/check_policy.py path/to/overlay.json
     python3 -B -I evaluation/runner/are_eval.py static
 
 ## Evidence classes
