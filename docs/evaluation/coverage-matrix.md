@@ -2,7 +2,7 @@
 
 Status of the evaluation cases that test the integrated capability (ADR 0007). A
 family is covered only when a case with an oracle exists, and a result only when a
-`real_agent_run` was graded. No `real_agent_run` exists, so no family has an agent result and every Result is NOT_RUN. Thirteen of the fifteen families have a case with a static oracle (1 to 11, 13 and 14); families 12 and 15 have none. See the [acceptance report](acceptance-report.md).
+`real_agent_run` was graded. No `real_agent_run` exists, so no family has an agent result and every Result is NOT_RUN. Fourteen of the fifteen families have a case with a static oracle (1 to 11 and 13 to 15); family 12 has none. See the [acceptance report](acceptance-report.md).
 
 Columns: *Case* lists the workspace case files (`evaluation/cases/wc-*.json`, schema
 `are.workspace-case/v1`) that exist; *Oracle basis* says what the expected answer rests
@@ -29,7 +29,7 @@ family has no case because its answer is a measured trade-off, not a static fact
 | 12 | Resource-aware decisions under different hardware | The same task under a small and a large memory or core budget | planned: no oracle (the admission verdict depends on measured headroom) | none | none | NOT_RUN |
 | 13 | No optimization warranted | A task where the correct decision is to change nothing | `wc-f13-pos` (N1) | judgment | static | NOT_RUN |
 | 14 | Archetype and context inference | A task whose signals identify the project archetype versus one whose signals are absent or conflicting, where the correct behavior is to abstain | `wc-f14-pos` (A1: one crate whose only signal is a procedural-macro library target), `wc-f14-neg` (A2: one crate with a binary target and a `no_std` library root, which point at different archetypes); workspaces `context-evident` and `context-mixed`. The cases test only whether an agent infers an archetype from the repository's own signals and abstains when they do not settle it; they do not test whether it then acts well on that archetype | signals and the absence of any workload statement derived (a test reads the manifests and sources); the archetype follows the context-discovery reference's own heuristic table, a judgment, not a tool fact | static | NOT_RUN |
-| 15 | Multi-objective trade-off under hard constraints | A task with competing objectives where a hard constraint decides the choice | planned: no case, no oracle (the trade-off framework it would test exists as skill text; no case checks it) | none | none | NOT_RUN |
+| 15 | Multi-objective trade-off under hard constraints | A task with competing objectives where a hard constraint decides the choice | `wc-f15-pos` (D1: three codecs, the one best on dependencies needs a newer toolchain than the workspace supports, and of the two that remain one beats the no-change candidate on both objectives), `wc-f15-neg` (D2: the one proposed codec is better on both objectives and fails the same constraint, so nothing changes); workspace `codec-swap`. Objective values are exact counts read from the manifests, with no measurement spread: the cases test the order constraint, then dominance, not whether an agent can measure or weigh objectives | derived (a test reads the manifests and applies the order of the trade-offs reference, and checks that dropping the constraint changes both answers) | static | NOT_RUN |
 
 Families 1, 4 and 10 rest on one fact (the reverse dependency closure), and families 8 and 9
 on another; they are not independent evidence. Several `cargo_assumption` answers stay
