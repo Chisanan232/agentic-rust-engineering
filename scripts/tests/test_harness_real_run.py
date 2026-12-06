@@ -54,6 +54,7 @@ class RealStub(ada.StubAgent):
     reasoning_effort = "high"
     login_markers: tuple = ()
     plugins: tuple = ()
+    clone: str = ""
 
     def __init__(self, script: str | None = None, per: int = 0, count: int = 0, delay: float = 0.3, on_argv=None) -> None:
         super().__init__()
@@ -65,10 +66,14 @@ class RealStub(ada.StubAgent):
             if ev["kind"] == "init":
                 ev["config"]["model_id"] = MODEL  # the stub's own program names itself "stub-model"; the pinned model is what a real agent would report
                 ev["config"]["plugins"] = list(self.plugins)
+                ev["config"]["permission_mode"] = "default"
+                ev["config"]["api_key_source"] = "none"
+                ev["config"]["cwd"] = self.clone
                 ev["config"]["tools"] = ["Edit", "Bash", "StructuredOutput"]  # `--json-schema` makes the real CLI list this tool (observed offline)
         return events
 
     def argv(self, ctx):
+        self.clone = ctx.clone
         if self.on_argv:
             self.on_argv()
         if self.script is None:
@@ -121,7 +126,7 @@ class GateCase(unittest.TestCase):
             "expected_config_files": [],
             "frozen_are_commit": COMMIT, "bundle_sha256": rr.score.tree_hash(self.tmp / "bundle"), "workspace_tree_sha256": rr.score.tree_hash(Path(self.workspace)), "scorer_version": "scorer-1", "scorer_sha256": rr.score.self_hash(),
             "checklist_version": "checklist-2", "checklist_sha256": launcher.file_sha256(str(HARNESS / "checklist_2.py")),
-            "arm": "C", "case_id": "wc-f05-isolated", "task_family": "wc-f05", "skills": [], "plugins": [], "observed_auth_method": AUTH_METHOD, "accept_partial_access_log": True,
+            "arm": "C", "case_id": "wc-f05-isolated", "task_family": "wc-f05", "skills": [], "plugins": [], "agents": [], "slash_commands": [], "api_key_source": "none", "observed_auth_method": AUTH_METHOD, "accept_partial_access_log": True,
             "host": {"description": "test host", "arch": "arm64", "os_name": "Darwin", "os_version": "25.0.0", "cpu_count": 16, "memory_gb": 128},
         }
         doc.update(over)
@@ -621,7 +626,7 @@ if sys.argv[1:] == ["--version"]:
 {trap}
 def emit(doc):
     print(json.dumps(doc), flush=True)
-emit({{"type": "system", "subtype": "init", "model": "claude-test-model-1", "tools": {tools}, "skills": {skills}, "mcp_servers": [], "plugins": [], "cwd": os.getcwd()}})
+emit({{"type": "system", "subtype": "init", "model": "claude-test-model-1", "tools": {tools}, "skills": {skills}, "mcp_servers": [], "plugins": [], "cwd": os.getcwd(), "permissionMode": "default", "apiKeySource": "none"}})
 for i in range({count}):
     emit({{"type": "assistant", "message": {{"id": "msg_%d" % i, "usage": {{"input_tokens": {per}, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0, "output_tokens": 0}}, "content": []}}}})
     time.sleep({delay})
@@ -1022,7 +1027,7 @@ class InstructionFilesTest(GateCase):
         self.assertIn(("workspace:0", ".mcp.json"), keys)
         self.assertEqual(found[("workspace:0", ".claude/settings.local.json")], "not-a-plain-file")  # a link is never followed
         self.assertIn(("ancestor", str(Path(os.path.realpath(self.tmp)) / "deep" / "CLAUDE.md")), keys)
-        self.assertIn(("plugin", "p.json"), keys)
+        self.assertIn(("plugin:0", "p.json"), keys)
 
     def test_an_ancestor_instruction_file_outside_the_run_is_a_violation(self) -> None:
         (self.tmp / "CLAUDE.md").write_text("ancestor of the run root")
@@ -1246,7 +1251,8 @@ class AgentEnvironmentTest(GateCase):
         for name in ("DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY", "DISABLE_ERROR_REPORTING"):
             self.assertIn(name, rr.AGENT_ENV_ALLOWED)
             self.assertEqual(rr.FIXED_AGENT_ENV[name], "1")
-        self.assertEqual(set(rr.FIXED_AGENT_ENV), {"DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY", "DISABLE_ERROR_REPORTING"})
+        self.assertEqual(set(rr.FIXED_AGENT_ENV), {"DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "DISABLE_TELEMETRY", "DISABLE_ERROR_REPORTING",
+                                                           "ENABLE_CLAUDEAI_MCP_SERVERS", "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL"})
         rr.verify_agent_environment([types.SimpleNamespace(env={"PATH": "x", **rr.FIXED_AGENT_ENV})])
         for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_PROFILE", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID",
                      "ANTHROPIC_IDENTITY_TOKEN_FILE", "CLAUDE_CODE_USE_BEDROCK", "ANTHROPIC_BASE_URL", "SOME_SECRET"):
@@ -1628,12 +1634,19 @@ class RoundFourGateTest(GateCase):
         self.stub_with(lambda c: None)
         prep = rr.prepare(*self.write_auth(), self.config(), str(self.canary), str(self.tmp / "o2"), usage_before=1.0, probes=self.probes())
         st = type("S", (), {"clone": str(self.tmp)})()
-        good = {"model_id": MODEL, "tools": ["Edit", "Bash", "StructuredOutput"], "skills": [], "mcp_servers": [], "plugins": [], "permission_mode": "default", "cwd": str(self.tmp)}
+        good = {"model_id": MODEL, "tools": ["Edit", "Bash", "StructuredOutput"], "skills": [], "mcp_servers": [], "plugins": [], "permission_mode": "default", "cwd": str(self.tmp), "api_key_source": "none"}
         self.assertEqual(prep.cfg.init_check(st, good), [])
         self.assertEqual(prep.cfg.init_check(st, {**good, "permission_mode": "plan"}), ["permission_mode"])
         self.assertEqual(prep.cfg.init_check(st, {**good, "cwd": "/"}), ["cwd"])
         self.assertEqual(prep.cfg.init_check(st, {**good, "tools": "Edit"}), ["tools"])
-        self.assertEqual(sorted(prep.cfg.init_check(st, {})), ["mcp_servers", "model", "plugins", "skills", "tools"])
+        self.assertEqual(sorted(prep.cfg.init_check(st, {})), ["api_key_source", "cwd", "mcp_servers", "model", "permission_mode", "plugins", "skills", "tools"])
+        for key in ("permission_mode", "cwd", "api_key_source"):
+            self.assertEqual(prep.cfg.init_check(st, {k: v for k, v in good.items() if k != key}), [key])  # required: absent is a mismatch
+        self.assertEqual(prep.cfg.init_check(st, {**good, "api_key_source": "user"}), ["api_key_source"])
+        self.assertEqual(prep.cfg.init_check(st, {**good, "agents": ["x"], "slash_commands": ["y"], "output_style": "fancy", "additional_directories": ["/"],
+                                                  "memory_paths": ["/etc/passwd"]}), ["agents", "slash_commands", "output_style", "additional_directories", "memory_paths"])
+        self.assertEqual(prep.cfg.init_check(st, {**good, "agents": [], "slash_commands": [], "output_style": "default", "additional_directories": [],
+                                                  "memory_paths": [str(self.tmp / "home" / ".claude" / "projects" / "x")]}), [])
 
     def test_model_ids_may_carry_a_context_suffix_but_never_be_an_alias(self) -> None:
         for good in ("claude-opus-4-8[1m]", "claude-sonnet-4-5-20250929", "claude-test-model-1"):
@@ -1723,6 +1736,179 @@ class RoundFourGateTest(GateCase):
         self.assertEqual([(c["previous"], c["new"], c["reason"]) for c in usage["corrections"]], [(4.7, 47.0, "typed 4.7 for 47")])
         self.assertEqual(rr.main(["correct-usage", "--result", path, "--which", "after", "--value", "46", "--reason", "again"]), 0)
         self.assertEqual(len(self.read_result()["weekly_usage"]["corrections"]), 2)
+
+
+class RoundFiveScanTest(PerCloneScanTest):
+    def details(self, plugins=()):
+        found = rr.scan_config_files(str(self.home), self.clones, list(plugins))
+        return [d for d in rr.config_violation_details(found, self.pins, 2) if d[1] not in ("ancestor", "managed")]
+
+    def test_the_nested_scan_covers_claude_directories_and_settings_at_any_depth_ignoring_case(self) -> None:
+        c = Path(self.clones[0])
+        for rel in ("pkg/.claude/skills/x/SKILL.md", "a/b/.CLAUDE/Commands/c.md", "a/.claude/agents/z.md", "q/.Claude/RULES/r.md", "m/.claude/settings.local.json",
+                    "m/.claude/Settings.JSON"):
+            (c / rel).parent.mkdir(parents=True, exist_ok=True)
+            (c / rel).write_text("x")
+            with self.subTest(rel):
+                self.assertIn(("unexpected", "workspace:0", rel), self.details())
+        (c / "m" / ".claude" / "notes.txt").write_text("not an instruction file")
+        self.assertNotIn(("unexpected", "workspace:0", "m/.claude/notes.txt"), self.details())
+
+    def test_every_symlink_under_a_nested_claude_directory_is_flagged(self) -> None:
+        c = Path(self.clones[1])
+        (c / "p" / ".claude").mkdir(parents=True)
+        os.symlink(self.tmp, c / "p" / ".claude" / "skills")
+        self.assertIn(("unexpected", "workspace:1", "p/.claude/skills"), self.details())
+
+    def test_two_plugin_directories_sharing_a_relative_path_have_separate_keys(self) -> None:
+        dirs = []
+        for i in range(2):
+            d = self.tmp / f"plug{i}"
+            d.mkdir()
+            (d / "CLAUDE.md").write_text(f"plugin {i}")
+            dirs.append(str(d))
+        found = rr.scan_config_files(str(self.home), self.clones, dirs)
+        self.assertEqual({k for k in found if k[0].startswith("plugin")}, {("plugin:0", "CLAUDE.md"), ("plugin:1", "CLAUDE.md")})
+        pins = [*self.pins, {"scope": "plugin:0", "path": "CLAUDE.md", "sha256": found[("plugin:0", "CLAUDE.md")]}]
+        got = [d for d in rr.config_violation_details(found, pins, 2) if d[1].startswith("plugin")]
+        self.assertEqual(got, [("unexpected", "plugin:1", "CLAUDE.md")])
+        rr._valid_expected([{"scope": "plugin:3", "path": "a/b", "sha256": "a" * 64}])
+        for bad in ("plugin", "plugin:", "plugin:x", "plugin:123"):
+            with self.assertRaises(rr.GateError):
+                rr._valid_expected([{"scope": bad, "path": "a/b", "sha256": "a" * 64}])
+
+    def test_allowlisted_registry_files_must_be_plain_bounded_json_objects(self) -> None:
+        plugins = self.home / ".claude" / "plugins"
+        plugins.mkdir(parents=True)
+        reg = plugins / "known_marketplaces.json"
+        cases = {"valid": (lambda: reg.write_text("{}"), None),
+                 "array": (lambda: reg.write_text("[]"), "not-a-json-object"),
+                 "not json": (lambda: reg.write_text("{"), "unreadable"),
+                 "oversize": (lambda: reg.write_text("{" + " " * (rr.MAX_REGISTRY_BYTES + 1) + "}"), "not-a-plain-file"),
+                 "directory": (lambda: reg.mkdir(), "not-a-plain-file"),
+                 "symlink": (lambda: os.symlink(self.tmp / "evalhome", reg), "not-a-plain-file")}
+        for name, (make, expect) in cases.items():
+            with self.subTest(name):
+                if reg.is_symlink() or reg.is_file():
+                    reg.unlink()
+                elif reg.is_dir():
+                    reg.rmdir()
+                make()
+                found = rr.scan_config_files(str(self.home), self.clones, [])
+                self.assertEqual(found.get(("eval_home", ".claude/plugins/known_marketplaces.json")), expect)
+        reg.unlink() if (reg.is_symlink() or reg.is_file()) else reg.rmdir()
+        (plugins / "store").write_text("a file where the directory belongs")
+        self.assertEqual(rr.scan_config_files(str(self.home), self.clones, [])[("eval_home", ".claude/plugins/store")], "not-a-plain-directory")
+
+
+class RoundFiveGateTest(GateCase):
+    def test_the_two_new_environment_variables_are_fixed_and_allowed(self) -> None:
+        self.assertEqual(rr.FIXED_AGENT_ENV["ENABLE_CLAUDEAI_MCP_SERVERS"], "false")
+        self.assertEqual(rr.FIXED_AGENT_ENV["CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL"], "1")
+        self.assertTrue({"ENABLE_CLAUDEAI_MCP_SERVERS", "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL"} <= rr.AGENT_ENV_ALLOWED)
+
+    def test_api_key_source_is_pinned_and_a_stored_key_source_is_refused(self) -> None:
+        rr.validate_authorization(self.auth_doc(api_key_source="oauth"))
+        rr.validate_authorization(self.auth_doc(api_key_source=rr.NOT_REPORTED))
+        for bad in ("user", "project", "org", "temporary", "", 5, "a b", None):
+            with self.subTest(bad), self.assertRaises(rr.GateError):
+                rr.validate_authorization(self.auth_doc(api_key_source=bad))
+
+    def test_the_end_scan_flag_is_false_until_the_end_scan_ran(self) -> None:
+        self.run_gate()
+        res = self.read_result()
+        self.assertEqual((res["start_scan_ran"], res["end_scan_ran"], res["cause"]), (True, True, None))
+        self.assertTrue(any("SIGKILL" in x and "not_measured" in x for x in res["limitations"]))
+
+    def test_an_init_mismatch_abort_says_the_end_scan_did_not_run(self) -> None:
+        class Bad(RealStub):
+            def parse(self, line):
+                events = super().parse(line)
+                for ev in events:
+                    if ev["kind"] == "init":
+                        ev["config"]["model_id"] = "claude-other-9"
+                return events
+        rr.ADAPTER_FACTORIES["claude_code"] = lambda settings, auth: ((Bad(), Bad()), ("correct", "correct"))
+        with self.assertRaises(launcher.LauncherError):
+            self.run_gate()
+        res = self.read_result()
+        self.assertEqual((res["start_scan_ran"], res["end_scan_ran"]), (True, False))
+        self.assertFalse(json.loads((self.tmp / "out" / "abort-record.json").read_text())["end_scan_ran"])
+
+    def test_the_cli_and_the_trees_are_hashed_again_at_spawn_time(self) -> None:
+        calls = []
+        with self.assertRaises(rr.GateError):
+            self.run_gate(probes=self.probes(cli_sha256=lambda p: calls.append(1) or (CLI_SHA if len(calls) == 1 else "f" * 64)))
+        self.assertGreaterEqual(len(calls), 2)
+        self.assertEqual(os.listdir(self.markers), [])  # refused before the markers were written
+
+    def test_the_wall_cap_is_the_larger_of_the_monotonic_and_the_wall_clock_elapsed_time(self) -> None:
+        self.factory_args = {"script": self.script, "per": 10, "count": 3, "delay": 0.3}
+        rr.ADAPTER_FACTORIES["claude_code"] = self.factory
+        path, sha = self.write_auth()
+        prep = rr.prepare(path, sha, self.config(), str(self.canary), str(self.tmp / "out"), usage_before=1.0, probes=self.probes())
+        ticks = [0]
+
+        def wall():
+            ticks[0] += 1
+            return launcher.time.time() + (0 if ticks[0] == 1 else 4000)  # the host slept: the monotonic clock stood still, the wall clock did not
+        cfg = rr.dataclasses.replace(prep.cfg, wall_clock=wall)
+        os.mkdir(self.tmp / "out", 0o700)
+        with contextlib.suppress(launcher.LauncherError):
+            launcher.run_cohort(cfg)
+        self.assertEqual(self.read_result()["stop_reason"], "time_limit")
+
+    def test_a_signal_kills_both_agent_groups_writes_the_records_and_restores_the_handlers(self) -> None:
+        import signal as sg
+        self.factory_args = {"script": self.script, "per": 10, "count": 2, "delay": 0.3}
+        rr.ADAPTER_FACTORIES["claude_code"] = self.factory
+        before = {s: sg.getsignal(s) for s in launcher.HANDLED_SIGNALS}
+
+        def hit():
+            os.kill(os.getpid(), sg.SIGTERM)
+            os.kill(os.getpid(), sg.SIGINT)  # a second signal during cleanup must change nothing and raise nothing
+        timer = threading.Timer(3.0, hit)
+        timer.start()
+        self.addCleanup(timer.cancel)
+        with self.assertRaises(launcher.LauncherError) as caught:
+            self.run_gate()
+        self.assertIn("launcher_signal", str(caught.exception))
+        res = self.read_result()
+        self.assertEqual((res["cause"], res["status"]), ("launcher_signal", "aborted"))
+        self.assertEqual(json.loads((self.tmp / "out" / "abort-record.json").read_text())["cause"], "launcher_signal")
+        self.assertEqual({s: sg.getsignal(s) for s in launcher.HANDLED_SIGNALS}, before)
+        leftover = launcher.subprocess.run(["ps", "-axo", "command"], capture_output=True, text=True).stdout
+        self.assertNotIn(str(self.tmp / "emit.py"), leftover)
+
+    def test_the_supervisor_kills_the_agent_groups_when_the_launcher_dies_by_sigkill_and_not_after_done(self) -> None:
+        import signal as sg
+        import time as tm
+        victim = launcher.subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"], start_new_session=True)
+        self.addCleanup(lambda: (victim.poll() is None and victim.kill(), victim.wait()))
+        parent = launcher.subprocess.Popen(
+            [sys.executable, "-B", "-I", "-c",
+             "import subprocess, sys, time\n"
+             "wd = subprocess.Popen([sys.executable, '-B', '-I', '-c', sys.argv[1]], stdin=subprocess.PIPE, start_new_session=True)\n"
+             "wd.stdin.write((sys.argv[2] + '\\n').encode()); wd.stdin.flush()\n"
+             "print('ready', flush=True)\n"
+             "time.sleep(300)\n", launcher.WATCHDOG_SOURCE, str(victim.pid)], stdout=launcher.subprocess.PIPE)
+        self.assertEqual(parent.stdout.readline().strip(), b"ready")
+        tm.sleep(0.5)
+        self.assertIsNone(victim.poll())  # the supervisor does nothing while the launcher lives
+        parent.send_signal(sg.SIGKILL)
+        parent.wait()
+        end = tm.monotonic() + 15
+        while victim.poll() is None and tm.monotonic() < end:
+            tm.sleep(0.1)
+        self.assertEqual(victim.poll(), -sg.SIGKILL)
+        # a normal end ("done") kills nothing
+        other = launcher.subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"], start_new_session=True)
+        self.addCleanup(lambda: (other.poll() is None and other.kill(), other.wait()))
+        wd = launcher.subprocess.Popen([sys.executable, "-B", "-I", "-c", launcher.WATCHDOG_SOURCE], stdin=launcher.subprocess.PIPE)
+        wd.stdin.write(f"{other.pid}\ndone\n".encode())
+        wd.stdin.close()
+        self.assertEqual(wd.wait(timeout=10), 0)
+        self.assertIsNone(other.poll())
 
 
 if __name__ == "__main__":
