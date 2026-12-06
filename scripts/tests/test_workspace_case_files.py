@@ -23,6 +23,15 @@ VOCABULARIES = (
 )
 
 
+def declared_vocabulary(case: dict, answer: dict) -> set[str] | None:
+    """The answer set a spec entry declares for one of its fields, when it declares one."""
+    for entry in SPECS[case["workspace"]["name"]].get("decisions", []):
+        if entry["id"] == answer["ref"]:
+            vocabulary = entry.get("answer_vocabulary", {}).get(answer["field"])
+            return set(vocabulary) if vocabulary else None
+    return None
+
+
 def workspace_cases() -> dict[str, dict]:
     out = {}
     for path in sorted(CASES.glob("*.json")):
@@ -115,7 +124,7 @@ class PromptsDoNotLeakTheOracleTest(unittest.TestCase):
     def test_prompts_name_no_spec_id_and_no_verdict_word(self) -> None:
         for cid, case in self.cases.items():
             with self.subTest(cid):
-                self.assertIsNone(re.search(r"\b[TEFSN]\d\b", case["prompt"]), "a spec id")
+                self.assertIsNone(re.search(r"\b[ADTEFSN]\d\b", case["prompt"]), "a spec id")
                 self.assertIsNone(GIVEAWAYS.search(case["prompt"]))
 
     def test_no_answer_value_appears_in_its_prompt(self) -> None:
@@ -124,7 +133,7 @@ class PromptsDoNotLeakTheOracleTest(unittest.TestCase):
                 value = answer["value"]
                 with self.subTest(cid, answer=answer["ref"] + "." + answer["field"]):
                     if isinstance(value, str):
-                        vocabulary = next((v for v in VOCABULARIES if value in v), None)
+                        vocabulary = declared_vocabulary(case, answer) or next((v for v in VOCABULARIES if value in v), None)
                         if vocabulary is None:
                             self.assertNotIn(value, case["prompt"])
                         else:  # naming the answer is fine only inside the full list of allowed answers
@@ -134,6 +143,16 @@ class PromptsDoNotLeakTheOracleTest(unittest.TestCase):
                                 self.assertGreaterEqual(len(named), 2)
                     elif isinstance(value, list) and value:
                         self.assertFalse(all(item in case["prompt"] for item in value), "the whole answer list is in the prompt")
+
+    def test_a_spec_declared_answer_set_is_named_in_full_or_not_at_all_never_in_part(self) -> None:
+        for cid, case in self.cases.items():
+            for answer in case["oracle"]["answers"]:
+                vocabulary = declared_vocabulary(case, answer)
+                if vocabulary is not None:
+                    named = {w for w in vocabulary if re.search(rf"(?<![\w-]){re.escape(w)}(?![\w-])", case["prompt"])}
+                    with self.subTest(cid, answer=answer["ref"] + "." + answer["field"]):
+                        self.assertEqual(named, vocabulary, "the prompt must offer the whole declared answer set")
+                        self.assertIn(answer["value"], vocabulary)
 
     def test_a_case_stages_exactly_the_receipts_of_the_entries_it_asks_about(self) -> None:
         for cid, case in self.cases.items():
