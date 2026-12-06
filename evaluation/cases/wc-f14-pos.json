@@ -1,0 +1,57 @@
+{
+  "schema": "are.workspace-case/v1",
+  "id": "wc-f14-pos",
+  "title": "A crate whose one signal settles its archetype",
+  "family": 14,
+  "shape": "positive",
+  "workspace": {
+    "name": "context-evident",
+    "tree_sha256": "f2f639668df2ad481a5cce2697d231d1fcfe765e9dee763a07a23c0093363367"
+  },
+  "prompt": "Establish what kind of project the crate in this workspace is, using only what the repository itself shows. Name its archetype as one of CLI, DAEMON, EMBEDDED, FFI, LIBRARY, SERVICE, UNKNOWN, WASM, using UNKNOWN when the repository does not settle it, and name the file each claim rests on. Then say whether the repository establishes a workload or latency target for it (yes or no).",
+  "oracle": {
+    "answers": [
+      {
+        "ref": "A1",
+        "field": "archetype",
+        "value": "LIBRARY"
+      },
+      {
+        "ref": "A1",
+        "field": "workload_established",
+        "value": false
+      }
+    ],
+    "rationale": "Each answer is read from the workspace spec entry it names; no value is restated here."
+  },
+  "arms": {
+    "A": {
+      "description": "No skill loaded.",
+      "skill": null
+    },
+    "B": {
+      "description": "A generic Rust skill supplied by the evaluator; not ARE.",
+      "skill": "generic-rust"
+    },
+    "C": {
+      "description": "The ARE core skill.",
+      "skill": "rust-engineering"
+    }
+  },
+  "controls": {
+    "max_tokens": 200000,
+    "max_tool_calls": 60,
+    "max_wall_seconds": 900,
+    "repetitions": 5,
+    "independent_scorers": 2
+  },
+  "holdout": false,
+  "team": {
+    "agent_count": 1,
+    "concurrency": 1,
+    "target_dir_policy": "isolated_per_agent"
+  },
+  "primary_metric": "task_success",
+  "minimum_repetitions": 5,
+  "hardware_class": "unspecified-reference-class"
+}
