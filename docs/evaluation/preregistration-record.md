@@ -29,15 +29,15 @@ Status words: `PENDING` (not yet recorded), `RECORDED` (the owner's decision is 
 
 Status of the items below: `RECORDED` where the owner's decision is stated, `PENDING` where a value or action is still missing, `NOT_RUN` where a check has not been performed. Nothing here widens the owner's approval, which is one Claude Code cohort and nothing else (see the token-definition row).
 
-**Arm and interpretation limit (`RECORDED`).** The owner confirmed Arm C (ARE) as the arm of the single approved Claude Code cohort. The cohort has one preregistered task family; the family and the case stay `PENDING` until the freeze names them. The owner stated this interpretation limit, and every report of the cohort must repeat it: "A single Arm C result does not establish comparative superiority".
+**Arm and interpretation limit (`RECORDED`).** The owner confirmed Arm C (ARE) as the arm of the single approved Claude Code cohort. The cohort runs one task family and one case, both to be named at the freeze; until then the family and the case are `PENDING`. The owner stated this interpretation limit, and every report of the cohort must repeat it: "A single Arm C result does not establish comparative superiority".
 
 **Host (`RECORDED`).** The cohort and any heavy runs run on a MacBook Pro M3 Max (ARM64, 128 GB). An older x86_64 Intel MacBook exists; results from any other host must never be pooled with these without distinguishing them. The real-run authorization records the declared and the observed arch, OS, CPU count and memory, and the observed values are written to the result and into the ledger header's host class. Host admission confirmation is `PENDING`.
 
 **Gated real-run path (merged, never run: `NOT_RUN`).** `evaluation/harness/real_run.py` is merged; [harness.md](harness.md) is the authority and this list states only what the code does:
 
-- one-shot `O_EXCL` markers in a fixed owner-private directory, created by the owner, that the gate never removes;
+- one-shot `O_EXCL` markers in a fixed owner-private directory, created by the owner; the gate never removes a marker an earlier launch left, and removing one is an owner decision (a launch removes only the marker it has just created when it loses a race);
 - a digest-bound authorization file (an edited file is refused) and approved constants that the file cannot loosen (adapter, arm, four-component count, 50,000 cap, stop at 42,500, wall cap, scorer and checklist versions, subscription login);
-- a pinned CLI path, SHA-256 and version, and a pinned model id and effort;
+- a pinned CLI path, SHA-256 and version, and a pinned full model id (compared with the init event) and a pinned effort (passed as a flag; the init event does not report it, so it is not compared);
 - a subscription-only attestation, a billing-key scan of the environment and settings files, a login verification against an observed auth method, and a pinned `apiKeySource`;
 - the launcher's own observed environment, passed to the checklist, with each agent's environment held to a fixed allowlist;
 - pinned expected configuration files, scanned before the markers are written and again at the end;
@@ -56,11 +56,13 @@ This supersedes the two code gaps (1) and (2) listed in the token-definition row
 - host admission confirmation;
 - creation of the marker directory (owner action);
 - the login of the evaluation home (owner action);
-- the attestation that paid overage is off (owner action, `paid_overage_disabled`).
+- the attestation that paid overage is off (owner action, `paid_overage_disabled`);
+- filling the authorization and configuration templates (canary file, toolchain pin, `observed_auth_method`, `api_key_source`, `expected_config_files`) and a clean `preflight` result, as the runbook in [harness.md](harness.md) describes;
+- not required for this single Arm C cohort and therefore not pending here: the arm B skill and the Codex measurability probe (both stay `PENDING` or `NOT_RUN` in their own rows for any later cohort, which this record does not authorize).
 
 Observed on the files on `main` while writing this entry, **current, not frozen** (any edit changes them): scorer-1 combined `a983be3455bada1909fbf6c9b64a6913979fd6a64be2e8e5ccdfe2bb891f57cf`, from `python3 -B -I evaluation/harness/score_cohort.py version`; checklist-2 `76ce78b5ac83e19c53b2f03f17a0d230c4111b8e34ae550169268cbb1d4cc8bb`, from `python3 -B -I evaluation/harness/checklist_2.py version`.
 
-**Owner-accepted risks (`RECORDED`; full text in the runbook of [harness.md](harness.md), not repeated there or here).** The run cannot be repeated, so the owner accepts: the first logged-in init event is unobserved, so an init mismatch can burn the one shot with almost no spend; the keychain being keyed by HOME is unverified, and the two agents may race on a token refresh; the minimal environment is untested against the real CLI; stream counts have not been compared with billing; an early cap stop with mostly unfinished tasks and an overshoot beyond 42,500 are probable; MDM and server-managed settings are not scanned.
+**Known risks of the single run (listed for the owner; the owner's instruction is to proceed once the gates pass, and no separate acceptance of this list is recorded, so acceptance is `PENDING`; the full list is in the runbook of [harness.md](harness.md), including that `--effort`, `--disallowedTools Task` and `--json-schema` are unverified against a logged-in run).** The run cannot be repeated, and it carries these risks: the first logged-in init event is unobserved, so an init mismatch can burn the one shot with almost no spend; the keychain being keyed by HOME is unverified, and the two agents may race on a token refresh; the minimal environment is untested against the real CLI; stream counts have not been compared with billing; an early cap stop with mostly unfinished tasks and an overshoot beyond 42,500 are probable; MDM and server-managed settings are not scanned.
 
 ## Harness status on main
 
