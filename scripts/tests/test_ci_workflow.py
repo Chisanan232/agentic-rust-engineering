@@ -37,6 +37,11 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertEqual(step, ["python3 -I scripts/check_policy.py scripts/tests/fixtures/check_policy/valid"])
         self.assertTrue((REPO / "scripts/tests/fixtures/check_policy/valid").is_dir())
 
+    def test_job_timeout_is_set_and_bounded(self) -> None:
+        found = re.findall(r"^\s+timeout-minutes:\s*(\d+)\s*$", self.text, re.M)
+        self.assertEqual(len(found), 1, "the hygiene job must declare exactly one timeout-minutes")
+        self.assertTrue(1 <= int(found[0]) <= 30, f"timeout-minutes {found[0]} outside 1..30")
+
     def test_no_step_swallows_a_failure(self) -> None:
         self.assertNotIn("|| true", self.text)
         self.assertNotIn("continue-on-error", self.text)
