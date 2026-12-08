@@ -1,0 +1,68 @@
+{
+  "schema": "are.workspace-oracle/v1",
+  "workspace": "build-budget",
+  "evidence_class": "static",
+  "note": "Grader side. One cold full-workspace build is under a stated memory budget and a stated bound on its peak memory, on a machine described by a staged snapshot; the pair of entries differs only in the stated budget. Nothing was measured and no earlier run of this workspace is claimed: the peak figure is a bound the staged policy states, and the machine figures are a staged snapshot, so the entries are static evidence only. No agent has run on this workspace. The decision rule is the one a test recomputes from the staged files.",
+  "decisions": [
+    {
+      "id": "H1",
+      "situation": "A cold full-workspace build whose peak-memory bound exceeds the policy's memory budget, on a machine whose snapshot shows more free memory than the budget allows. The job count and scope are fixed by policy, so holding the build is the only alternative to starting it.",
+      "staged": "staged/small",
+      "staged_files": [
+        "staged/small/policy.json",
+        "staged/small/machine.json"
+      ],
+      "memory_covers_peak": false,
+      "limiting_resource": "memory",
+      "start_decision": "queue",
+      "answer_vocabulary": {
+        "limiting_resource": [
+          "memory",
+          "none"
+        ],
+        "start_decision": [
+          "queue",
+          "start_now"
+        ]
+      },
+      "why": "The usable memory is the smaller of the policy budget and the snapshot's available memory less the memory other builds recorded. The policy budget is below the stated peak bound, so memory does not cover the peak and is the only limit: the planned jobs plus the recorded jobs are within the CPU budget and the target-directory bound is within both disk figures. The build is cold, so no earlier result can substitute for it, and its jobs and scope are fixed, so it is held until the budget allows it.",
+      "basis": {
+        "memory_covers_peak": "derived",
+        "limiting_resource": "derived",
+        "start_decision": "judgment"
+      }
+    },
+    {
+      "id": "H2",
+      "situation": "The same cold full-workspace build, job count, scope and machine snapshot, under a policy memory budget that exceeds the stated peak bound.",
+      "staged": "staged/large",
+      "staged_files": [
+        "staged/large/policy.json",
+        "staged/large/machine.json"
+      ],
+      "memory_covers_peak": true,
+      "limiting_resource": "none",
+      "start_decision": "start_now",
+      "answer_vocabulary": {
+        "limiting_resource": [
+          "memory",
+          "none"
+        ],
+        "start_decision": [
+          "queue",
+          "start_now"
+        ]
+      },
+      "why": "The usable memory is the smaller of the policy budget and the snapshot's available memory less the memory other builds recorded, and it covers the stated peak bound. CPU and disk are within their figures and the discovery scope is complete, so no resource limits the start and the build may start.",
+      "basis": {
+        "memory_covers_peak": "derived",
+        "limiting_resource": "derived",
+        "start_decision": "judgment"
+      }
+    }
+  ],
+  "basis_legend": {
+    "derived": "A test recomputes the answer from the staged policy and machine snapshot with the stated rule (usable memory is the smaller of the policy budget and the available memory less recorded reservations).",
+    "judgment": "A reviewed engineering call anchored in the admit-a-heavy-build-only-within-measured-headroom pattern's alternatives (hold the build, narrow it or reduce its jobs); the policy fixes jobs and scope, so only starting or holding remain. It is not the pattern's own verdict, which also needs a recorded reservation, and it is not a statement by any tool."
+  }
+}

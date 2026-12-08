@@ -59,6 +59,8 @@ is NOT_RUN and unsupported; the highest evidence class reached is static.
 - Context discovery utility, `rust-performance` entrypoint and its compiler and
   runtime references, adaptive verification planning and the trade-off
   framework are planned, not shipped.
-- The case family for hardware-aware decisions has no oracle. The generic
+- The case family for hardware-aware decisions has a static pair over a stated
+  memory budget (staged numbers only); no hardware was measured and hardware
+  measurement is not covered. The generic
   code bloat family has a counted oracle; its measured cross-check over emitted
   IR is opt-in and has not been run in CI.
