@@ -101,6 +101,8 @@ Advanced optimization (LTO, PGO, codegen units, allocator, target CPU and SIMD, 
 
 Crate and workspace boundaries, public API and semver, features, MSRV, `no_std` and target support, FFI, and error or trait-object boundaries: [architecture-api-compatibility](references/architecture-api-compatibility.md); knowledge guidance, not measured.
 
+Runtime, algorithm and memory choices (collections, allocation, layout, cloning versus borrowing, buffering, bounded queues; knowledge guidance, not measured): [runtime-memory](references/runtime-memory.md).
+
 ## Optional utilities
 
 `scripts/evidence_applicability.py` (read-only, standard library, no network)
