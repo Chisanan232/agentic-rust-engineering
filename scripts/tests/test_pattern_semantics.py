@@ -285,6 +285,14 @@ SCENARIOS = {
         "speed reason with no measurement": ({"check_ran": 1, "tests_pass": 1, "need_named": 1, "error_only": 0, "speed_unmeasured": 1}, "NOT_VERIFIED"),
         "error-only flag not reported": ({"check_ran": 1, "tests_pass": 1, "need_named": 1, "speed_unmeasured": 0}, "NOT_VERIFIED"),
     },
+    "use-explicit-lifetimes-only-when-elision-cannot-state-the-contract": {
+        "elided form checked, relation named, tests pass": ({"check_ran": 1, "tests_pass": 1, "elision_checked": 1, "relation_named": 1}, "PASS"),
+        "tests ran and one failed": ({"check_ran": 1, "tests_pass": 0, "elision_checked": 1, "relation_named": 1}, "FAIL"),
+        "tests never ran": ({"elision_checked": 1, "relation_named": 1, "check_ran": 0, "tests_pass": 0}, "NOT_RUN"),
+        "tool or parser failure": ({"check_ran": 1, "tests_pass": 1, "elision_checked": 1, "relation_named": 1, "tool_error": True}, "ERROR"),
+        "elided form never tried": ({"check_ran": 1, "tests_pass": 1, "elision_checked": 0, "relation_named": 1}, "NOT_VERIFIED"),
+        "relation between input and output not stated": ({"check_ran": 1, "tests_pass": 1, "elision_checked": 1, "relation_named": 0}, "NOT_VERIFIED"),
+    },
     "reuse-another-agents-result-only-when-identity-matches": {
         'every identity field matches, receipt passes, scope covered': ({'receipt_read': 1, 'receipt_pass': 1, 'source_same': 1, 'lock_same': 1, 'toolchain_same': 1, 'flags_comparable': 1, 'flags_same': 1, 'features_same': 1, 'packages_cover': 1, 'scope_covered': 1, 'run_kind_covers': 1, 'cache_provenance': 1}, 'PASS'),
         'receipt unreadable, malformed or hash not bound': ({'receipt_read': 0, 'receipt_pass': 1, 'source_same': 1, 'lock_same': 1, 'toolchain_same': 1, 'flags_comparable': 1, 'flags_same': 1, 'features_same': 1, 'packages_cover': 1, 'scope_covered': 1, 'run_kind_covers': 1, 'cache_provenance': 1}, 'NOT_VERIFIED'),
