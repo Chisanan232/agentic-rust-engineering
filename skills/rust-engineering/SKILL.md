@@ -95,6 +95,7 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [justify-an-ownership-change-by-a-named-need](references/patterns/justify-an-ownership-change-by-a-named-need.md) | ownership-change: a clone, owned parameter or reference-counted handle is added or removed |
 | [use-explicit-lifetimes-only-when-elision-cannot-state-the-contract](references/patterns/use-explicit-lifetimes-only-when-elision-cannot-state-the-contract.md) | lifetime-choice: lifetime parameters are added, removed or widened, or a reference return replaces an owned one |
 | [choose-the-error-shape-from-the-caller-need](references/patterns/choose-the-error-shape-from-the-caller-need.md) | error-shape: an error type, a Result signature or an unwrap, expect or panic is added or removed in non-test code |
+| [rewrite-between-iterator-and-loop-only-with-equivalence-evidence](references/patterns/rewrite-between-iterator-and-loop-only-with-equivalence-evidence.md) | iterator-or-loop: a loop is rewritten as an iterator chain or the reverse |
 
 ## Optional utilities
 

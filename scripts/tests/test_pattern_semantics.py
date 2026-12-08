@@ -303,6 +303,14 @@ SCENARIOS = {
         "caller need not read": ({"check_ran": 1, "tests_pass": 1, "caller_need_named": 0, "unjustified_panics": 0, "error_trait_ok": 1}, "NOT_VERIFIED"),
         "public error type lacks Error impl": ({"check_ran": 1, "tests_pass": 1, "caller_need_named": 1, "unjustified_panics": 0, "error_trait_ok": 0}, "NOT_VERIFIED"),
     },
+    "rewrite-between-iterator-and-loop-only-with-equivalence-evidence": {
+        "semantics compared, tests pass": ({"check_ran": 1, "tests_pass": 1, "semantics_compared": 1, "speed_unmeasured": 0}, "PASS"),
+        "tests ran and one failed": ({"check_ran": 1, "tests_pass": 0, "semantics_compared": 1, "speed_unmeasured": 0}, "FAIL"),
+        "tests never ran": ({"semantics_compared": 1, "speed_unmeasured": 0, "check_ran": 0, "tests_pass": 0}, "NOT_RUN"),
+        "tool or parser failure": ({"check_ran": 1, "tests_pass": 1, "semantics_compared": 1, "speed_unmeasured": 0, "tool_error": True}, "ERROR"),
+        "laziness, early exit and order not compared": ({"check_ran": 1, "tests_pass": 1, "semantics_compared": 0, "speed_unmeasured": 0}, "NOT_VERIFIED"),
+        "rewrite claimed faster with no measurement": ({"check_ran": 1, "tests_pass": 1, "semantics_compared": 1, "speed_unmeasured": 1}, "NOT_VERIFIED"),
+    },
     "reuse-another-agents-result-only-when-identity-matches": {
         'every identity field matches, receipt passes, scope covered': ({'receipt_read': 1, 'receipt_pass': 1, 'source_same': 1, 'lock_same': 1, 'toolchain_same': 1, 'flags_comparable': 1, 'flags_same': 1, 'features_same': 1, 'packages_cover': 1, 'scope_covered': 1, 'run_kind_covers': 1, 'cache_provenance': 1}, 'PASS'),
         'receipt unreadable, malformed or hash not bound': ({'receipt_read': 0, 'receipt_pass': 1, 'source_same': 1, 'lock_same': 1, 'toolchain_same': 1, 'flags_comparable': 1, 'flags_same': 1, 'features_same': 1, 'packages_cover': 1, 'scope_covered': 1, 'run_kind_covers': 1, 'cache_provenance': 1}, 'NOT_VERIFIED'),
