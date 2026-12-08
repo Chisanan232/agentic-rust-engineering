@@ -97,6 +97,8 @@ For a language-level choice (ownership, lifetimes, dispatch form, error shape, i
 Compiler internals (what rustc generates from source, debug versus release, and
 what `--emit` and nightly-only `-Z` flags can show): [compiler-internals](references/compiler-internals.md).
 
+Runtime, algorithm and memory choices (collections, allocation, layout, cloning versus borrowing, buffering, bounded queues; knowledge guidance, not measured): [runtime-memory](references/runtime-memory.md).
+
 ## Optional utilities
 
 `scripts/evidence_applicability.py` (read-only, standard library, no network)
