@@ -94,6 +94,9 @@ Truncated or reformatted output must say so and say where the raw output is.
 
 For a language-level choice (ownership, lifetimes, dispatch form, error shape, iterators, API shape), load [idiomatic-decisions](references/idiomatic-decisions.md); knowledge guidance, not measured.
 
+Compiler internals (what rustc generates from source, debug versus release, and
+what `--emit` and nightly-only `-Z` flags can show): [compiler-internals](references/compiler-internals.md).
+
 ## Optional utilities
 
 `scripts/evidence_applicability.py` (read-only, standard library, no network)
