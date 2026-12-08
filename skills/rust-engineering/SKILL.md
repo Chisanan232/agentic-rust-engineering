@@ -97,6 +97,8 @@ For a language-level choice (ownership, lifetimes, dispatch form, error shape, i
 Compiler internals (what rustc generates from source, debug versus release, and
 what `--emit` and nightly-only `-Z` flags can show): [compiler-internals](references/compiler-internals.md).
 
+Advanced optimization (LTO, PGO, codegen units, allocator, target CPU and SIMD, binary size, resource-constrained builds; knowledge guidance, not measured): [advanced-optimization](references/advanced-optimization.md).
+
 ## Optional utilities
 
 `scripts/evidence_applicability.py` (read-only, standard library, no network)
