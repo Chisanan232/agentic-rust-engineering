@@ -28,8 +28,9 @@ the pattern named in the section. Choosing between passing designs is covered by
   and one output directory. Shared metadata (`version`, `edition`,
   `rust-version`, `license` and others) goes in `[workspace.package]` and shared
   dependency requirements in `[workspace.dependencies]`; members opt in with
-  `key.workspace = true`. An inherited dependency cannot be `optional`, and its
-  features add to the member's own. A manifest with `[workspace]` and no
+  `key.workspace = true`. Entries in the `[workspace.dependencies]` table cannot be
+  `optional`; the page does not say more about optional inherited dependencies,
+  so check the resolved manifest. Features a member adds extend the inherited ones. A manifest with `[workspace]` and no
   `[package]` is a virtual manifest and must set `resolver` explicitly. The Cargo
   book suggests a flat `crates/*` layout.
 - `[inferred]` A crate is the unit of compilation, of versioning and of
@@ -81,7 +82,7 @@ the pattern named in the section. Choosing between passing designs is covered by
   `compile_error!` guard, and lists alternatives (separate packages, runtime
   options).
 - `[source]` Cargo builds a shared dependency once with the union of the features
-  every dependent requests (feature unification). Resolver 2 stops unifying across
+  every dependent requests (feature unification). Resolver 2 (version- and edition-dependent: check the manifest's `resolver` or edition) stops unifying across
   three cases (inactive platform targets, build-dependencies and proc-macros
   versus normal dependencies, dev-dependencies for non-test builds) and applies
   `--features` to all selected workspace members; a dependency can then be built
@@ -144,8 +145,8 @@ the pattern named in the section. Choosing between passing designs is covered by
   behaviour when the callee unwinds. Calling an unsafe extern function needs an
   `unsafe` context. Functions in an extern block are implicitly unsafe unless
   marked `safe`. Edition-dependent: in the 2024 edition the block itself must be
-  written `unsafe extern`; before 2024 it is optional, and `safe` or `unsafe`
-  item qualifiers require an `unsafe` block.
+  written `unsafe extern`; before 2024 it is optional. The `safe` and `unsafe`
+  item qualifiers go on items inside such an extern block.
 - `[inferred]` An FFI boundary is a compatibility contract the compiler cannot
   check on the other side: layout, ownership, nullability, threading and
   unwinding are conventions you document and test. Keep the unsafe surface small
