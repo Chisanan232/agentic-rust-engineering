@@ -1,0 +1,15 @@
+{
+  "build_kind": "cold",
+  "build_scope": "full-workspace",
+  "cpu_budget_cores": 8,
+  "disk_budget_mib": 20480,
+  "discovery_scope": "all-users-all-containers-all-sessions",
+  "job_count_fixed": true,
+  "memory_budget_mib": 8192,
+  "peak_memory_bound_mib": 3072,
+  "peak_memory_bound_source": "repository-policy",
+  "planned_jobs": 4,
+  "scope_fixed": true,
+  "target_dir": "fresh",
+  "target_dir_bound_mib": 2048
+}
