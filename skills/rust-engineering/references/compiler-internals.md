@@ -50,8 +50,10 @@ an expectation for your project.
   the indirect call and fewer inlining chances, which only a measurement can size.
 - Cross-crate: per the dev guide a non-generic function of crate A normally does
   not appear in crate B's codegen units, a non-generic `#[inline]` function does
-  (once per crate B unit that needs it), and a generic function's instances are
-  all generated in crate B. A change to a generic dependency therefore moves
+  (within a single codegen unit of crate B, per the guide), and generic function
+  instances are generated in the crate that uses them, within a codegen unit; the
+  guide does not say more, and options such as sharing generics can change this
+  by version. A change to a generic dependency therefore moves
   cost into every crate that instantiates it.
 - The Rust Reference says `#[inline]` and its variants are only hints that the
   compiler may ignore. `#[inline(always)]` does not guarantee inlining.
@@ -98,7 +100,7 @@ in the project, since a manifest, config file or environment can change any of t
 - The rustc book says options given with `-Z` are available only on nightly.
   Examples named in the Cargo book and the Unstable Book: `-Z print-type-sizes`,
   `-Zself-profile` (needs the separate `measureme` tools to read) and
-  `-Zprint-mono-items`. Their output formats and names can change without notice.
+  `-Z print-mono-items` (Unstable Book pages `print_type_sizes` and `print_mono_items`). Their output formats and names can change without notice.
 - A nightly result is a result about that nightly. It is not evidence about the
   project's stable toolchain; report it as nightly-only and keep any stable
   claim NOT_VERIFIED. Setting an environment variable to unlock `-Z` flags on a
@@ -142,3 +144,4 @@ in the project, since a manifest, config file or environment can change any of t
 - https://doc.rust-lang.org/cargo/commands/cargo-rustc.html (retrieved 2026-12-08)
 - https://doc.rust-lang.org/rustc/command-line-arguments.html (retrieved 2026-12-08)
 - https://doc.rust-lang.org/nightly/unstable-book/compiler-flags/self-profile.html (retrieved 2026-12-08)
+- Unstable Book pages `print_type_sizes` and `print_mono_items` under https://doc.rust-lang.org/nightly/unstable-book/compiler-flags/ (retrieved 2026-12-08; names only, output not run)
