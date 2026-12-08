@@ -98,6 +98,8 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [rewrite-between-iterator-and-loop-only-with-equivalence-evidence](references/patterns/rewrite-between-iterator-and-loop-only-with-equivalence-evidence.md) | iterator-or-loop: a loop is rewritten as an iterator chain or the reverse |
 | [add-a-newtype-or-builder-only-for-a-named-need](references/patterns/add-a-newtype-or-builder-only-for-a-named-need.md) | api-shape: a newtype, builder or constructor is added to an API, or a bool or Option argument is replaced by a type |
 
+For a language-level choice (ownership, lifetimes, enum versus trait object versus generic, error shape, iterator versus loop, newtype or builder), load [idiomatic-decisions](references/idiomatic-decisions.md); it is knowledge guidance, not measured.
+
 ## Optional utilities
 
 `scripts/evidence_applicability.py` (read-only, standard library, no network)
