@@ -119,7 +119,7 @@ runtime and memory reference, which is a separate delivery.
   crate (Linux and macOS) and mimalloc via the `mimalloc` crate, each registered
   with `#[global_allocator]`. The `GlobalAlloc` documentation says the trait is
   `unsafe` to implement, that an allocator that unwinds is undefined behavior,
-  and that an allocator must avoid constructs that themselves allocate.
+  and that an allocator should avoid constructs that themselves allocate.
 - Measure: run time, peak resident memory and allocation behavior on the workload
   (see allocation profiling in [performance](performance.md)); binary size.
 - Compatibility check: supported platforms and targets for the crate, including
@@ -140,10 +140,22 @@ runtime and memory reference, which is a separate delivery.
   instructions such as AVX and help vectorization, and is only appropriate if the
   binary need not run on older or different processors.
 - `[sourced]` `std::arch` documentation: `is_x86_feature_detected!` does runtime
-  detection on x86 and is a compile error on other architectures; `#[target_feature]`
-  enables a feature for one function and currently requires the function to be
-  `unsafe`; calling such a function on a CPU without the feature is unsafe, so the
-  caller must ensure the CPU supports it. The intrinsics are not portable.
+  detection on x86 and is a compile error on other architectures; the intrinsics
+  are not portable, and calling one on a CPU without the feature is unsafe, so the
+  caller must ensure the CPU supports it.
+- `[sourced]` Rust Reference, `target_feature` attribute: it enables code
+  generation for specific features in one function. Calling a function compiled
+  with a feature the running CPU does not support is undefined behavior (except
+  where the platform documents otherwise; on x86 and x86_64, aarch64 and the other
+  non-Wasm platforms it lists, the restrictions below apply). A safe
+  `#[target_feature]` function can be called safely only from a caller that
+  enables all the same features; any other caller needs an `unsafe` block, and the
+  feature must be verified as available first, for example with runtime
+  detection. Version-dependent: the `std::arch` page read alongside says the
+  attribute currently requires the function to be `unsafe`, which conflicts with
+  the Reference; the Reference page states no release, so check the pinned
+  toolchain before writing a safe `#[target_feature]` function and treat the
+  `unsafe` form as the conservative one.
 - Stable-toolchain route: runtime detection with a scalar fallback, or a build
   targeting a specific named CPU for a known fleet.
 - Measure: the run-time metric on every CPU class the binary will run on, since a
@@ -241,11 +253,11 @@ runtime and memory reference, which is a separate delivery.
 
 Each page was fetched and read on 2026-12-08.
 
-- https://nnethercote.github.io/perf-book/build-configuration.html
-- https://nnethercote.github.io/perf-book/linting.html (only to confirm that the book has no binary-size, compile-time or machine-code page in its sidebar; no claim taken from it)
+- https://nnethercote.github.io/perf-book/build-configuration.html (including its "Minimizing Binary Size" section)
 - https://doc.rust-lang.org/cargo/reference/profiles.html
 - https://doc.rust-lang.org/rustc/codegen-options/index.html
 - https://doc.rust-lang.org/rustc/profile-guided-optimization.html
 - https://doc.rust-lang.org/std/alloc/trait.GlobalAlloc.html
 - https://doc.rust-lang.org/std/arch/index.html
+- https://doc.rust-lang.org/reference/attributes/codegen.html (target_feature section)
 - https://doc.rust-lang.org/std/simd/index.html (stability banner only)
