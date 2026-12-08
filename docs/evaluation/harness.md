@@ -131,6 +131,24 @@ effort, CLI version and the host. The overshoot is probably understated: `output
 ended are never seen. `token_cap_exceeded` says whether the 50,000 cap itself was crossed, and `no_nonzero_usage_seen` is true when the total of all usage figures is zero (a login or CLI error: the zero-usage message of a
 logged-out start counts). It is written beside the ledger on success and on abort once the markers were consumed; if the write itself fails after the run, the full result is printed to stderr and the command exits non-zero; it is not a frozen schema and the ledger and transcript schemas are unchanged.
 
+Proposed limits profile `option_b` (DRAFT, not in effect). By default nothing changes: the approved single limit above is the only behavior. The code also
+recognizes an optional authorization field `limits_profile: "option_b"` (and the three `backstop_*` fields it then requires) so the owner can change the numbers by
+editing named constants (`OPTION_B_PRIMARY`, `OPTION_B_BACKSTOP` in `real_run.py`) rather than the logic. The profile has two limits, each summed over both agents with
+each token counted once, and the run stops issuing calls when EITHER reaches its stop (integer `total >= stop`):
+
+| Limit | Counts | Cap | Stop |
+|---|---|---|---|
+| primary | uncached input + cache creation + output (cache reads excluded) | 100,000 | 85,000 (exactly 85%) |
+| backstop | all four components | 450,000 | 380,000 (84.4% of the cap; 85% would be 382,500, so the owner confirms which) |
+
+The wall cap (3,600 s) and every other gate are unchanged. The ledger stop reason stays `token_threshold` for either limit (the frozen checklist reads it); which limit
+stopped the run is recorded only in `real-run-result.json`. For the profile the result keeps every existing field (they describe the primary limit) and adds
+`limits_profile`, `limits.primary` and `limits.backstop` (components, cap, stop, final aggregate, aggregate at the stop decision, overshoot against that limit's stop,
+whether its cap was exceeded) and `stopped_by_limits` (both names when one event reaches both). Per-component totals are the existing `totals_by_component`.
+Merging does not enable it: `OWNER_APPROVED_LIMIT_PROFILES` holds only the default, so an authorization naming `option_b` is refused before anything starts.
+Recording the owner's approval is a reviewed change that (1) sets the approved numbers in the constants, (2) adds `option_b` to that set, and (3) updates the
+token-definition row of the preregistration record; the authorization file then names the profile and the ARE commit pin binds that change.
+
 Weekly usage: `--usage-before` is required at launch; the after value is added with `record-usage --result <file> --after <percent>` (there is no `--before` option: the before value is set at launch).
 Both are typed by the operator and write-once under a lock (a recorded value is never replaced), with a limitations note (rounding by the provider, account-wide scope, no per-agent attribution). The harness never captures them.
 
