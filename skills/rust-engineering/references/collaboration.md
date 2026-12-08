@@ -51,7 +51,7 @@ receipt-backed claim already exist and are linked below, not repeated.
   `Cargo.lock`, the toolchain file, `.cargo/config.toml`, CI definitions and
   generated files. Treat a change to one as a claim on the whole workspace, and
   expect every other agent's earlier results to go stale (section 4).
-- `[sourced]` The impact-scope helper and
+- `[sourced]` The impact-scope helper (`scripts/impact_scope.py`) and
   [verification-planning](verification-planning.md) section 2 state which changes
   force a wider run than the packages edited; use that to decide how far a change
   reaches before you claim it.
@@ -165,13 +165,13 @@ receipt-backed claim already exist and are linked below, not repeated.
 - `[sourced]` Report one verification state per claim (completion gate in
   `SKILL.md`). A reused or handed-over result you did not re-check is NOT_VERIFIED,
   and a check you could not run is NOT_RUN.
-- `[inferred]` The evaluation arms and their rules for what an agent may reuse are in
+- `[inferred]` The evaluation arms and how reuse is scored are in
   `docs/evaluation/arms-runbook.md`; this page does not change them and adds no
   evaluation criterion.
 
 ## Not covered here
 
-- `[inferred]` No utility validates handoffs or resumes checkpoints; the schemas are
+- `[sourced]` No utility validates handoffs or resumes checkpoints (no such script exists under `scripts/` or `skills/rust-engineering/scripts/`); the schemas are
   checked by `scripts/check_schemas.py`, and the reader-side rules above are applied
   by hand. A real multi-agent contention test was not run, so every statement above
   about contention is `[inferred]`.
