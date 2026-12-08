@@ -103,6 +103,8 @@ Crate and workspace boundaries, public API and semver, features, MSRV, `no_std` 
 
 Runtime, algorithm and memory choices (collections, allocation, layout, cloning versus borrowing, buffering, bounded queues; knowledge guidance, not measured): [runtime-memory](references/runtime-memory.md).
 
+Several agents in one workspace (claims, handoffs, reusing or discarding another agent's result, shared target directories, heavy-build scheduling; knowledge guidance, not measured): [collaboration](references/collaboration.md).
+
 ## Optional utilities
 
 `scripts/evidence_applicability.py` (read-only, standard library, no network)
