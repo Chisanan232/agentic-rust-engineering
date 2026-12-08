@@ -53,3 +53,7 @@ Sources are cited with retrieval dates in each pattern. Statements marked as inf
 
 - Evaluation cases show agents making one of the rejected claim types with weak evidence at a rate comparable to the adopted five.
 - An adopted pattern scores within run-to-run variance of plain prose on the same cases (the ADR 0004 ablation).
+
+## Amendment: language decision patterns (M1)
+
+The M1 scope adds six decision patterns for language-level choices (dispatch form, ownership change, lifetimes, error shape, iterator or loop, API shape). This does not reopen the rejection of general style catalogues: each pattern is adopted only because its PASS line needs observed facts (a listed variant set, a named ownership need, a count of unexplained panics, a semver tool result) plus tests that ran and passed at the changed revision. The decision rules themselves are knowledge guidance cited from official Rust sources and are not measured; they are not evidence that any choice is better. The ADR 0004 ablation applies to them unchanged, and a pattern that scores within run-to-run variance of plain prose on the same cases is to be removed.
