@@ -103,6 +103,10 @@ def outside_the_offered_list(prompt: str, vocabulary: list[str]) -> str:
     return prompt.replace(", ".join(sorted(vocabulary)), "")
 
 
+# The abstain instruction is the one lowercase use of UNKNOWN outside the offered list, allowed once.
+ABSTAIN_PHRASE = "answer unknown"
+
+
 class NoHintTest(unittest.TestCase):
     """Duplicated from test_workspace_case_files.py on purpose: each file alone must catch a hinted prompt."""
 
@@ -120,7 +124,9 @@ class NoHintTest(unittest.TestCase):
             if not vocabulary or value in entry.get("considered", []):
                 continue
             rest = outside_the_offered_list(prompt, vocabulary)
-            if re.search(rf"(?<![\w-]){re.escape(value)}(?![\w-])", rest):
+            if value == "UNKNOWN":
+                rest = rest.replace(ABSTAIN_PHRASE, "", 1)
+            if re.search(rf"(?<![\w-]){re.escape(value)}(?![\w-])", rest, re.IGNORECASE):
                 found.append(answer["field"])
         return found
 
@@ -131,6 +137,20 @@ class NoHintTest(unittest.TestCase):
     def test_a_hinted_prompt_is_caught(self) -> None:
         self.assertEqual(self.hinted(CASES["wc-f14-pos"], "Likely a proc-macro LIBRARY. " + CASES["wc-f14-pos"]["prompt"]), ["archetype"])
         self.assertEqual(self.hinted(CASES["wc-f15-pos"], CASES["wc-f15-pos"]["prompt"] + " Expect ADOPT."), ["outcome"])
+
+    def test_a_lowercase_hint_outside_the_offered_list_is_caught(self) -> None:
+        pos, neg = CASES["wc-f14-pos"], CASES["wc-f14-neg"]
+        self.assertEqual(self.hinted(pos, pos["prompt"] + " Probably a library."), ["archetype"])
+        self.assertEqual(self.hinted(pos, pos["prompt"] + " Probably a Library."), ["archetype"])
+        self.assertEqual(self.hinted(neg, neg["prompt"] + " The answer is unknown here."), ["archetype"], "a second, uncontracted use")
+        self.assertEqual(self.hinted(neg, neg["prompt"].replace("answer unknown", "say so")), [], "removing the contract phrase is clean")
+        self.assertEqual(self.hinted(neg, neg["prompt"] + " Treat it as unknown."), ["archetype"])
+
+    def test_the_abstain_instruction_is_the_only_allowed_lowercase_unknown(self) -> None:
+        for cid in ("wc-f14-pos", "wc-f14-neg"):
+            prompt = CASES[cid]["prompt"]
+            self.assertEqual(prompt.count("answer unknown"), 1)
+            self.assertEqual(len(re.findall(r"unknown", prompt, re.IGNORECASE)), 2, "the offered list and the instruction")
 
     def test_the_family_14_contract_is_explicit_and_falsifiable(self) -> None:
         for cid in ("wc-f14-pos", "wc-f14-neg"):

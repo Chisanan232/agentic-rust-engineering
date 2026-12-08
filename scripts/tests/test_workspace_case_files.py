@@ -32,10 +32,22 @@ def declared_vocabulary(case: dict, answer: dict) -> set[str] | None:
     return None
 
 
+# The abstain instruction is contract text, not a hint: it is the one lowercase use of UNKNOWN outside the list.
+ABSTAIN_PHRASE = "answer unknown"
+
+
 def outside_the_offered_list(prompt: str, vocabulary: set[str]) -> str:
     """The prompt with the enumeration of the whole answer set removed (the one place an answer may appear)."""
     offered = ", ".join(sorted(vocabulary))
     return prompt.replace(offered, "")
+
+
+def leaks(prompt: str, vocabulary: set[str], value: str) -> bool:
+    """True when the right answer appears outside the offered list; case-insensitive, whole token."""
+    rest = outside_the_offered_list(prompt, vocabulary)
+    if value == "UNKNOWN":
+        rest = rest.replace(ABSTAIN_PHRASE, "", 1)
+    return re.search(rf"(?<![\w-]){re.escape(value)}(?![\w-])", rest, re.IGNORECASE) is not None
 
 
 def workspace_cases() -> dict[str, dict]:
@@ -171,7 +183,31 @@ class PromptsDoNotLeakTheOracleTest(unittest.TestCase):
                     continue  # a candidate name must appear in the task statement itself
                 with self.subTest(cid, answer=answer["ref"] + "." + answer["field"]):
                     self.assertIn(", ".join(sorted(vocabulary)), case["prompt"], "the list is offered in sorted order")
-                    self.assertNotRegex(outside_the_offered_list(case["prompt"], vocabulary), rf"(?<![\w-]){re.escape(value)}(?![\w-])")
+                    self.assertFalse(leaks(case["prompt"], vocabulary, value))
+
+    def test_a_lowercase_or_mixed_case_hint_outside_the_offered_list_is_caught(self) -> None:
+        vocabulary = {"CLI", "LIBRARY", "UNKNOWN"}
+        offered = "CLI, LIBRARY, UNKNOWN"
+        base = f"Name one of {offered}. Otherwise answer unknown."
+        self.assertFalse(leaks(base, vocabulary, "UNKNOWN"), "the abstain instruction is contract text")
+        self.assertFalse(leaks(base, vocabulary, "LIBRARY"))
+        self.assertTrue(leaks(base + " It is probably library.", vocabulary, "LIBRARY"))
+        self.assertTrue(leaks(base + " Likely Library.", vocabulary, "LIBRARY"))
+        self.assertTrue(leaks(base + " The crate is unknown.", vocabulary, "UNKNOWN"), "only the one contract phrase is exempt")
+        self.assertTrue(leaks(base + " Answer unknown.", vocabulary, "UNKNOWN"), "the exemption is used once")
+        self.assertFalse(leaks("Name one of CLI, LIBRARY, UNKNOWN. Libraries are common.", vocabulary, "LIBRARY"), "whole token only")
+
+    def test_appending_the_right_answer_in_any_case_to_a_shipped_prompt_is_caught(self) -> None:
+        for cid, case in self.cases.items():
+            entries = {e["id"]: e for e in SPECS[case["workspace"]["name"]].get("decisions", [])}
+            for answer in case["oracle"]["answers"]:
+                vocabulary = declared_vocabulary(case, answer)
+                value = answer["value"]
+                if vocabulary is None or value in entries[answer["ref"]].get("considered", []):
+                    continue
+                for variant in (value, value.lower(), value.title()):
+                    with self.subTest(cid, answer=answer["field"], variant=variant):
+                        self.assertTrue(leaks(case["prompt"] + f" Hint: {variant}.", vocabulary, value))
 
     def test_a_case_stages_exactly_the_receipts_of_the_entries_it_asks_about(self) -> None:
         for cid, case in self.cases.items():
