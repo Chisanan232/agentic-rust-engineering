@@ -27,7 +27,8 @@ authorization file.
    owner decision.
 2. **Evaluation home.** Create one private directory for the cohort, outside the repository,
    the run root, the output directory, the workspace and the bundle: `mkdir -m 0700 <eval-home>`.
-   Leave it empty. Do not place a `.claude/` settings file, `CLAUDE.md` or `.mcp.json` in it.
+   Leave it empty before login (the CLI's own runtime state appears there afterwards; the
+   launcher scan ignores that subtree). Do not place a `.claude/` settings file, `CLAUDE.md` or `.mcp.json` in it.
 3. **Clean shell.** Use a shell that does not export `ANTHROPIC_API_KEY`,
    `CLAUDE_CODE_OAUTH_TOKEN`, a cloud-provider switch or any other credential variable. The
    simplest way is to run each command below under `env -i` as shown.
@@ -48,15 +49,19 @@ authorization file.
      claude auth status --json
    ```
 
-   Read only three fields: `loggedIn` (must be `true`), `authMethod` and `apiProvider`. Write
+   Read only three fields: `loggedIn` (must be `true`), `apiProvider` (must be `firstParty`; the
+   launcher refuses any other value) and `authMethod`. Write
    the exact `authMethod` string you see into the authorization file as
    `observed_auth_method`; do not guess its spelling, because the launcher compares it with
-   its own observation and refuses a mismatch. `claude auth status` makes no model call. Do
+   its own observation and refuses a mismatch; it also refuses a method string that names an API
+   key, console or token path. That check is a denylist, so it cannot prove the plan: the plan
+   remains your attestation. `claude auth status` makes no model call. Do
    not share the rest of the output, which can identify the account.
 6. **API-key source.** `api_key_source` is the `apiKeySource` that the agent's `init` event
    reports; no logged-in `init` event has been observed yet, so it cannot be read before the
    run. Pin the value the template allows for a subscription login (never a user, project,
-   organization or temporary key source; the not-reported marker if the field is absent). The
+   organization or temporary key source; pin the not-reported marker only if the event is
+   expected to omit the field, since the launcher requires an exact match either way). The
    launcher compares the first `init` event with the pin and ends both agents at once on a
    mismatch. That can consume the one-shot marker with almost no spend; removing a marker is
    then an owner decision. Also confirm no API key is saved in the account's own settings.
