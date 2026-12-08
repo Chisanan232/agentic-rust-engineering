@@ -38,7 +38,7 @@ semver and MSRV patterns for public-surface claims; do not invent a rule.
 
 ## Small compiled examples
 
-These compiled with rustc 1.99.1 (edition 2021, warnings denied, library crate) on
+These compiled with rustc 1.99.1 (edition 2021, warnings denied, library crate; this exact block) on
 2026-12-08. They show shapes, not a recommendation to use them everywhere.
 
 ```rust
@@ -53,6 +53,7 @@ pub trait Draw { fn draw(&self) -> String; }
 // A newtype that enforces an invariant at construction.
 pub struct Port(u16);
 impl Port { pub fn new(n: u16) -> Result<Port, &'static str> { if n == 0 { Err("port 0") } else { Ok(Port(n)) } } }
+impl Port { pub fn get(&self) -> u16 { self.0 } }
 ```
 
 ## Sources
