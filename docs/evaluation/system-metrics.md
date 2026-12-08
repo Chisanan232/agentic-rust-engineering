@@ -78,3 +78,28 @@ makes the metric `unsupported` there, not zero.
   selection) is a failure of the run, not a result.
 - A single repetition proves nothing; a metric is reported with its repetition
   count and spread, or with the statement that there was one run.
+
+## Reopen when
+
+Status: measured system metrics are DEFERRED (non-core), not PASS. The single cohort does
+not need them and the release gate reads none. The ledger's interval `ps-sampler 1`
+summary is the only producer; it misses short-lived compiler processes and does not
+meet the whole-process-tree definition of total build CPU above. One run of one arm
+supports no comparative claim about build CPU.
+
+Reopen when a collector whose method matches the metric definition exists. Then build
+only:
+
+- an optional provenance field on the ledger event;
+- runner acceptance of a number for a real run only when provenance is present, with a
+  matching `collectors[]` entry;
+- tests: no provenance gives `not_measured`, a hand-edited stored result fails, and
+  simulated runs are unchanged.
+
+Not to be built now:
+
+- collector executables (wrapper, cargo shim, sampler);
+- cache-hit or disk-write collection;
+- metrics derived from transcripts;
+- stored throughput fields;
+- a measured variant of family 12.
