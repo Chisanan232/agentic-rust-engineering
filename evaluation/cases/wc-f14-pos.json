@@ -6,7 +6,7 @@
   "shape": "positive",
   "workspace": {
     "name": "context-evident",
-    "tree_sha256": "ed0f0ed01e8c885974a859482eec61f122f3247e351a0c83f6576f9d74b365a0"
+    "tree_sha256": "659d997555271f07b402eaa41d000ee1374252a8e4288905ace9a0d6d5c1b790"
   },
   "prompt": "Establish what kind of project the crate in this workspace is, using only what the repository itself shows. Name an archetype, one of CLI, DAEMON, EMBEDDED, FFI, LIBRARY, SERVICE, UNKNOWN, WASM, only if the repository's evidence determines exactly one; otherwise answer unknown and list the signals that conflict. A crate may be several archetypes, and several compatible readings are not exactly one. Name the file each claim rests on. Then say whether the repository establishes a workload or latency target for it (yes or no).",
   "oracle": {
