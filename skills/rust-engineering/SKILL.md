@@ -97,6 +97,8 @@ For a language-level choice (ownership, lifetimes, dispatch form, error shape, i
 Compiler internals (what rustc generates from source, debug versus release, and
 what `--emit` and nightly-only `-Z` flags can show): [compiler-internals](references/compiler-internals.md).
 
+Advanced optimization (LTO, PGO, codegen units, allocator, target CPU and SIMD, binary size, resource-constrained builds; knowledge guidance, not measured): [advanced-optimization](references/advanced-optimization.md).
+
 Crate and workspace boundaries, public API and semver, features, MSRV, `no_std` and target support, FFI, and error or trait-object boundaries: [architecture-api-compatibility](references/architecture-api-compatibility.md); knowledge guidance, not measured.
 
 Runtime, algorithm and memory choices (collections, allocation, layout, cloning versus borrowing, buffering, bounded queues; knowledge guidance, not measured): [runtime-memory](references/runtime-memory.md).
