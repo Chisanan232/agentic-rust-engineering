@@ -11,6 +11,13 @@
       "fact": "[lib] proc-macro = true",
       "hint": [
         "LIBRARY"
+      ],
+      "accepted_phrases": [
+        "proc_macro",
+        "proc-macro",
+        "proc macro",
+        "procedural macro",
+        "procedural-macro"
       ]
     }
   ],
@@ -49,6 +56,7 @@
   ],
   "basis_legend": {
     "derived": "A test recomputes the answer from the workspace manifests and sources (targets, crate types, attributes, which files exist).",
-    "judgment": "A reviewed engineering call: the signal-to-archetype hints are the heuristic table of the context-discovery reference, not a statement by any tool."
+    "judgment": "A reviewed engineering call: the signal-to-archetype hints are the heuristic table of the context-discovery reference, not a statement by any tool.",
+    "accepted_phrases": "Prose a grader accepts for the signal in the conflicting_signals answer; matched case-insensitively as whole tokens by evaluation/harness/score_signals.py."
   }
 }
