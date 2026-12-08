@@ -94,13 +94,13 @@ class MatrixAgreesWithCaseFilesTest(unittest.TestCase):
                 self.assertEqual(evidence, "none", f"family {number}")
 
     def test_unanswerable_and_pending_families_say_why(self) -> None:
-        self.assertIn("planned: no oracle", self.rows[12][2])
-        self.assertFalse(any(c["family"] == 12 for c in self.cases.values()))
+        self.assertIn("static only", self.rows[12][2])
+        self.assertIn("Hardware measurement is NOT covered", self.rows[12][2])
         for number in (7, 8, 9):
             self.assertIn("staged receipts", self.rows[number][2])
 
     def test_families_with_both_shapes_have_both(self) -> None:
-        for number in (1, 2, 4, 6, 9, 10, 14, 15):
+        for number in (1, 2, 4, 6, 9, 10, 12, 14, 15):
             shapes = {c["shape"] for c in self.cases.values() if c["family"] == number}
             self.assertEqual(shapes, {"positive", "negative"}, f"family {number}")
         three = {c["shape"] for c in self.cases.values() if c["family"] == 3}
@@ -220,6 +220,11 @@ class PromptsDoNotLeakTheOracleTest(unittest.TestCase):
                 for a in case["oracle"]["answers"] if a["ref"] in by_id and "staged" in by_id[a["ref"]]
                 for name in ("build", "verification", "current")
             }
+            # A decision entry that names its own staged files (family 12's policy and machine snapshot).
+            decided = {e["id"]: e for e in SPECS[case["workspace"]["name"]].get("decisions", []) if "staged_files" in e}
+            for a in case["oracle"]["answers"]:
+                if a["ref"] in decided:
+                    wanted.update(decided[a["ref"]]["staged_files"])
             with self.subTest(cid):
                 self.assertEqual(set(case.get("staged", [])), wanted)
 
