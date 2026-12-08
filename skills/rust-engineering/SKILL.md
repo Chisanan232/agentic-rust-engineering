@@ -96,6 +96,7 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [use-explicit-lifetimes-only-when-elision-cannot-state-the-contract](references/patterns/use-explicit-lifetimes-only-when-elision-cannot-state-the-contract.md) | lifetime-choice: lifetime parameters are added, removed or widened, or a reference return replaces an owned one |
 | [choose-the-error-shape-from-the-caller-need](references/patterns/choose-the-error-shape-from-the-caller-need.md) | error-shape: an error type, a Result signature or an unwrap, expect or panic is added or removed in non-test code |
 | [rewrite-between-iterator-and-loop-only-with-equivalence-evidence](references/patterns/rewrite-between-iterator-and-loop-only-with-equivalence-evidence.md) | iterator-or-loop: a loop is rewritten as an iterator chain or the reverse |
+| [add-a-newtype-or-builder-only-for-a-named-need](references/patterns/add-a-newtype-or-builder-only-for-a-named-need.md) | api-shape: a newtype, builder or constructor is added to an API, or a bool or Option argument is replaced by a type |
 
 ## Optional utilities
 
