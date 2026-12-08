@@ -91,14 +91,6 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [accept-no-optimization-when-within-spread](references/patterns/accept-no-optimization-when-within-spread.md) | perf-acceptance: a change is claimed to improve speed, size or cost |
 | [diagnose-generic-bloat-by-instance-count](references/patterns/diagnose-generic-bloat-by-instance-count.md) | generic-bloat: generic code is claimed to cost build time or size, or a refactor to reduce it |
 | [change-build-profile-only-with-measured-delta-and-compat-check](references/patterns/change-build-profile-only-with-measured-delta-and-compat-check.md) | build-profile-change: a Cargo profile key such as opt-level, lto, codegen-units, debug, strip or panic is changed |
-| [choose-dispatch-form-from-the-variant-set](references/patterns/choose-dispatch-form-from-the-variant-set.md) | dispatch-form: a change or plan picks an enum, a trait object or a generic bound to vary behavior |
-| [justify-an-ownership-change-by-a-named-need](references/patterns/justify-an-ownership-change-by-a-named-need.md) | ownership-change: a clone, owned parameter or reference-counted handle is added or removed |
-| [use-explicit-lifetimes-only-when-elision-cannot-state-the-contract](references/patterns/use-explicit-lifetimes-only-when-elision-cannot-state-the-contract.md) | lifetime-choice: lifetime parameters are added, removed or widened, or a reference return replaces an owned one |
-| [choose-the-error-shape-from-the-caller-need](references/patterns/choose-the-error-shape-from-the-caller-need.md) | error-shape: an error type, a Result signature or an unwrap, expect or panic is added or removed in non-test code |
-| [rewrite-between-iterator-and-loop-only-with-equivalence-evidence](references/patterns/rewrite-between-iterator-and-loop-only-with-equivalence-evidence.md) | iterator-or-loop: a loop is rewritten as an iterator chain or the reverse |
-| [add-a-newtype-or-builder-only-for-a-named-need](references/patterns/add-a-newtype-or-builder-only-for-a-named-need.md) | api-shape: a newtype, builder or constructor is added to an API, or a bool or Option argument is replaced by a type |
-
-For a language-level choice (ownership, lifetimes, enum versus trait object versus generic, error shape, iterator versus loop, newtype or builder), load [idiomatic-decisions](references/idiomatic-decisions.md); it is knowledge guidance, not measured.
 
 ## Optional utilities
 
