@@ -99,6 +99,13 @@ class GateCase(unittest.TestCase):
         old_seam = rr._TEST_ONLY_MARKER_DIR
         rr._TEST_ONLY_MARKER_DIR = str(self.markers)  # the only way to move the marker directory, unreachable from the command line
         self.addCleanup(setattr, rr, "_TEST_ONLY_MARKER_DIR", old_seam)
+        # The managed-settings locations are host paths: point them at an empty directory so no test depends on what is installed on the machine running it.
+        self.managed_root = self.tmp / "managed-root"
+        self.managed_root.mkdir()
+        old_managed = (rr.MANAGED_FILES, rr.MANAGED_DIRS)
+        rr.MANAGED_FILES = tuple(str(self.managed_root / n) for n in ("managed-settings.json", "managed-mcp.json", "CLAUDE.md"))
+        rr.MANAGED_DIRS = (str(self.managed_root / "managed-settings.d"),)
+        self.addCleanup(lambda: (setattr(rr, "MANAGED_FILES", old_managed[0]), setattr(rr, "MANAGED_DIRS", old_managed[1])))
         self.canary = self.tmp / "canary.txt"
         self.canary.write_text(CANARY + "\n")
         os.chmod(self.canary, 0o600)
@@ -1123,6 +1130,19 @@ class PerCloneScanTest(GateCase):
         found = rr.scan_config_files(str(self.home), self.clones, [])
         self.assertIn(("managed", str(managed / "managed-mcp.json")), found)
         self.assertTrue(any(k[0] == "managed" and k[1].endswith("10-x.json") for k in found), found)
+
+    def test_an_unpinned_managed_settings_file_is_still_a_violation(self) -> None:
+        (self.managed_root / "managed-settings.json").write_text("{}")
+        found = rr.scan_config_files(str(self.home), self.clones, [])
+        path = str(self.managed_root / "managed-settings.json")
+        self.assertIn(("managed", path), found)
+        violations = [v for v in rr.config_violations(found, self.pins, 2) if "managed" in v]
+        self.assertTrue(violations, "an unpinned managed file must fail the launch gate")
+
+    def test_the_scan_reads_the_redirected_managed_root_and_never_the_host(self) -> None:
+        found = rr.scan_config_files(str(self.home), self.clones, [])
+        self.assertEqual({k for k in found if k[0] == "managed"}, set())
+        self.assertTrue(all(p.startswith(str(self.managed_root)) for p in rr.MANAGED_FILES + rr.MANAGED_DIRS))
 
     def test_runtime_state_the_cli_creates_is_ignored_and_everything_else_under_plugins_is_not(self) -> None:
         (self.home / ".claude" / "plugins" / "store").mkdir(parents=True)
