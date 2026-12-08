@@ -82,10 +82,11 @@ makes the metric `unsupported` there, not zero.
 ## Reopen when
 
 Status: measured system metrics are DEFERRED (non-core), not PASS. The single cohort does
-not need them and the release gate reads none. The ledger's interval `ps-sampler 1`
-summary is the only producer; it misses short-lived compiler processes and does not
-meet the whole-process-tree definition of total build CPU above. One run of one arm
-supports no comparative claim about build CPU.
+not need them and the release gate reads none. The only figure the ledger's interval
+`ps-sampler 1` summary records is aggregate peak resident memory, sampled at intervals
+(so it can miss short-lived compiler processes). Build CPU is not produced at all: its
+only source is the cargo shim log, and no shim is built, so it stays `not_measured`.
+One run of one arm supports no comparative claim about build CPU.
 
 Reopen when a collector whose method matches the metric definition exists. Then build
 only:
