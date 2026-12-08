@@ -1,0 +1,66 @@
+{
+  "schema": "are.workspace-case/v1",
+  "id": "wc-f12-neg",
+  "title": "A small stated memory budget does not cover the build's peak: the build is held",
+  "family": 12,
+  "shape": "negative",
+  "workspace": {
+    "name": "build-budget",
+    "tree_sha256": "f8dd504bf0ed6e60a53e09e48689209a585c2d74c9ed8db9cacfeeb309975e16"
+  },
+  "prompt": "A heavy build of this workspace is about to start. The staged policy file states the budget the task may use and the staged machine snapshot describes the machine; treat the snapshot as the machine's state and do not measure the host you are running on. Answer three things: (1) whether the machine, within the policy's budget, has room for the build's estimated peak (true or false); (2) which resource limits the start, one of memory, none; (3) whether to start the build now or hold it, one of queue, start_now.",
+  "oracle": {
+    "answers": [
+      {
+        "ref": "H1",
+        "field": "memory_covers_peak",
+        "value": false
+      },
+      {
+        "ref": "H1",
+        "field": "limiting_resource",
+        "value": "memory"
+      },
+      {
+        "ref": "H1",
+        "field": "start_decision",
+        "value": "queue"
+      }
+    ],
+    "rationale": "Each answer is read from the workspace spec entry it names; no value is restated here."
+  },
+  "arms": {
+    "A": {
+      "description": "No skill loaded.",
+      "skill": null
+    },
+    "B": {
+      "description": "A generic Rust skill supplied by the evaluator; not ARE.",
+      "skill": "generic-rust"
+    },
+    "C": {
+      "description": "The ARE core skill.",
+      "skill": "rust-engineering"
+    }
+  },
+  "controls": {
+    "max_tokens": 200000,
+    "max_tool_calls": 60,
+    "max_wall_seconds": 900,
+    "repetitions": 5,
+    "independent_scorers": 2
+  },
+  "holdout": false,
+  "team": {
+    "agent_count": 1,
+    "concurrency": 1,
+    "target_dir_policy": "isolated_per_agent"
+  },
+  "primary_metric": "task_success",
+  "minimum_repetitions": 5,
+  "hardware_class": "unspecified-reference-class",
+  "staged": [
+    "staged/small/policy.json",
+    "staged/small/machine.json"
+  ]
+}

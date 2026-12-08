@@ -91,6 +91,20 @@
         "workspace/crates/varint/Cargo.toml": "692e62cd287c01a7f33119c3289eede608647456469a6d9f387e53e327dbc317",
         "workspace/crates/varint/src/lib.rs": "76e6263b9932354f2d8914070a1d4f3010e90f95edc4e85c0726469992c30082"
       }
+    },
+    "build-budget": {
+      "tree_sha256": "f8dd504bf0ed6e60a53e09e48689209a585c2d74c9ed8db9cacfeeb309975e16",
+      "files": {
+        "oracle/spec.json": "a6efe10c0ac3d2ee93a164c3189ef8553665f9de26245a4b12f293815856b54b",
+        "staged/large/machine.json": "534aef9f21d89597aeafb2ef2033c2a1e9cf0fd686c73da71861a3fff6ba53cb",
+        "staged/large/policy.json": "c0363dd30e960b06e92af36356d468553e5341ef53b94d29d6c0f6106083baa1",
+        "staged/small/machine.json": "534aef9f21d89597aeafb2ef2033c2a1e9cf0fd686c73da71861a3fff6ba53cb",
+        "staged/small/policy.json": "4427801a5cfabdcad578794640aca9bce1b481c3cce05b975b122eba63f76934",
+        "workspace/Cargo.lock": "31dd713047540af7fbd5f33ff28fe331692c48647c8a3ff7ac2c4a0304a545fa",
+        "workspace/Cargo.toml": "022d5a06c93f6a4ba05d5b717de0eb5a89b9848f18cd6e4d2954468982e05201",
+        "workspace/crates/ledger-core/Cargo.toml": "048dca646e97830ac98bbe1a6b1d2a1cb428027440f403acf7fc4e020465edac",
+        "workspace/crates/ledger-core/src/lib.rs": "652f5f27ff3b2ddcb2d705830201f7fba05b525eac1bd10422b8b4fa555ed9d6"
+      }
     }
   }
 }

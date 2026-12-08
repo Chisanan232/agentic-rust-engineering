@@ -1,0 +1,14 @@
+{
+  "available_memory_mib": 12288,
+  "free_disk_mib": 204800,
+  "logical_cpus": 10,
+  "recorded_reservations": [
+    {
+      "jobs": 2,
+      "memory_mib": 1024,
+      "owner": "session-a"
+    }
+  ],
+  "snapshot": "staged",
+  "total_memory_mib": 16384
+}
