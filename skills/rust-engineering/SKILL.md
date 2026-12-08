@@ -92,6 +92,8 @@ Truncated or reformatted output must say so and say where the raw output is.
 | [diagnose-generic-bloat-by-instance-count](references/patterns/diagnose-generic-bloat-by-instance-count.md) | generic-bloat: generic code is claimed to cost build time or size, or a refactor to reduce it |
 | [change-build-profile-only-with-measured-delta-and-compat-check](references/patterns/change-build-profile-only-with-measured-delta-and-compat-check.md) | build-profile-change: a Cargo profile key such as opt-level, lto, codegen-units, debug, strip or panic is changed |
 
+For a language-level choice (ownership, lifetimes, dispatch form, error shape, iterators, API shape), load [idiomatic-decisions](references/idiomatic-decisions.md); knowledge guidance, not measured.
+
 ## Optional utilities
 
 `scripts/evidence_applicability.py` (read-only, standard library, no network)
