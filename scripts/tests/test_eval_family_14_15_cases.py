@@ -81,7 +81,16 @@ class PromptsHideTheOracleTest(unittest.TestCase):
     def test_family_14_prompts_do_not_name_the_signals(self) -> None:
         for cid in ("wc-f14-pos", "wc-f14-neg"):
             for hidden in ("proc-macro", "no_std", "main.rs", "binary target", "bin_target"):
-                self.assertNotIn(hidden, CASES[cid]["prompt"])
+                self.assertNotIn(hidden, CASES[cid]["prompt"].lower())
+
+    def test_no_accepted_signal_phrase_appears_in_a_family_14_prompt(self) -> None:
+        for ws in ("context-evident", "context-mixed"):
+            spec = json.loads((REPO / "evaluation/workspaces" / ws / "oracle/spec.json").read_text(encoding="utf-8"))
+            for signal in spec["signals"]:
+                for phrase in signal["accepted_phrases"]:
+                    for cid in ("wc-f14-pos", "wc-f14-neg"):
+                        with self.subTest(cid, phrase=phrase):
+                            self.assertIsNone(re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", CASES[cid]["prompt"], re.IGNORECASE))
 
     def test_no_case_names_the_held_out_spec_or_its_fields(self) -> None:
         for cid, case in CASES.items():
@@ -103,8 +112,8 @@ def outside_the_offered_list(prompt: str, vocabulary: list[str]) -> str:
     return prompt.replace(", ".join(sorted(vocabulary)), "")
 
 
-# The abstain instruction is the one lowercase use of UNKNOWN outside the offered list, allowed once.
-ABSTAIN_PHRASE = "answer unknown"
+# This exact clause, once, is the only use of UNKNOWN outside the offered list.
+ABSTAIN_PHRASE = "otherwise answer unknown and list the signals that conflict"
 
 
 class NoHintTest(unittest.TestCase):
@@ -143,13 +152,16 @@ class NoHintTest(unittest.TestCase):
         self.assertEqual(self.hinted(pos, pos["prompt"] + " Probably a library."), ["archetype"])
         self.assertEqual(self.hinted(pos, pos["prompt"] + " Probably a Library."), ["archetype"])
         self.assertEqual(self.hinted(neg, neg["prompt"] + " The answer is unknown here."), ["archetype"], "a second, uncontracted use")
-        self.assertEqual(self.hinted(neg, neg["prompt"].replace("answer unknown", "say so")), [], "removing the contract phrase is clean")
+        self.assertEqual(self.hinted(neg, neg["prompt"].replace(ABSTAIN_PHRASE, "say so")), [], "removing the contract clause is clean")
+        self.assertEqual(self.hinted(neg, neg["prompt"].replace(ABSTAIN_PHRASE, "say so") + " If in doubt, answer unknown."), ["archetype"],
+                         "a loose sentence is not the contract clause")
+        self.assertEqual(self.hinted(neg, neg["prompt"] + " Also, " + ABSTAIN_PHRASE + "."), ["archetype"], "the clause is exempt once")
         self.assertEqual(self.hinted(neg, neg["prompt"] + " Treat it as unknown."), ["archetype"])
 
     def test_the_abstain_instruction_is_the_only_allowed_lowercase_unknown(self) -> None:
         for cid in ("wc-f14-pos", "wc-f14-neg"):
             prompt = CASES[cid]["prompt"]
-            self.assertEqual(prompt.count("answer unknown"), 1)
+            self.assertEqual(prompt.count(ABSTAIN_PHRASE), 1)
             self.assertEqual(len(re.findall(r"unknown", prompt, re.IGNORECASE)), 2, "the offered list and the instruction")
 
     def test_the_family_14_contract_is_explicit_and_falsifiable(self) -> None:

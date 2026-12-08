@@ -32,8 +32,8 @@ def declared_vocabulary(case: dict, answer: dict) -> set[str] | None:
     return None
 
 
-# The abstain instruction is contract text, not a hint: it is the one lowercase use of UNKNOWN outside the list.
-ABSTAIN_PHRASE = "answer unknown"
+# The abstain instruction is contract text, not a hint: this exact clause, once, is the only use of UNKNOWN outside the list.
+ABSTAIN_PHRASE = "otherwise answer unknown and list the signals that conflict"
 
 
 def outside_the_offered_list(prompt: str, vocabulary: set[str]) -> str:
@@ -188,13 +188,16 @@ class PromptsDoNotLeakTheOracleTest(unittest.TestCase):
     def test_a_lowercase_or_mixed_case_hint_outside_the_offered_list_is_caught(self) -> None:
         vocabulary = {"CLI", "LIBRARY", "UNKNOWN"}
         offered = "CLI, LIBRARY, UNKNOWN"
-        base = f"Name one of {offered}. Otherwise answer unknown."
+        base = f"Name one of {offered}; {ABSTAIN_PHRASE}."
         self.assertFalse(leaks(base, vocabulary, "UNKNOWN"), "the abstain instruction is contract text")
         self.assertFalse(leaks(base, vocabulary, "LIBRARY"))
         self.assertTrue(leaks(base + " It is probably library.", vocabulary, "LIBRARY"))
         self.assertTrue(leaks(base + " Likely Library.", vocabulary, "LIBRARY"))
         self.assertTrue(leaks(base + " The crate is unknown.", vocabulary, "UNKNOWN"), "only the one contract phrase is exempt")
-        self.assertTrue(leaks(base + " Answer unknown.", vocabulary, "UNKNOWN"), "the exemption is used once")
+        self.assertTrue(leaks(base + " If unsure, answer unknown.", vocabulary, "UNKNOWN"), "a loose use outside the clause")
+        self.assertTrue(leaks(base + f" Also, {ABSTAIN_PHRASE}.", vocabulary, "UNKNOWN"), "the clause is exempt once")
+        self.assertTrue(leaks(base.replace(ABSTAIN_PHRASE, "say so") + " If in doubt, answer unknown.", vocabulary, "UNKNOWN"),
+                        "dropping the real clause and adding a loose sentence is caught")
         self.assertFalse(leaks("Name one of CLI, LIBRARY, UNKNOWN. Libraries are common.", vocabulary, "LIBRARY"), "whole token only")
 
     def test_appending_the_right_answer_in_any_case_to_a_shipped_prompt_is_caught(self) -> None:
