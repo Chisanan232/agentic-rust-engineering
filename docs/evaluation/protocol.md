@@ -63,6 +63,18 @@ itself; the staged identity omits it. `grade` refuses a workspace case (`grade-w
 `grade-team` grades one, and only as a two-agent cohort (see "Team cohorts"); a result that names a workspace
 case without a cohort record is `result-case-ungradable`.
 
+### Scoring the `conflicting_signals` field (families 14)
+
+The oracle names each conflicting signal by an internal id the agent never sees, so an agent answers in
+prose. Each signal in the workspace's `oracle/spec.json` therefore carries `accepted_phrases`, and
+`evaluation/harness/score_signals.py` (standard library only) maps each reported item to a signal id,
+case-insensitively and as a whole token. Credit for the field is all or nothing: the matched ids must equal
+the expected ids. An item that matches no known signal is neutral. An item that matches two or more signals is
+ignored, so each signal must be listed as its own item. An empty expectation earns credit only when no item
+matches any known signal. A reported value that is not a short list of short strings earns no credit, and a
+malformed oracle raises instead of scoring. No agent result has been scored with it: it is exercised by tests
+only (NOT_RUN for any agent).
+
 ## Team cohorts
 
 `are_eval.py grade-team --case FILE --transcript FILE --ledger FILE --scorer FILE [--manifest FILE] [--out FILE]`
