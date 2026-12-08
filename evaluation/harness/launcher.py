@@ -212,6 +212,13 @@ class CohortConfig:
     real_run_gate: object | None = None  # must be `REAL_RUN_GATE` for a real adapter: only evaluation/harness/real_run.py passes it
     observed_env_from_launcher: bool = False  # real-run gate only: the environment names an agent is checked against are the ones the launcher itself passed at spawn
     instruction_files_check: Callable[["Cohort"], list[str]] | None = None  # real-run gate only: the launcher's own list of unexpected instruction/settings files (empty: checked and clean)
+    # Optional second, independent token limit (a backstop) beside the primary one (`token_definition`, `token_cap`). None (the default) keeps the single
+    # limit and its exact 85%-of-cap stop. When set, the primary stop is `primary_stop` (an explicit integer, never derived) and the run stops when EITHER limit
+    # reaches its own stop: `total >= stop`, integers only.
+    backstop_definition: "TokenDefinition | None" = None
+    backstop_cap: int | None = None
+    backstop_stop: int | None = None
+    primary_stop: int | None = None
 
 
 @dataclass
@@ -274,8 +281,12 @@ def build_env(base: dict[str, str], extra: dict[str, str]) -> dict[str, str]:
 
 def definition_pins(cfg: "CohortConfig") -> dict:
     """The parameters fixed before the run: enforcing components, caps and the stop threshold."""
-    return {"enforcing_components": sorted(cfg.token_definition.components), "token_cap": cfg.token_cap, "stop_when_total_times_100_at_least": cfg.token_cap * 85,
+    pins = {"enforcing_components": sorted(cfg.token_definition.components), "token_cap": cfg.token_cap, "stop_when_total_times_100_at_least": cfg.token_cap * 85,
             "wall_cap_s": cfg.wall_cap_s}
+    if cfg.backstop_definition is not None:  # only a two-limit run adds keys: the single-limit pins (and their fingerprint) stay byte-identical
+        pins["primary_stop_tokens"] = cfg.primary_stop
+        pins["backstop"] = {"components": sorted(cfg.backstop_definition.components), "token_cap": cfg.backstop_cap, "stop_tokens": cfg.backstop_stop}
+    return pins
 
 
 def ps_sample(roots: set[int], now: int) -> list[str]:
@@ -310,6 +321,8 @@ class Cohort:
         self.stop_guard = threading.Lock()  # one stop decision, whichever reader or the poll loop reaches it first
         self.stop_at = 0.0
         self.stop_total: int | None = None  # the enforced aggregate at the moment the stop was decided
+        self.stop_backstop_total: int | None = None  # two-limit runs only: the backstop aggregate at the moment the stop was decided
+        self.stop_limits: list[str] = []  # the limits (primary, backstop) at or past their stop when the decision was made; the ledger reason is `token_threshold` for either
         self.all_started = False
         self.signal_cause: str | None = None  # the name of the signal that ended the launcher, if one did
         self.end_scan_ran = False  # the instruction-file scan at the end of the run executed
@@ -318,6 +331,23 @@ class Cohort:
         self.input_problems: list[str] = []  # why a checklist input could not be supplied: named in the checklist record and the abort record, never silent
 
     # -- setup -------------------------------------------------------------------------------------------------
+    def check_limits(self) -> None:
+        """The optional backstop is all-or-nothing and exactly typed; a half-configured second limit is refused, never ignored (fail closed)."""
+        cfg = self.cfg
+        parts = (cfg.backstop_definition, cfg.backstop_cap, cfg.backstop_stop, cfg.primary_stop)
+        if all(p is None for p in parts):
+            return
+        if any(p is None for p in parts) or not isinstance(cfg.backstop_definition, TokenDefinition):
+            raise LauncherError("a second token limit needs its components, cap and stop, and an explicit primary stop")
+        for name, cap, stop in (("primary", cfg.token_cap, cfg.primary_stop), ("backstop", cfg.backstop_cap, cfg.backstop_stop)):
+            if not (type(cap) is int and type(stop) is int and MIN_TOKEN_CAP <= stop <= cap):
+                raise LauncherError(f"the {name} limit needs integer MIN <= stop <= cap")
+        if cfg.primary_stop * 100 > cfg.token_cap * 85 or cfg.backstop_stop * 100 > cfg.backstop_cap * 85:
+            raise LauncherError("a stop may not be above 85% of its cap")
+        for ad in cfg.adapters:
+            if not cfg.backstop_definition.components <= ad.measurable_components:
+                raise LauncherError("the backstop token definition counts a component this agent family cannot measure")
+
     def check(self) -> None:
         cfg = self.cfg
         if cfg.arm not in ("A", "B", "C") or len(cfg.adapters) != 2 or len(cfg.behaviors) != 2:
@@ -337,6 +367,7 @@ class Cohort:
                 raise LauncherError("this agent reports usage only at the end of a turn: the token cap cannot be enforced mid-run, so the owner must approve a different cap (ADR 0009 section 7)")
             if not ad.login_present(cfg.eval_home):
                 raise LauncherError("the expected login state is missing in the evaluation home (the owner logs in once)")
+        self.check_limits()
         if not (isinstance(cfg.token_cap, int) and cfg.token_cap >= MIN_TOKEN_CAP and isinstance(cfg.wall_cap_s, (int, float)) and math.isfinite(cfg.wall_cap_s)
                 and cfg.wall_cap_s > 0):
             raise LauncherError(f"caps must be finite and positive (token cap at least {MIN_TOKEN_CAP})")
@@ -566,6 +597,21 @@ class Cohort:
         with self.lock:
             return self.cfg.token_definition.total([c for s in self.states for c in s.calls.values()])
 
+    def limits_of(self, calls: list[dict]) -> tuple[bool, list[str]]:
+        """(a counted component is unmeasured, the limits at or past their stop). The one evaluation both stop sites use, so they cannot diverge.
+        Single-limit run: exact 85% of the cap (`total * 100 >= cap * 85`). Two-limit run: each limit's own explicit stop, `total >= stop`."""
+        cfg = self.cfg
+        primary = cfg.token_definition.total(calls)
+        if cfg.backstop_definition is None:
+            return primary is None, (["primary"] if primary is not None and primary * 100 >= cfg.token_cap * 85 else [])
+        backstop = cfg.backstop_definition.total(calls)
+        reached = [name for name, total, stop in (("primary", primary, cfg.primary_stop), ("backstop", backstop, cfg.backstop_stop)) if total is not None and total >= stop]
+        return primary is None or backstop is None, reached
+
+    def limit_state(self) -> tuple[bool, list[str]]:
+        with self.lock:
+            return self.limits_of([c for s in self.states for c in s.calls.values()])
+
     def exited(self, st: AgentState) -> bool:
         """True once the agent's leader has exited. Portable (no waitid, which some macOS Python builds lack): the leader is reaped by `poll()`, and in the
         same breath, before anything else runs, the process group it led is killed, so a stray child of an agent that already exited never outlives
@@ -596,7 +642,11 @@ class Cohort:
                 return  # decided already, by a reader or by the poll loop: one stop event, one reason
             with self.lock:
                 self.ledger.add("stop_started_by_harness", reason=reason)
-                self.stop_total = self.cfg.token_definition.total([c for s in self.states for c in s.calls.values()])
+                calls = [c for s in self.states for c in s.calls.values()]
+                self.stop_total = self.cfg.token_definition.total(calls)
+                if self.cfg.backstop_definition is not None:
+                    self.stop_backstop_total = self.cfg.backstop_definition.total(calls)
+                self.stop_limits = self.limits_of(calls)[1]
             self.stop_at = self.cfg.monotonic()
             self.stop_reason = reason
             self.stop_alive = {s.label for s in self.states if not self.exited(s)}
@@ -610,8 +660,7 @@ class Cohort:
         threshold no further call is allowed to start (the agents are terminated). Exact integer arithmetic, no rounding."""
         if self.stop_reason is not None or not self.all_started:
             return
-        total = self.enforced_total()
-        if total is not None and total * 100 >= self.cfg.token_cap * 85:
+        if self.limit_state()[1]:
             self.stop("token_threshold")
 
     def sample(self, roots: set[int]) -> None:
@@ -665,11 +714,11 @@ class Cohort:
                     self.sample(roots)
                     last_sample = now
                 if self.stop_reason is None:
-                    total = self.enforced_total()
-                    if total is None and any(s.calls for s in self.states):
+                    unmeasured, reached = self.limit_state()
+                    if unmeasured and any(s.calls for s in self.states):
                         self.abort_all()
                         raise LauncherError("a counted token component was not measured during the run")
-                    if total is not None and total * 100 >= cfg.token_cap * 85:  # exact: no rounding of the threshold
+                    if reached:  # exact integers: no rounding of the threshold
                         self.stop("token_threshold")
                     elif max(now - start, cfg.wall_clock() - wall_start) >= cfg.wall_cap_s:
                         self.stop("time_limit")
