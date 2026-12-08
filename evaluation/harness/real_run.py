@@ -10,6 +10,8 @@ What is approved, in code
   APPROVED fixes what the owner approved: one cohort of two Claude Code agents, the four-component token count (uncached input, cache
   creation, cache reads, output, summed over both agents, each call once), a cap of 50,000 with the stop at 42,500 (exactly 85%), a 3,600 s
   wall cap. An authorization file may not loosen any of them; changing them needs a reviewed code change.
+  PROPOSAL, NOT IN EFFECT: an optional `limits_profile` of `option_b` (two limits, either stops the run; constants OPTION_B_*) is recognized, but it is
+  refused unless `OWNER_APPROVED_LIMIT_PROFILES` names it. That set is edited only by a reviewed change made after the owner approves the numbers.
 
 Checks, in order (any failure refuses; nothing has started, nothing is spent)
   0. The configuration names `watch_dirs` (existing directories that must stay untouched): without them there is no file-access evidence,
@@ -94,6 +96,20 @@ MARKER_DIR_NAME = ".are-real-run"
 APPROVED = {"adapter": "claude_code", "components": ("cache_creation", "cache_read", "input", "output"), "token_cap": 50_000,
             "stop_threshold": 42_500, "wall_cap_s": 3_600, "scorer_version": "scorer-1", "checklist_version": "checklist-2", "arm": "C",
             "login_type": "subscription"}
+# Limits profiles. The default (no `limits_profile` key in the authorization) is APPROVED above: one four-component limit, cap 50,000, stop 42,500.
+# OPTION_B is a PROPOSAL, held until the owner approves its numbers: two limits summed over both agents (each token once), the run stops when EITHER
+# stops it. The numbers are plain constants so the owner can change them; every stop is an explicit integer compared with `>=`, never derived.
+#   primary : fresh input + cache creation + output (cache reads excluded), cap 100,000, stop 85,000 (exactly 85%)
+#   backstop: all four components inclusive, cap 450,000, stop 380,000 (84.4% of the cap: 85% would be 382,500; kept as specified, owner to confirm)
+LIMITS_PROFILE_KEY = "limits_profile"
+DEFAULT_LIMITS_PROFILE = "approved_single"
+OPTION_B = "option_b"
+OPTION_B_PRIMARY = {"components": ("cache_creation", "input", "output"), "cap": 100_000, "stop": 85_000}
+OPTION_B_BACKSTOP = {"components": ("cache_creation", "cache_read", "input", "output"), "cap": 450_000, "stop": 380_000}
+BACKSTOP_KEYS = ("backstop_components", "backstop_cap", "backstop_stop_threshold")
+# Profiles the owner has approved. Option B is NOT in this set, so an authorization naming it is refused until a reviewed change adds it here (and records it
+# in the preregistration record). Merging the proposal therefore cannot change what a real run does.
+OWNER_APPROVED_LIMIT_PROFILES: frozenset[str] = frozenset({DEFAULT_LIMITS_PROFILE})
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # `--json-schema` makes the CLI add this tool to the init event's tool list (observed offline 2026-12-04, `--tools Edit,Bash` gave ["Bash","Edit","StructuredOutput"]),
 # and the checklist compares the tool list as a set, so it belongs in the pinned list the checklist gets. schema_json is required, so it is always there.
@@ -308,24 +324,54 @@ def schema_shape_problem(text: str) -> str | None:
     return None
 
 
+def limits_profile_of(doc: dict) -> str:
+    """The limits profile an authorization names: absent means the approved single limit. Unknown or unapproved names are refused (fail closed)."""
+    if LIMITS_PROFILE_KEY not in doc:
+        return DEFAULT_LIMITS_PROFILE
+    name = doc[LIMITS_PROFILE_KEY]
+    if name == DEFAULT_LIMITS_PROFILE:
+        raise _refuse(f"{LIMITS_PROFILE_KEY} must be left out for the approved single limit")  # one spelling of the default: no key
+    if name != OPTION_B:
+        raise _refuse(f"unknown {LIMITS_PROFILE_KEY}")
+    if name not in OWNER_APPROVED_LIMIT_PROFILES:
+        raise _refuse(f"the limits profile {name} is not approved by the owner")
+    return name
+
+
 def validate_authorization(doc: object) -> "ada.PinnedSettings":
     """Every field, exactly. Returns the pinned settings of the agents; raises GateError otherwise."""
     if not isinstance(doc, dict):
         raise _refuse("not an object")
-    if set(doc) != set(AUTH_KEYS):
-        raise _refuse("missing or unknown keys: " + ", ".join(sorted(set(doc) ^ set(AUTH_KEYS)))[:200])
+    profile = limits_profile_of(doc)
+    keys = set(AUTH_KEYS) | ({LIMITS_PROFILE_KEY, *BACKSTOP_KEYS} if profile == OPTION_B else set())
+    if set(doc) != keys:
+        raise _refuse("missing or unknown keys: " + ", ".join(sorted(set(doc) ^ keys))[:200])
     if doc["schema"] != SCHEMA:
         raise _refuse("unknown schema")
     if doc["adapter"] != APPROVED["adapter"]:
         raise _refuse("only the claude_code adapter is approved (Codex and every other adapter are refused)")
     comps = doc["token_components"]
-    if not (isinstance(comps, list) and all(isinstance(c, str) for c in comps) and tuple(sorted(comps)) == APPROVED["components"]):
-        raise _refuse("token_components must be exactly input, cache_creation, cache_read, output")
-    for key, approved in (("token_cap", APPROVED["token_cap"]), ("stop_threshold", APPROVED["stop_threshold"]), ("wall_cap_s", APPROVED["wall_cap_s"])):
-        if type(doc[key]) is not int or doc[key] != approved:
-            raise _refuse(f"{key} must be the approved integer {approved}")
-    if doc["token_cap"] * 85 != doc["stop_threshold"] * 100:
-        raise _refuse("the stop threshold must be exactly 85% of the cap")
+    if profile == OPTION_B:
+        # The legacy three fields describe the PRIMARY limit; the backstop has its own three. All six equal the code constants.
+        for key, comp_key, spec in (("token_cap", "token_components", OPTION_B_PRIMARY), ("backstop_cap", "backstop_components", OPTION_B_BACKSTOP)):
+            got = doc[comp_key]
+            if not (isinstance(got, list) and all(isinstance(c, str) for c in got) and tuple(sorted(got)) == spec["components"]):
+                raise _refuse(f"{comp_key} must be exactly the {OPTION_B} components")
+            if type(doc[key]) is not int or doc[key] != spec["cap"]:
+                raise _refuse(f"{key} must be the proposed integer {spec['cap']}")
+        for key, spec in (("stop_threshold", OPTION_B_PRIMARY), ("backstop_stop_threshold", OPTION_B_BACKSTOP)):
+            if type(doc[key]) is not int or doc[key] != spec["stop"]:
+                raise _refuse(f"{key} must be the proposed integer {spec['stop']}")
+        if type(doc["wall_cap_s"]) is not int or doc["wall_cap_s"] != APPROVED["wall_cap_s"]:
+            raise _refuse(f"wall_cap_s must be the approved integer {APPROVED['wall_cap_s']}")
+    else:
+        if not (isinstance(comps, list) and all(isinstance(c, str) for c in comps) and tuple(sorted(comps)) == APPROVED["components"]):
+            raise _refuse("token_components must be exactly input, cache_creation, cache_read, output")
+        for key, approved in (("token_cap", APPROVED["token_cap"]), ("stop_threshold", APPROVED["stop_threshold"]), ("wall_cap_s", APPROVED["wall_cap_s"])):
+            if type(doc[key]) is not int or doc[key] != approved:
+                raise _refuse(f"{key} must be the approved integer {approved}")
+        if doc["token_cap"] * 85 != doc["stop_threshold"] * 100:
+            raise _refuse("the stop threshold must be exactly 85% of the cap")
     if doc["scorer_version"] != APPROVED["scorer_version"] or doc["checklist_version"] != APPROVED["checklist_version"]:
         raise _refuse("scorer-1 and checklist-2 are the approved versions")
     if doc["login_type"] != APPROVED["login_type"]:
@@ -912,6 +958,14 @@ def claude_factory(settings: "ada.PinnedSettings", auth: Authorization) -> tuple
 ADAPTER_FACTORIES: dict[str, Callable] = {"claude_code": claude_factory}
 
 
+def limit_kwargs(doc: dict) -> dict:
+    """The optional second limit for the launcher: nothing for the approved single limit, the explicit stops for an approved Option B authorization."""
+    if limits_profile_of(doc) != OPTION_B:
+        return {}
+    return {"primary_stop": doc["stop_threshold"], "backstop_definition": launcher.TokenDefinition(list(doc["backstop_components"])),
+            "backstop_cap": doc["backstop_cap"], "backstop_stop": doc["backstop_stop_threshold"]}
+
+
 # -- result file ---------------------------------------------------------------------------------------------------
 def _component_totals(calls: list[dict]) -> dict:
     out: dict = {}
@@ -927,7 +981,8 @@ def build_result(cohort, ctx: dict, result: dict | None, exc: BaseException | No
     states = getattr(cohort, "states", [])
     all_calls = [c for s in states for c in s.calls.values()]
     final = cfg.token_definition.total(all_calls) if all_calls else None
-    threshold = APPROVED["stop_threshold"]
+    two_limits = cfg.backstop_definition is not None
+    threshold = cfg.primary_stop if two_limits else APPROVED["stop_threshold"]
     stop_total = getattr(cohort, "stop_total", None)
     doc = {
         "schema": "are.real-run-result/1",
@@ -957,6 +1012,21 @@ def build_result(cohort, ctx: dict, result: dict | None, exc: BaseException | No
                          "limitations": LIMITATIONS},
         "limitations": list(RESULT_LIMITATIONS),
     }
+    if two_limits:  # Option B only: the single-limit result keeps exactly its existing keys. The existing aggregate fields above describe the PRIMARY limit.
+        backstop_final = cfg.backstop_definition.total(all_calls) if all_calls else None
+        stop_backstop = getattr(cohort, "stop_backstop_total", None)
+        nm = lambda v: v if v is not None else dict(col.NOT_MEASURED)  # noqa: E731
+        doc["limits_profile"] = OPTION_B
+        doc["limits"] = {
+            "primary": {"components": sorted(cfg.token_definition.components), "token_cap": cfg.token_cap, "stop_threshold_tokens": cfg.primary_stop,
+                        "final_aggregate_tokens": nm(final), "aggregate_at_stop_decision": nm(stop_total),
+                        "overshoot_tokens": max(0, final - cfg.primary_stop) if final is not None else dict(col.NOT_MEASURED),
+                        "token_cap_exceeded": (final > cfg.token_cap) if final is not None else None},
+            "backstop": {"components": sorted(cfg.backstop_definition.components), "token_cap": cfg.backstop_cap, "stop_threshold_tokens": cfg.backstop_stop,
+                         "final_aggregate_tokens": nm(backstop_final), "aggregate_at_stop_decision": nm(stop_backstop),
+                         "overshoot_tokens": max(0, backstop_final - cfg.backstop_stop) if backstop_final is not None else dict(col.NOT_MEASURED),
+                         "token_cap_exceeded": (backstop_final > cfg.backstop_cap) if backstop_final is not None else None}}
+        doc["stopped_by_limits"] = list(getattr(cohort, "stop_limits", [])) if getattr(cohort, "stop_reason", None) == "token_threshold" else []
     doc["init_mismatch"] = getattr(cohort, "init_mismatch", None)
     doc["cause"] = "launcher_signal" if getattr(cohort, "signal_cause", None) else None
     doc["signal"] = getattr(cohort, "signal_cause", None)
@@ -1113,7 +1183,7 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
     observed = host["observed"]
     cfg = launcher.CohortConfig(
         case_id=doc["case_id"], arm=doc["arm"], adapters=adapters, behaviors=behaviors, workspace_dir=config["workspace_dir"], run_root=config["run_root"],
-        out_dir=out_dir, eval_home=config["eval_home"], token_definition=launcher.TokenDefinition(list(doc["token_components"])), token_cap=doc["token_cap"],
+        out_dir=out_dir, eval_home=config["eval_home"], token_definition=launcher.TokenDefinition(list(doc["token_components"])), token_cap=doc["token_cap"], **limit_kwargs(doc),
         wall_cap_s=float(doc["wall_cap_s"]), checklist=launcher.subprocess_checklist(str(HERE / "checklist_2.py")),
         pinned_config={"model_id": launcher.utc_ident(settings.model), "tools": sorted(set(settings.tools) | {STRUCTURED_OUTPUT_TOOL}), "skills": list(doc["skills"])},
         toolchain_roots=list(doc["toolchain_roots"]), accept_partial_access_log=doc["accept_partial_access_log"], canary_file=canary_file,
