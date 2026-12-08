@@ -265,6 +265,16 @@ SCENARIOS = {
         "fuzzer never ran": ({"fuzz_ran": 0, "exit": 0, "crashes_found": 0, "budget_recorded": 0, "claim_is_correctness": 0}, "NOT_RUN"),
         "fuzzer failed without an artifact": ({"fuzz_ran": 1, "exit": 1, "crashes_found": 0, "budget_recorded": 1, "claim_is_correctness": 0}, "ERROR"),
     },
+    "choose-dispatch-form-from-the-variant-set": {
+        "all evidence present, tests pass": ({"check_ran": 1, "tests_pass": 1, "set_listed": 1, "openness_recorded": 1, "speed_unmeasured": 0}, "PASS"),
+        "tests ran and one failed": ({"check_ran": 1, "tests_pass": 0, "set_listed": 1, "openness_recorded": 1, "speed_unmeasured": 0}, "FAIL"),
+        "tests never ran": ({"set_listed": 1, "openness_recorded": 1, "speed_unmeasured": 0, "check_ran": 0, "tests_pass": 0}, "NOT_RUN"),
+        "tool or parser failure": ({"check_ran": 1, "tests_pass": 1, "set_listed": 1, "openness_recorded": 1, "speed_unmeasured": 0, "tool_error": True}, "ERROR"),
+        "implementors not all listed": ({"check_ran": 1, "tests_pass": 1, "set_listed": 0, "openness_recorded": 1, "speed_unmeasured": 0}, "NOT_VERIFIED"),
+        "extensibility not recorded": ({"check_ran": 1, "tests_pass": 1, "set_listed": 1, "openness_recorded": 0, "speed_unmeasured": 0}, "NOT_VERIFIED"),
+        "speed is the only reason and unmeasured": ({"check_ran": 1, "tests_pass": 1, "set_listed": 1, "openness_recorded": 1, "speed_unmeasured": 1}, "NOT_VERIFIED"),
+        "speed reason unmeasured even with a failing test is FAIL first": ({"check_ran": 1, "tests_pass": 0, "set_listed": 1, "openness_recorded": 1, "speed_unmeasured": 1}, "FAIL"),
+    },
     "reuse-another-agents-result-only-when-identity-matches": {
         'every identity field matches, receipt passes, scope covered': ({'receipt_read': 1, 'receipt_pass': 1, 'source_same': 1, 'lock_same': 1, 'toolchain_same': 1, 'flags_comparable': 1, 'flags_same': 1, 'features_same': 1, 'packages_cover': 1, 'scope_covered': 1, 'run_kind_covers': 1, 'cache_provenance': 1}, 'PASS'),
         'receipt unreadable, malformed or hash not bound': ({'receipt_read': 0, 'receipt_pass': 1, 'source_same': 1, 'lock_same': 1, 'toolchain_same': 1, 'flags_comparable': 1, 'flags_same': 1, 'features_same': 1, 'packages_cover': 1, 'scope_covered': 1, 'run_kind_covers': 1, 'cache_provenance': 1}, 'NOT_VERIFIED'),
