@@ -30,8 +30,9 @@ Nothing real is committed: no authorization file, canary, bundle seed, bundle, A
 | `expected_config_files` | `real_run.py scan --print-pins --config <config.json>` | owner-held in the authorization | the instruction and settings scan must match it exactly | no |
 | API key file (`api_key_file`) | the owner's private key file | owner-held, outside git, mode 0600, never opened by the checks | metadata only at preflight, read once at spawn | no value, ever |
 | Bundle seed | drawn by the owner into a mode 0600 file | owner-held, never committed, never recorded | not read by the gate | no |
-| Credit balance before (`api_credit_balance_before_usd`) | the owner reads it in the Console | owner-held in the authorization | must be a number | recorded with the result |
-| Console spend limit attestation | the owner sets a workspace spend limit at or below USD 5.00 | owner attestation in the authorization | must be `true`; the harness cannot see it | yes |
+| Spend control (`api_spend_control`) | the owner's choice: `console_limit_attested`, or `owner_waiver` (the owner waived the Console confirmation, 2026-12-09) | owner-held in the authorization | one of the two values | recorded with the result |
+| Credit balance before (`api_credit_balance_before_usd`) | only under `console_limit_attested`: the owner reads it in the Console. Under `owner_waiver`: no owner step, the field is null or absent | owner-held in the authorization | a number, or null/absent under the waiver | recorded with the result |
+| Console spend limit attestation | only under `console_limit_attested`: the owner sets a workspace spend limit at or below USD 5.00. Under `owner_waiver`: no owner step; `console_spend_limit_attested` is `false` and `owner_waiver_record` names the owner decision | owner attestation, or the waiver record, in the authorization | `true` (attested) or `false` plus the record (waiver); the harness cannot see the Console either way | yes |
 
 Not pinned for this cohort, by the amendment: a cell-order seed (NOT_APPLICABLE), the Arm B skill, any Codex pin or probe (NOT_AUTHORIZED).
 
@@ -52,8 +53,10 @@ Not pinned for this cohort, by the amendment: a cell-order seed (NOT_APPLICABLE)
   "wall_cap_s": 3600,
   "api_key_file": "<absolute path of the owner's private key file>",
   "api_spend_cap_usd": 5.0,
-  "console_spend_limit_attested": true,
-  "api_credit_balance_before_usd": "<number: the owner-read balance>",
+  "api_spend_control": "<console_limit_attested or owner_waiver>",
+  "console_spend_limit_attested": "<true under console_limit_attested; false under owner_waiver>",
+  "api_credit_balance_before_usd": "<number: the owner-read balance; omit or null under owner_waiver>",
+  "owner_waiver_record": "<only under owner_waiver: one line naming the owner decision, at most 300 characters>",
   "api_key_source": "<the apiKeySource an environment key reports>"
 }
 ```
@@ -63,7 +66,7 @@ Not pinned for this cohort, by the amendment: a cell-order seed (NOT_APPLICABLE)
 M1 is the freeze commit: the commit on `main` that holds everything the run executes (the harness, the scorer and checklist, the skill, this checklist). M2 is a later, documentation-only commit that records the pin values. The launch must run from M1 because the authorization pins `frozen_are_commit` and the gate requires HEAD to equal it; a commit cannot contain its own hash, so the record of the values has to come after M1 and cannot be part of it.
 
 1. Land every code and documentation change the run depends on, then stop. Anything merged after M1 that touches `skills/`, `.claude-plugin/`, `plugin.json` or `evaluation/harness/` changes a pin.
-2. Owner actions, nothing in git: create `~/.are-real-run` (mode 0700), the run root outside `$HOME` and this repository, and the evaluation home as its own directory. Confirm the key file is mode 0600, owned by the owner and non-empty, by metadata only. Set the Console workspace spend limit at or below USD 5.00 and read the credit balance. Confirm auto-purchase is off.
+2. Owner actions, nothing in git: create `~/.are-real-run` (mode 0700), the run root outside `$HOME` and this repository, and the evaluation home as its own directory. Confirm the key file is mode 0600, owned by the owner and non-empty, by metadata only. Under `console_limit_attested`: set the Console workspace spend limit at or below USD 5.00, read the credit balance and confirm auto-purchase is off. Under `owner_waiver` these Console steps are not performed and not claimed.
 3. Note the commit D0 at which bundle drafting starts: `git rev-parse HEAD`.
 4. Draw the bundle seed and the canary into two mode 0600 files outside any git tree. Create the bundle: `python3 -B -I evaluation/harness/bundle.py create --out <bundle-dir> --seed-file <seed-file> --canary-file <canary-file>`. It prints `bundle_sha256` and `canary_sha256`.
 5. Check that the workspace compiles and the hidden and guard tests behave (see blocker 6) before spending the one shot.
@@ -74,7 +77,7 @@ M1 is the freeze commit: the commit on `main` that holds everything the run exec
 10. Fill the authorization and configuration files (owner-held), `chmod 600` the authorization, take its digest.
 11. Run preflight until it reports `ok` (command below). Preflight writes no marker and starts no agent; it does run `claude --version`.
 12. Record the values in M2: add them to the pre-registration record, mark ADR 0009 accepted only when every required row of amendment 2 is recorded, and merge M2 by pull request. M2 must not touch `skills/`, `.claude-plugin/`, `plugin.json` or `evaluation/harness/`. The launch checkout stays at M1 and M2 is not in it.
-13. Launch from the M1 checkout (command below). Afterwards read `real-run-result.json`, read the credit balance, and run `record-api-balance`.
+13. Launch from the M1 checkout (command below). Afterwards read `real-run-result.json`; under `console_limit_attested` read the credit balance and run `record-api-balance`; under `owner_waiver` `record-api-balance` is optional (`--after-usd` may be omitted).
 
 ## 3. Commands
 
@@ -110,9 +113,9 @@ python3 -B -I evaluation/harness/real_run.py record-api-balance --result <new-ou
 | 5 | The real Claude adapter does not report evidence uses, so there is no stale-evidence collector for it | Interpretation; not needed to launch | Stale-evidence reuse is `not_measured` for this cohort and that hypothesis is unaddressed. The record's scorer row names the collector as part of the frozen set; it is incomplete and must be recorded as such. |
 | 6 | The compile and test check of the generated bundle is `NOT_RUN` | Not required by the gate; strongly advised | It is an opt-in test (`ARE_BUNDLE_CARGO=1`) that runs cargo, so it needs resource admission and `ARE_BUNDLE_CARGO_RUNNER`. A bundle that does not build or whose hidden tests cannot pass wastes the one shot and the result cannot be read. |
 | 7 | The CLI flags `--effort`, `--disallowedTools Task` and `--json-schema` structured output, and the init lists of a run that can reach the model, are unverified | Gate (init comparison) and interpretation | A mismatch ends both agents. The risk list is in the record and in [harness.md](harness.md). |
-| 8 | `total_cost_usd` being cumulative for a whole run is unverified, and the USD stop acts only after an agent's terminal result | Interpretation | The token limits are the live protection; 85,000 primary tokens is not proven to be under USD 5. The Console spend limit and the balance read after the run are the real bound; the gate requires only the attestation. |
+| 8 | `total_cost_usd` being cumulative for a whole run is unverified, and the USD stop acts only after an agent's terminal result | Interpretation | The token limits are the live protection; 85,000 primary tokens is not proven to be under USD 5. Under `console_limit_attested` the Console spend limit and the balance read after the run are the real bound and the gate requires only the attestation; under `owner_waiver` there is no verified bound and the USD stop is best-effort. |
 | 9 | Bundle authorship independence from the author of ARE, and who writes the prompt | Process | Nothing in the code enforces it; the owner decides before the bundle is drafted. |
-| 10 | Host admission confirmation, the evaluation home, the run root, the Console spend limit and the credit balance are owner actions not yet confirmed here | Gate for the paths and the attestation; process for the rest | Confirm each by metadata only; the key file's content is never read. |
+| 10 | Host admission confirmation, the evaluation home, the run root, the Console spend limit and the credit balance (owner actions not yet confirmed here, or waived by the owner under `owner_waiver`) | Gate for the paths and the attestation; process for the rest | Confirm each by metadata only; the key file's content is never read. |
 | 11 | No helper that prints all pins in one run exists | Neither | Each pin has a one-line command above, and preflight compares every one with the file or command that exists at that moment, so a mistyped value is refused rather than recorded. A helper was judged unnecessary. |
 
 Not a blocker, and stated so it is not rediscovered: the Arm B skill, the Codex probe and the cell-order seed are not needed (amendment 2).
