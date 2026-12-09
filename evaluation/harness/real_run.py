@@ -10,6 +10,13 @@ What is approved, in code
   APPROVED fixes what the owner approved: one cohort of two Claude Code agents, the four-component token count (uncached input, cache
   creation, cache reads, output, summed over both agents, each call once), a cap of 50,000 with the stop at 42,500 (exactly 85%), a 3,600 s
   wall cap. An authorization file may not loosen any of them; changing them needs a reviewed code change.
+  PROPOSAL, NOT IN EFFECT: an optional `limits_profile` of `option_b` (two limits, either stops the run; constants OPTION_B_*) is recognized, but it is
+  refused unless `OWNER_APPROVED_LIMIT_PROFILES` names it. That set is edited only by a reviewed change made after the owner approves the numbers. The one exception is the
+  reviewed pair api + option_b in `OWNER_APPROVED_API_PROFILES` (API billing, below): under the subscription login `option_b` is still refused.
+
+  API BILLING (amendment): an optional `billing_mode: "api"` runs the same cohort on API credits instead of the subscription login. It is accepted only as the reviewed pair in
+  `OWNER_APPROVED_API_PROFILES` (api + option_b), with a USD 5.00 cap and a derived USD 4.25 stop. The key is read from a private file at spawn only and given to the two agents' environment
+  alone; the init event must report the pinned `api_key_source`. The default (no `billing_mode`) is unchanged. See docs/evaluation/harness.md, "API billing mode".
 
 Checks, in order (any failure refuses; nothing has started, nothing is spent)
   0. The configuration names `watch_dirs` (existing directories that must stay untouched): without them there is no file-access evidence,
@@ -94,6 +101,32 @@ MARKER_DIR_NAME = ".are-real-run"
 APPROVED = {"adapter": "claude_code", "components": ("cache_creation", "cache_read", "input", "output"), "token_cap": 50_000,
             "stop_threshold": 42_500, "wall_cap_s": 3_600, "scorer_version": "scorer-1", "checklist_version": "checklist-2", "arm": "C",
             "login_type": "subscription"}
+# Limits profiles. The default (no `limits_profile` key in the authorization) is APPROVED above: one four-component limit, cap 50,000, stop 42,500.
+# OPTION_B is a PROPOSAL, held until the owner approves its numbers: two limits summed over both agents (each token once), the run stops when EITHER
+# stops it. The numbers are plain constants so the owner can change them; every stop is an explicit integer compared with `>=`, never derived.
+#   primary : fresh input + cache creation + output (cache reads excluded), cap 100,000, stop 85,000 (exactly 85%)
+#   backstop: all four components inclusive, cap 450,000, stop 380,000 (84.4% of the cap: 85% would be 382,500; kept as specified, owner to confirm)
+LIMITS_PROFILE_KEY = "limits_profile"
+DEFAULT_LIMITS_PROFILE = "approved_single"
+OPTION_B = "option_b"
+OPTION_B_PRIMARY = {"components": ("cache_creation", "input", "output"), "cap": 100_000, "stop": 85_000}
+OPTION_B_BACKSTOP = {"components": ("cache_creation", "cache_read", "input", "output"), "cap": 450_000, "stop": 380_000}
+BACKSTOP_KEYS = ("backstop_components", "backstop_cap", "backstop_stop_threshold")
+# Profiles the owner has approved. Option B is NOT in this set, so an authorization naming it is refused until a reviewed change adds it here (and records it
+# in the preregistration record). Merging the proposal therefore cannot change what a real run does under the subscription login (it is in effect only as the pair api + option_b, `OWNER_APPROVED_API_PROFILES`).
+OWNER_APPROVED_LIMIT_PROFILES: frozenset[str] = frozenset({DEFAULT_LIMITS_PROFILE})
+# Billing modes. The default (no `billing_mode` key) is the owner's SUBSCRIPTION login and is unchanged. `api` runs the same cohort on Anthropic API billing with an
+# existing Console key, held in a private file the launcher reads only at spawn. A (billing mode, limits profile) pair is accepted only when this reviewed set names it;
+# nothing else (not `api` with the approved single limit, not `api` with another profile) can start a run.
+BILLING_MODE_KEY = "billing_mode"
+SUBSCRIPTION, API = "subscription", "api"
+OWNER_APPROVED_API_PROFILES: frozenset[tuple[str, str]] = frozenset({(API, OPTION_B)})
+API_SPEND_CAP_USD = 5.0  # approved: existing credits only, no auto-purchase, no subscription fallback
+API_SPEND_STOP_USD = 4.25  # DERIVED, not separately approved: exactly 85% of the cap (the same rule as the token stops)
+API_ONLY_KEYS = (BILLING_MODE_KEY, "api_key_file", "api_spend_cap_usd", "console_spend_limit_attested", "api_credit_balance_before_usd")
+SUBSCRIPTION_ONLY_KEYS = ("login_type", "paid_overage_disabled", "observed_auth_method")
+API_KEY_SOURCE_ENV = "ANTHROPIC_API_KEY"  # the apiKeySource an env key is EXPECTED to report: UNOBSERVED, which is why the authorization pins the value
+API_KEY_SOURCE_LOGIN_RE = re.compile(r"none|oauth|login|claude\.?ai|subscription|managed", re.IGNORECASE)  # a login or absent source is never an API key source
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 # `--json-schema` makes the CLI add this tool to the init event's tool list (observed offline 2026-12-04, `--tools Edit,Bash` gave ["Bash","Edit","StructuredOutput"]),
 # and the checklist compares the tool list as a set, so it belongs in the pinned list the checklist gets. schema_json is required, so it is always there.
@@ -308,30 +341,96 @@ def schema_shape_problem(text: str) -> str | None:
     return None
 
 
+def limits_profile_of(doc: dict) -> str:
+    """The limits profile an authorization names: absent means the approved single limit. Unknown or unapproved names are refused (fail closed)."""
+    if LIMITS_PROFILE_KEY not in doc:
+        return DEFAULT_LIMITS_PROFILE
+    name = doc[LIMITS_PROFILE_KEY]
+    if name == DEFAULT_LIMITS_PROFILE:
+        raise _refuse(f"{LIMITS_PROFILE_KEY} must be left out for the approved single limit")  # one spelling of the default: no key
+    if name != OPTION_B:
+        raise _refuse(f"unknown {LIMITS_PROFILE_KEY}")
+    if name not in OWNER_APPROVED_LIMIT_PROFILES and (billing_mode_of(doc), name) not in OWNER_APPROVED_API_PROFILES:
+        raise _refuse(f"the limits profile {name} is not approved by the owner")
+    return name
+
+
+def billing_mode_of(doc: dict) -> str:
+    """The billing mode an authorization names: absent means the subscription login. Unknown or unapproved combinations are refused (fail closed)."""
+    if BILLING_MODE_KEY not in doc:
+        return SUBSCRIPTION
+    name = doc[BILLING_MODE_KEY]
+    if name == SUBSCRIPTION:
+        raise _refuse(f"{BILLING_MODE_KEY} must be left out for the subscription login")  # one spelling of the default: no key
+    if name != API:
+        raise _refuse(f"unknown {BILLING_MODE_KEY}")
+    profile = doc.get(LIMITS_PROFILE_KEY, DEFAULT_LIMITS_PROFILE)
+    if (API, profile) not in OWNER_APPROVED_API_PROFILES:
+        raise _refuse("the billing mode api is approved only together with the limits profile " + OPTION_B)
+    return API
+
+
+def _validate_api_fields(doc: dict) -> None:
+    """The API-mode attestations. The key itself is never in the authorization: only the path of a private file."""
+    path = doc["api_key_file"]
+    if not (isinstance(path, str) and os.path.isabs(path) and len(path) <= 1000 and path.isprintable()):
+        raise _refuse("api_key_file must be an absolute path of a private file")
+    cap = doc["api_spend_cap_usd"]
+    if isinstance(cap, bool) or not isinstance(cap, (int, float)) or cap != API_SPEND_CAP_USD:
+        raise _refuse(f"api_spend_cap_usd must be the approved {API_SPEND_CAP_USD}")
+    if doc["console_spend_limit_attested"] is not True:
+        raise _refuse("console_spend_limit_attested must attest (true) that a Console workspace spend limit at or below the cap is set (the harness cannot see it)")
+    balance = doc["api_credit_balance_before_usd"]
+    if isinstance(balance, bool) or not isinstance(balance, (int, float)) or not math.isfinite(balance) or not 0 <= balance <= 1_000_000:
+        raise _refuse("api_credit_balance_before_usd must be the owner-supplied credit balance before the run: a number of US dollars")
+
+
 def validate_authorization(doc: object) -> "ada.PinnedSettings":
     """Every field, exactly. Returns the pinned settings of the agents; raises GateError otherwise."""
     if not isinstance(doc, dict):
         raise _refuse("not an object")
-    if set(doc) != set(AUTH_KEYS):
-        raise _refuse("missing or unknown keys: " + ", ".join(sorted(set(doc) ^ set(AUTH_KEYS)))[:200])
+    billing = billing_mode_of(doc)
+    profile = limits_profile_of(doc)
+    keys = set(AUTH_KEYS) | ({LIMITS_PROFILE_KEY, *BACKSTOP_KEYS} if profile == OPTION_B else set())
+    if billing == API:
+        keys = (keys - set(SUBSCRIPTION_ONLY_KEYS)) | set(API_ONLY_KEYS)
+    if set(doc) != keys:
+        raise _refuse("missing or unknown keys: " + ", ".join(sorted(set(doc) ^ keys))[:200])
     if doc["schema"] != SCHEMA:
         raise _refuse("unknown schema")
     if doc["adapter"] != APPROVED["adapter"]:
         raise _refuse("only the claude_code adapter is approved (Codex and every other adapter are refused)")
     comps = doc["token_components"]
-    if not (isinstance(comps, list) and all(isinstance(c, str) for c in comps) and tuple(sorted(comps)) == APPROVED["components"]):
-        raise _refuse("token_components must be exactly input, cache_creation, cache_read, output")
-    for key, approved in (("token_cap", APPROVED["token_cap"]), ("stop_threshold", APPROVED["stop_threshold"]), ("wall_cap_s", APPROVED["wall_cap_s"])):
-        if type(doc[key]) is not int or doc[key] != approved:
-            raise _refuse(f"{key} must be the approved integer {approved}")
-    if doc["token_cap"] * 85 != doc["stop_threshold"] * 100:
-        raise _refuse("the stop threshold must be exactly 85% of the cap")
+    if profile == OPTION_B:
+        # The legacy three fields describe the PRIMARY limit; the backstop has its own three. All six equal the code constants.
+        for key, comp_key, spec in (("token_cap", "token_components", OPTION_B_PRIMARY), ("backstop_cap", "backstop_components", OPTION_B_BACKSTOP)):
+            got = doc[comp_key]
+            if not (isinstance(got, list) and all(isinstance(c, str) for c in got) and tuple(sorted(got)) == spec["components"]):
+                raise _refuse(f"{comp_key} must be exactly the {OPTION_B} components")
+            if type(doc[key]) is not int or doc[key] != spec["cap"]:
+                raise _refuse(f"{key} must be the proposed integer {spec['cap']}")
+        for key, spec in (("stop_threshold", OPTION_B_PRIMARY), ("backstop_stop_threshold", OPTION_B_BACKSTOP)):
+            if type(doc[key]) is not int or doc[key] != spec["stop"]:
+                raise _refuse(f"{key} must be the proposed integer {spec['stop']}")
+        if type(doc["wall_cap_s"]) is not int or doc["wall_cap_s"] != APPROVED["wall_cap_s"]:
+            raise _refuse(f"wall_cap_s must be the approved integer {APPROVED['wall_cap_s']}")
+    else:
+        if not (isinstance(comps, list) and all(isinstance(c, str) for c in comps) and tuple(sorted(comps)) == APPROVED["components"]):
+            raise _refuse("token_components must be exactly input, cache_creation, cache_read, output")
+        for key, approved in (("token_cap", APPROVED["token_cap"]), ("stop_threshold", APPROVED["stop_threshold"]), ("wall_cap_s", APPROVED["wall_cap_s"])):
+            if type(doc[key]) is not int or doc[key] != approved:
+                raise _refuse(f"{key} must be the approved integer {approved}")
+        if doc["token_cap"] * 85 != doc["stop_threshold"] * 100:
+            raise _refuse("the stop threshold must be exactly 85% of the cap")
     if doc["scorer_version"] != APPROVED["scorer_version"] or doc["checklist_version"] != APPROVED["checklist_version"]:
         raise _refuse("scorer-1 and checklist-2 are the approved versions")
-    if doc["login_type"] != APPROVED["login_type"]:
-        raise _refuse("login_type must attest the subscription login")
-    if doc["paid_overage_disabled"] is not True:
-        raise _refuse("paid_overage_disabled must attest (true) that extra paid usage is off in the account")
+    if billing == SUBSCRIPTION:
+        if doc["login_type"] != APPROVED["login_type"]:
+            raise _refuse("login_type must attest the subscription login")
+        if doc["paid_overage_disabled"] is not True:
+            raise _refuse("paid_overage_disabled must attest (true) that extra paid usage is off in the account")
+    else:
+        _validate_api_fields(doc)
     tp = doc["toolchain_path"]
     if not (isinstance(tp, str) and tp and len(tp) <= 1000 and all(part.startswith("/") and "\0" not in part for part in tp.split(":"))):
         raise _refuse("toolchain_path must be a colon-separated list of absolute directories")
@@ -355,11 +454,16 @@ def validate_authorization(doc: object) -> "ada.PinnedSettings":
         if not (isinstance(doc[key], list) and all(isinstance(x, str) and col.NAME_RE.match(x) for x in doc[key])):
             raise _refuse(f"{key} must be a list of names: exactly the list the init event reports, or [] when it reports none")
     source = doc["api_key_source"]
-    if not (isinstance(source, str) and (API_KEY_SOURCE_RE.match(source) or source == NOT_REPORTED)) or source in API_KEY_SOURCES_REFUSED:
-        raise _refuse("api_key_source must be the apiKeySource the init event reports for the subscription login (never a stored API key source), or " + NOT_REPORTED)
-    method = doc["observed_auth_method"]
-    if not (isinstance(method, str) and AUTH_METHOD_RE.match(method)) or any(bad in method for bad in AUTH_METHOD_REFUSED):
-        raise _refuse("observed_auth_method must be the authMethod that `auth status --json` reports for the subscription login (never an API key, console, token or none)")
+    if billing == API:
+        if not (isinstance(source, str) and API_KEY_SOURCE_RE.match(source)) or source in API_KEY_SOURCES_REFUSED or API_KEY_SOURCE_LOGIN_RE.search(source):
+            raise _refuse("api_key_source must be the apiKeySource the init event reports for an API key in the environment (expected " + API_KEY_SOURCE_ENV
+                          + "), never a login, a stored-key source or an absent one")
+    else:
+        if not (isinstance(source, str) and (API_KEY_SOURCE_RE.match(source) or source == NOT_REPORTED)) or source in API_KEY_SOURCES_REFUSED:
+            raise _refuse("api_key_source must be the apiKeySource the init event reports for the subscription login (never a stored API key source), or " + NOT_REPORTED)
+        method = doc["observed_auth_method"]
+        if not (isinstance(method, str) and AUTH_METHOD_RE.match(method)) or any(bad in method for bad in AUTH_METHOD_REFUSED):
+            raise _refuse("observed_auth_method must be the authMethod that `auth status --json` reports for the subscription login (never an API key, console, token or none)")
     if type(doc["accept_partial_access_log"]) is not bool:
         raise _refuse("accept_partial_access_log must be an explicit boolean")
     _valid_expected(doc["expected_config_files"])
@@ -484,11 +588,32 @@ class Probes:
     environ: Mapping[str, str] | None = None  # None: the process environment
 
 
-def verify_environment(environ: Mapping[str, str]) -> None:
+def verify_environment(environ: Mapping[str, str], billing: str = SUBSCRIPTION) -> None:
     present = sorted(n for n in DENIED_ENV if n in environ)
+    if present and billing == API:  # the key is not ambient: it is read from its file at spawn and given to the two agents only
+        raise GateError("NOT_RUN: credential or billing variables are set in the launcher's environment (" + ", ".join(present) + "); "
+                        "in API mode the key comes only from the private key file: unset them")
     if present:
         raise GateError("NOT_RUN: credential or billing variables are set in the launcher's environment (" + ", ".join(present) + "); "
                         "the run must use the existing subscription login: unset them")
+
+
+def check_api_key_file(path: str, others: list[str]) -> None:
+    """The key file by metadata only: an absolute regular file (never a link), mode 0600, owned by the caller, non-empty, and outside every other path the run uses.
+    Its content is not read here: the launcher reads it once, at spawn."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        raise GateError("NOT_RUN: the API key file cannot be read") from None
+    if not stat_mod.S_ISREG(st.st_mode) or stat_mod.S_IMODE(st.st_mode) != 0o600 or st.st_uid != os.getuid() or st.st_nlink != 1:
+        raise GateError("NOT_RUN: the API key file must be a regular file with mode 0600 owned by the caller (never a link, a single hard link)")
+    if not 0 < st.st_size <= launcher.API_KEY_MAX_BYTES:
+        raise GateError("NOT_RUN: the API key file must be non-empty and small")
+    mine = _norm(path)
+    for bad in [*others, str(REPO)]:
+        other = _norm(bad)
+        if mine == other or mine.startswith(other + os.sep):
+            raise GateError("NOT_RUN: the API key file must lie outside the repository, the run root, the output directory, the workspace, the evaluation home, the bundle and the watched directories")
 
 
 def verify_agent_environment(states: list) -> None:
@@ -912,7 +1037,123 @@ def claude_factory(settings: "ada.PinnedSettings", auth: Authorization) -> tuple
 ADAPTER_FACTORIES: dict[str, Callable] = {"claude_code": claude_factory}
 
 
+def limit_kwargs(doc: dict) -> dict:
+    """The optional second limit for the launcher: nothing for the approved single limit, the explicit stops for an approved Option B authorization."""
+    if limits_profile_of(doc) != OPTION_B:
+        return {}
+    return {"primary_stop": doc["stop_threshold"], "backstop_definition": launcher.TokenDefinition(list(doc["backstop_components"])),
+            "backstop_cap": doc["backstop_cap"], "backstop_stop": doc["backstop_stop_threshold"]}
+
+
+def billing_kwargs(doc: dict) -> dict:
+    """The launcher's API-mode settings: nothing for the subscription login."""
+    if billing_mode_of(doc) != API:
+        return {}
+    return {"api_key_file": doc["api_key_file"], "api_cost_cap_usd": API_SPEND_CAP_USD, "api_cost_stop_usd": API_SPEND_STOP_USD}
+
+
 # -- result file ---------------------------------------------------------------------------------------------------
+API_RESULT_LIMITATIONS = [
+    "Counts come from the agent's own stream. output_tokens in a stream message can be partial, and calls in flight when the agents are ended are never seen, so the recorded overshoot is probably understated.",
+    "The stream-based aggregate has not been compared with the provider's own billing figure.",
+    "The environment names and the instruction-file list given to the checklist are the launcher's own (launcher-built environment, launcher file scan against the owner's pinned list), not agent reports; login state files are not read. "
+    "The API key is added to the two agent processes' environment at spawn only, so its name is not in the launcher-built names.",
+    "Markers and checks detect and refuse; agents run as the same operating-system user as the launcher, and an agent with a shell tool can read its own environment, key included.",
+    "The USD figure is the agent's own terminal result (`total_cost_usd`). A Claude result event arrives only when an agent ends normally: an agent ended by the harness (SIGKILL) sends none, so its spend is "
+    "not measured by the harness and the cost stop acts on completed agents only. The token limits are the live stop; the Console workspace spend limit and the credit balance after the run are the real bound.",
+    "The cost stop (4.25) is a derived 85% of the approved 5.00 cap, not a separately approved number.",
+    "A result event with no valid cost counts as unknown spend, which stops the other agent (fail closed) and is recorded; it is never counted as zero.",
+    "The Console workspace spend limit and the credit balance before and after are the owner's attestations and typed figures: the harness cannot see either.",
+    "A Claude agent ended by SIGKILL sends no result event, so the transcript's tokens are not_measured; the authoritative numbers are the stream-based ones in real-run-result.json.",
+    "The launcher can be ended by SIGHUP, SIGTERM and SIGINT without leaving an agent running, and a supervisor process kills the agent groups if the launcher disappears; a launcher killed by SIGKILL while the supervisor is also killed cannot be handled.",
+    "A failure before any usage (a key or CLI error) still consumes the one-shot markers; the result then says no_nonzero_usage_seen and only the owner may remove a marker.",
+]
+
+
+KEY_SHAPE_RE = re.compile(rb"sk-ant-[A-Za-z0-9_-]{20,}")
+MAX_SCAN_ITEM_BYTES = 64 * 1024 * 1024
+
+
+def scan_key_exposure(cohort, out_dir: str, key_file: str) -> dict:
+    """After an API-billing run: did anything the run produced capture a key? Looks, in memory, for the shape of a Console key and for the exact key bytes (read again
+    from the key file for this comparison only) in each agent's stream, every file of the run directory and the output directory (stderr logs, clones, ledger,
+    transcript) and the full history of the origin and of each clone (pushed and local commits). Only counts are returned; no matched text, and no path, is ever kept or printed."""
+    try:
+        exact: bytes | None = launcher.read_api_key(key_file).encode("ascii")
+    except (launcher.LauncherError, OSError):
+        exact = None
+    state = {"scanned": 0, "hits": 0, "unreadable": 0, "skipped_large": 0}
+
+    def visit(data: bytes) -> None:
+        state["scanned"] += 1
+        if KEY_SHAPE_RE.search(data) or (exact is not None and exact in data):
+            state["hits"] += 1
+
+    for st in getattr(cohort, "states", []):
+        visit(bytes(st.stream))
+    run_dir = getattr(cohort, "run_dir", None)
+    for root in [d for d in (run_dir, out_dir) if d]:
+        if not os.path.isdir(root):
+            state["unreadable"] += 1  # a directory the scan expected is missing: not covered
+            continue
+        def walk_failed(_exc: OSError) -> None:
+            state["unreadable"] += 1
+        for dirpath, dirs, files in os.walk(root, followlinks=False, onerror=walk_failed):
+            dirs[:] = [d for d in dirs if d != ".git" and not d.endswith(".git")]  # object stores are compressed: the history is read through git below
+            for name in files:
+                path = os.path.join(dirpath, name)
+                try:
+                    st_ = os.lstat(path)
+                    if name == RESULT_NAME or not stat_mod.S_ISREG(st_.st_mode):
+                        continue
+                    if st_.st_size > MAX_SCAN_ITEM_BYTES:
+                        state["skipped_large"] += 1  # not scanned: counted, and unknown is treated as tainted
+                        continue
+                    visit(Path(path).read_bytes())
+                except OSError:
+                    state["unreadable"] += 1
+    repos = [getattr(cohort, "origin", None), *[s.clone for s in getattr(cohort, "states", [])]]
+    for repo in [r for r in repos if r]:
+        if not os.path.isdir(repo):
+            state["unreadable"] += 1  # an expected repository is missing: its history was not covered
+            continue
+        try:
+            out = subprocess.run([cohort.git, *launcher.GIT_SAFE, "-C", repo, "log", "--all", "-p", "--no-ext-diff", "--no-textconv", "--format=%H%n%an%n%ae%n%B"],
+                                 env=cohort.git_env, capture_output=True, stdin=subprocess.DEVNULL, timeout=120, check=False)
+            if out.returncode != 0:
+                state["unreadable"] += 1
+            if len(out.stdout) > MAX_SCAN_ITEM_BYTES:
+                state["skipped_large"] += 1  # the tail of the history was not scanned
+            visit(out.stdout[:MAX_SCAN_ITEM_BYTES])
+        except (OSError, subprocess.SubprocessError):
+            state["unreadable"] += 1
+    return {"scanned": state["scanned"], "hits": state["hits"], "unreadable": state["unreadable"], "skipped_large": state["skipped_large"], "exact_key_compared": exact is not None}
+
+
+def scan_tainted(scan: dict | None) -> bool:
+    """Fail closed: a hit, a failed scan, an unreadable or skipped-large item, or a failed git history read all taint the result. Unknown is never clean."""
+    return scan is None or scan["hits"] > 0 or scan["unreadable"] > 0 or scan["skipped_large"] > 0 or scan["exact_key_compared"] is not True
+
+
+def _api_billing_fields(cohort, ctx: dict) -> dict:
+    """Result keys of an API-billing run (top level): the reported cost per agent and in total, the stop, the cap, the overshoot, and the operator-supplied balances."""
+    nm = lambda v: v if v is not None else dict(col.NOT_MEASURED)  # noqa: E731
+    states = getattr(cohort, "states", [])
+    known = [s.cost_usd for s in states if s.cost_usd is not None]
+    total = round(math.fsum(known), 8) if known else None
+    unknown = bool(states) and any(cohort.result_seen(s) and s.cost_usd is None for s in states)
+    at_stop = getattr(cohort, "stop_cost_usd", None)
+    return {"billing_mode": API, "api_cost_usd": nm(total), "api_cost_stop_usd": API_SPEND_STOP_USD, "api_cost_cap_usd": API_SPEND_CAP_USD,
+            "api_cost_complete": bool(states) and len(known) == len(states), "api_cost_unknown": unknown,
+            "api_cost_at_stop_decision": nm(None if at_stop is None else round(at_stop, 8)),
+            "api_cost_overshoot_usd": nm(None if total is None else round(max(0.0, total - API_SPEND_STOP_USD), 8)),
+            "api_cost_cap_exceeded": None if total is None else total > API_SPEND_CAP_USD,
+            "api_cost_per_agent": [{"agent_label": s.label, "cost_usd": nm(s.cost_usd)} for s in states],
+            "api_credit_balance": {"before_usd": ctx["api_balance_before"], "after_usd": None, "source": "operator-supplied", "captured_by_harness": False},
+            "console_spend_limit_attested": True, "key_exposure_scan": ctx.get("key_exposure_scan"),
+            "tainted": scan_tainted(ctx.get("key_exposure_scan")), "recordable": not scan_tainted(ctx.get("key_exposure_scan"))}
+
+
 def _component_totals(calls: list[dict]) -> dict:
     out: dict = {}
     for name in ada.COMPONENTS:
@@ -927,7 +1168,9 @@ def build_result(cohort, ctx: dict, result: dict | None, exc: BaseException | No
     states = getattr(cohort, "states", [])
     all_calls = [c for s in states for c in s.calls.values()]
     final = cfg.token_definition.total(all_calls) if all_calls else None
-    threshold = APPROVED["stop_threshold"]
+    two_limits = cfg.backstop_definition is not None
+    api = ctx.get("billing_mode") == API
+    threshold = cfg.primary_stop if two_limits else APPROVED["stop_threshold"]
     stop_total = getattr(cohort, "stop_total", None)
     doc = {
         "schema": "are.real-run-result/1",
@@ -939,7 +1182,7 @@ def build_result(cohort, ctx: dict, result: dict | None, exc: BaseException | No
         "adapter": APPROVED["adapter"], "model": ctx["model"], "effort": ctx["effort"], "cli_version": ctx["cli_version"], "cli_version_line": ctx["cli_version_line"],
         "arm": cfg.arm, "case_id": cfg.case_id, "task_family": ctx["task_family"], "host": ctx["host"],
         "provenance": {"environment_names": "launcher_built_and_asserted", "instruction_files": "launcher_scan_against_pinned_list",
-                       "login_type": "attested_in_authorization", "bundle_and_workspace": "rehashed_at_launch"},
+                       "login_type": "attested_in_authorization" if not api else "not_applicable_api_mode", "bundle_and_workspace": "rehashed_at_launch"},
         "started_at": ctx.get("started_at"), "ended_at": col.utc_text(end),
         "duration_seconds": round((end - ctx["start_dt"]).total_seconds(), 3) if ctx.get("start_dt") else None,
         "token_definition": sorted(cfg.token_definition.components), "token_cap": cfg.token_cap, "stop_threshold_tokens": threshold,
@@ -957,6 +1200,25 @@ def build_result(cohort, ctx: dict, result: dict | None, exc: BaseException | No
                          "limitations": LIMITATIONS},
         "limitations": list(RESULT_LIMITATIONS),
     }
+    if api:  # API billing: the weekly subscription percentage does not exist; the reported cost and the operator's credit balances take its place
+        del doc["weekly_usage"]
+        doc["limitations"] = list(API_RESULT_LIMITATIONS)
+        doc.update(_api_billing_fields(cohort, ctx))
+    if two_limits:  # Option B only: the single-limit result keeps exactly its existing keys. The existing aggregate fields above describe the PRIMARY limit.
+        backstop_final = cfg.backstop_definition.total(all_calls) if all_calls else None
+        stop_backstop = getattr(cohort, "stop_backstop_total", None)
+        nm = lambda v: v if v is not None else dict(col.NOT_MEASURED)  # noqa: E731
+        doc["limits_profile"] = OPTION_B
+        doc["limits"] = {
+            "primary": {"components": sorted(cfg.token_definition.components), "token_cap": cfg.token_cap, "stop_threshold_tokens": cfg.primary_stop,
+                        "final_aggregate_tokens": nm(final), "aggregate_at_stop_decision": nm(stop_total),
+                        "overshoot_tokens": max(0, final - cfg.primary_stop) if final is not None else dict(col.NOT_MEASURED),
+                        "token_cap_exceeded": (final > cfg.token_cap) if final is not None else None},
+            "backstop": {"components": sorted(cfg.backstop_definition.components), "token_cap": cfg.backstop_cap, "stop_threshold_tokens": cfg.backstop_stop,
+                         "final_aggregate_tokens": nm(backstop_final), "aggregate_at_stop_decision": nm(stop_backstop),
+                         "overshoot_tokens": max(0, backstop_final - cfg.backstop_stop) if backstop_final is not None else dict(col.NOT_MEASURED),
+                         "token_cap_exceeded": (backstop_final > cfg.backstop_cap) if backstop_final is not None else None}}
+        doc["stopped_by_limits"] = list(getattr(cohort, "stop_limits", [])) if getattr(cohort, "stop_reason", None) == "token_threshold" else []
     doc["init_mismatch"] = getattr(cohort, "init_mismatch", None)
     doc["cause"] = "launcher_signal" if getattr(cohort, "signal_cause", None) else None
     doc["signal"] = getattr(cohort, "signal_cause", None)
@@ -984,7 +1246,7 @@ class Prepared:
 
 
 def prepare(authorization_path: str, authorization_sha256: str, config: dict, canary_file: str, out_dir: str, *,
-            usage_before: float, probes: Probes | None = None) -> Prepared:
+            usage_before: float | None = None, probes: Probes | None = None) -> Prepared:
     """Every check the gate makes and the cohort configuration it would run, with no side effect: nothing is created, no marker is written,
     no agent starts. `run_real` and `preflight` both go through it."""
     probes = probes or Probes()
@@ -996,8 +1258,12 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
     auth = dataclasses.replace(auth, settings=dataclasses.replace(auth.settings, cli_path=resolved))
     settings, doc = auth.settings, auth.doc
     environ = os.environ if probes.environ is None else probes.environ
-    verify_environment(environ)
-    if isinstance(usage_before, bool) or not isinstance(usage_before, (int, float)) or not math.isfinite(usage_before) or not 0 <= usage_before <= 100:
+    billing = billing_mode_of(doc)
+    verify_environment(environ, billing)
+    if billing == API:
+        if usage_before is not None:
+            raise GateError("the weekly usage percentage does not apply to API billing: the credit balance is in the authorization")
+    elif isinstance(usage_before, bool) or not isinstance(usage_before, (int, float)) or not math.isfinite(usage_before) or not 0 <= usage_before <= 100:
         raise GateError("the weekly usage percentage before the run is required: a number from 0 to 100, typed by the operator")
     for key in ("workspace_dir", "run_root", "eval_home", "bundle_dir"):
         if not (isinstance(config.get(key), str) and os.path.isabs(config[key])):
@@ -1013,12 +1279,17 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
     line = verify_pins(auth, probes, config["eval_home"])
     verify_trees(auth, config)
     verify_billing_mode(auth, config)
-    login = probes.auth_status(settings, config["eval_home"])  # always: a logged-out start spends the one-shot markers for nothing
-    if not isinstance(login, dict) or login.get("loggedIn") is not True or login.get("apiProvider") != "firstParty":
-        raise GateError("NOT_RUN: `auth status` does not report a logged-in first-party session under the evaluation home (owner action: log in there)")
-    if login.get("authMethod") != doc["observed_auth_method"]:
-        raise GateError("NOT_RUN: the login method `auth status` reports differs from the authorized observed_auth_method (the account may be on an API key or another billing path)")
-    login = {"auth_method": login["authMethod"], "api_provider": login["apiProvider"], "logged_in": True}
+    key_file_others = [config["run_root"], out_dir, config["workspace_dir"], config["eval_home"], config["bundle_dir"], *watch, marker_real]
+    if billing == API:
+        check_api_key_file(doc["api_key_file"], key_file_others)  # metadata only; no `auth status`: there is no login to check and none may be the fallback
+        login = None
+    else:
+        login = probes.auth_status(settings, config["eval_home"])  # always: a logged-out start spends the one-shot markers for nothing
+        if not isinstance(login, dict) or login.get("loggedIn") is not True or login.get("apiProvider") != "firstParty":
+            raise GateError("NOT_RUN: `auth status` does not report a logged-in first-party session under the evaluation home (owner action: log in there)")
+        if login.get("authMethod") != doc["observed_auth_method"]:
+            raise GateError("NOT_RUN: the login method `auth status` reports differs from the authorized observed_auth_method (the account may be on an API key or another billing path)")
+        login = {"auth_method": login["authMethod"], "api_provider": login["apiProvider"], "logged_in": True}
     factory = ADAPTER_FACTORIES.get(doc["adapter"])
     if factory is None:
         raise GateError("NOT_RUN: no adapter is registered for this authorization")
@@ -1029,6 +1300,8 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
     plugins = plugin_dirs_of(settings)
     ctx = {"authorization_sha256": auth.sha256, "model": settings.model, "effort": settings.effort, "cli_version": settings.cli_version, "cli_version_line": line[:200],
            "task_family": doc["task_family"], "host": host, "usage_before": usage_before, "consumed": False, "result_write_failed": False}
+    if billing == API:
+        ctx.update(billing_mode=API, api_balance_before=doc["api_credit_balance_before_usd"])
     now = lambda: launcher.dt.datetime.now(launcher.dt.timezone.utc)  # noqa: E731
 
     def violations(cohort) -> list[str]:
@@ -1091,6 +1364,8 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
             raise GateError("NOT_RUN: the CLI binary cannot be read at launch") from None
         verify_trees(auth, config)
         verify_agent_environment(cohort.states)  # assertion at launch, on the environments the launcher actually built
+        if billing == API:
+            check_api_key_file(doc["api_key_file"], key_file_others)  # again at launch, before the markers are spent
         bad = violations(cohort)
         if bad:
             raise GateError("NOT_RUN: instruction or settings files differ from the owner's pinned list: " + render_details(ctx["config_violation_details"]))
@@ -1102,6 +1377,18 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
         if not ctx["consumed"]:
             return  # a launch that did not consume the markers never writes a result: it must not be able to overwrite another launch's
         ctx["started_at"] = getattr(cohort, "started_at", None)
+        if billing == API:
+            try:
+                ctx["key_exposure_scan"] = scan_key_exposure(cohort, out_dir, doc["api_key_file"])
+            except Exception:  # noqa: BLE001 - a failed scan is recorded as not done and the result is tainted and not recordable, never clean
+                ctx["key_exposure_scan"] = None
+            scan = ctx["key_exposure_scan"]
+            if scan is not None and scan["hits"]:
+                sys.stderr.write("real_run: KEY EXPOSURE: the API key, or something shaped like one, was found in %d place(s) the run produced; the result is tainted. Rotate the key now.\n" % scan["hits"])
+                sys.stderr.flush()
+            elif scan_tainted(scan):
+                sys.stderr.write("real_run: the key exposure scan could not run or could not cover everything; the result is tainted and not recordable. Rotate the key.\n")
+                sys.stderr.flush()
         data = col.encode(build_result(cohort, ctx, result, exc))
         try:
             launcher.write_atomic(Path(out_dir) / RESULT_NAME, data)
@@ -1113,7 +1400,7 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
     observed = host["observed"]
     cfg = launcher.CohortConfig(
         case_id=doc["case_id"], arm=doc["arm"], adapters=adapters, behaviors=behaviors, workspace_dir=config["workspace_dir"], run_root=config["run_root"],
-        out_dir=out_dir, eval_home=config["eval_home"], token_definition=launcher.TokenDefinition(list(doc["token_components"])), token_cap=doc["token_cap"],
+        out_dir=out_dir, eval_home=config["eval_home"], token_definition=launcher.TokenDefinition(list(doc["token_components"])), token_cap=doc["token_cap"], **limit_kwargs(doc), **billing_kwargs(doc),
         wall_cap_s=float(doc["wall_cap_s"]), checklist=launcher.subprocess_checklist(str(HERE / "checklist_2.py")),
         pinned_config={"model_id": launcher.utc_ident(settings.model), "tools": sorted(set(settings.tools) | {STRUCTURED_OUTPUT_TOOL}), "skills": list(doc["skills"])},
         toolchain_roots=list(doc["toolchain_roots"]), accept_partial_access_log=doc["accept_partial_access_log"], canary_file=canary_file,
@@ -1128,7 +1415,7 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
 
 
 def run_real(authorization_path: str, authorization_sha256: str, config: dict, canary_file: str, out_dir: str, *,
-             usage_before: float, probes: Probes | None = None) -> dict:
+             usage_before: float | None = None, probes: Probes | None = None) -> dict:
     prep = prepare(authorization_path, authorization_sha256, config, canary_file, out_dir, usage_before=usage_before, probes=probes)
     launcher.Cohort(prep.cfg).check()  # the launcher's own refusals come BEFORE the output directory exists, so a refusal leaves nothing to clean up
     try:
@@ -1144,7 +1431,7 @@ def run_real(authorization_path: str, authorization_sha256: str, config: dict, c
 
 
 def preflight(authorization_path: str, authorization_sha256: str, config: dict, canary_file: str, out_dir: str, *,
-              usage_before: float, probes: Probes | None = None) -> dict:
+              usage_before: float | None = None, probes: Probes | None = None) -> dict:
     """All the gate's checks, without consuming a marker, creating anything or starting an agent: the operator can validate everything before spending the one shot."""
     prep = prepare(authorization_path, authorization_sha256, config, canary_file, out_dir, usage_before=usage_before, probes=probes)
     if os.path.lexists(out_dir):
@@ -1163,7 +1450,7 @@ def preflight(authorization_path: str, authorization_sha256: str, config: dict, 
                     "under the evaluation home, which can create runtime state files there; the instruction scan ignores those."}
 
 
-def _locked_result_update(result_path: str, mutate: Callable[[dict], None]) -> None:
+def _locked_result_update(result_path: str, mutate: Callable[[dict], None], section: str = "weekly_usage") -> None:
     path = Path(result_path)
     lock = os.open(str(path.with_name(f".{path.name}.lock")), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
@@ -1172,7 +1459,7 @@ def _locked_result_update(result_path: str, mutate: Callable[[dict], None]) -> N
             doc = json.loads(read_private_file(str(path), "the result file", 4 * 1024 * 1024).decode("utf-8"), object_pairs_hook=_no_duplicates)
         except (ValueError, RecursionError, UnicodeDecodeError):
             raise GateError("the result file is not valid JSON without duplicate keys") from None
-        if not (isinstance(doc, dict) and doc.get("schema") == "are.real-run-result/1" and isinstance(doc.get("weekly_usage"), dict)):
+        if not (isinstance(doc, dict) and doc.get("schema") == "are.real-run-result/1" and isinstance(doc.get(section), dict)):
             raise GateError("not a real-run result file")
         mutate(doc)
         launcher.write_atomic(path, col.encode(doc))
@@ -1199,6 +1486,21 @@ def record_usage(result_path: str, before: float | None, after: float | None) ->
                 raise GateError(f"{key} is already recorded and is never overwritten (a typo is corrected with correct-usage)")
             usage[key] = value
     _locked_result_update(result_path, mutate)
+
+
+def record_api_balance(result_path: str, after: float) -> None:
+    """Fill the operator-supplied credit balance after an API-billing run. Write-once under a lock: a value already recorded is never replaced."""
+    if isinstance(after, bool) or not isinstance(after, (int, float)) or not math.isfinite(after) or not 0 <= after <= 1_000_000:
+        raise GateError("the credit balance after the run is a number of US dollars")
+
+    def mutate(doc: dict) -> None:
+        if doc.get("recordable") is not True or doc.get("tainted") is not False:  # a tainted result, or one with no scan verdict, is never completed
+            raise GateError("this result is tainted or has no clean key exposure verdict: the balance is not recorded; rotate the key and see the owner")
+        balance = doc["api_credit_balance"]
+        if balance.get("after_usd") is not None:
+            raise GateError("after_usd is already recorded and is never overwritten")
+        balance["after_usd"] = after
+    _locked_result_update(result_path, mutate, "api_credit_balance")
 
 
 def correct_usage(result_path: str, which: str, value: float, reason: str) -> None:
@@ -1231,10 +1533,14 @@ def main(argv: list[str]) -> int:
         sp.add_argument("--config", required=True, help="JSON with workspace_dir, run_root, eval_home, bundle_dir and watch_dirs")
         sp.add_argument("--canary-file", required=True, help="a 0600 file holding the canary (a path, never the value)")
         sp.add_argument("--out-dir", required=True, help="must not exist yet; the gate creates it")
-        sp.add_argument("--usage-before", type=float, required=True, help="weekly usage percentage before the run, typed by the operator")
+        sp.add_argument("--usage-before", type=float, default=None, help="weekly usage percentage before the run, typed by the operator (subscription login: required)")
+        sp.add_argument("--api-billing", action="store_true", help="API billing mode: given instead of --usage-before; the authorization must name billing_mode api (a mismatch is refused)")
     rec = sub.add_parser("record-usage", help="write the operator's weekly usage percentage after the run into the result (write-once)")
     rec.add_argument("--result", required=True)
     rec.add_argument("--after", type=float, required=True)
+    rab = sub.add_parser("record-api-balance", help="write the operator's API credit balance after the run into the result (API mode, write-once)")
+    rab.add_argument("--result", required=True)
+    rab.add_argument("--after-usd", type=float, required=True)
     cor = sub.add_parser("correct-usage", help="correct a mistyped weekly usage percentage: the original is kept in a corrections list, with a reason")
     cor.add_argument("--result", required=True)
     cor.add_argument("--which", required=True, choices=("before", "after"))
@@ -1247,9 +1553,14 @@ def main(argv: list[str]) -> int:
     th = sub.add_parser("tree-hash", help="print the scorer's tree hash of a directory (for bundle_sha256 and workspace_tree_sha256)")
     th.add_argument("--dir", required=True)
     args = ap.parse_args(argv)
+    if args.cmd in ("run", "preflight") and args.api_billing == (args.usage_before is not None):
+        ap.error("exactly one of --usage-before (subscription login) and --api-billing (API billing mode) is required")  # exit status 2, as for any missing required argument
     try:
         if args.cmd == "record-usage":
             record_usage(args.result, None, args.after)
+            return 0
+        if args.cmd == "record-api-balance":
+            record_api_balance(args.result, args.after_usd)
             return 0
         if args.cmd == "correct-usage":
             correct_usage(args.result, args.which, args.value, args.reason)

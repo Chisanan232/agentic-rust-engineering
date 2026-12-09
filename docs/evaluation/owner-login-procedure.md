@@ -77,6 +77,28 @@ authorization file.
 9. **Undo.** To discard the login: `env -i ... HOME=<eval-home> claude auth logout`, then remove
    `<eval-home>` yourself after checking that nothing else uses it.
 
+## API mode (existing Console API key instead of the subscription login)
+
+The owner amended the single cohort to run on API credits. The subscription procedure above is unchanged and stays the default; this section replaces steps 3 to 8 only for an
+authorization with `billing_mode: "api"`. Nothing here has been run by an agent, and the key never goes into chat, a ticket, a pull request, a shell argument or a log.
+
+1. **Key file.** Put an existing Console API key into a file outside the repository, the run root, the output directory, the workspace, the evaluation home, the bundle and
+   the watched directories, with a method that does not echo it and does not put it on a command line: for example create the file private first
+   (`umask 077; : > <key-file>`), then paste the key into your editor and save, or pipe it from a password manager's command that writes to stdin. Then
+   `chmod 600 <key-file>` and check `ls -l <key-file>`: a regular file (never a link), mode `-rw-------`, owned by you, non-empty. The harness checks only these properties at
+   preflight and reads the content once, at spawn.
+2. **Spend limit.** In the Console, set a workspace spend limit at or below USD 5 for the workspace the key belongs to, and confirm it is the key's workspace. This is the real
+   bound on spend: the harness cannot see it, and it can only stop agents that report a cost when they finish. Set `console_spend_limit_attested` to `true` only after doing this.
+3. **Credits.** Use existing credits only: no auto-reload or auto-purchase, and no subscription fallback. Read the credit balance before the run from the Console billing page
+   and write it, in US dollars, as `api_credit_balance_before_usd`.
+4. **Environment.** Make sure none of the denied variables (`ANTHROPIC_API_KEY` included) is set in the shell that starts the gate: the key is not ambient.
+5. **Authorization.** The API-mode authorization carries `billing_mode`, `limits_profile: "option_b"` with its `backstop_*` fields, `api_key_file`, `api_spend_cap_usd: 5.0`,
+   `console_spend_limit_attested`, `api_credit_balance_before_usd`, and `api_key_source` pinned to the value the CLI reports for an environment key (expected
+   `ANTHROPIC_API_KEY`; not yet observed). It has no `login_type`, `paid_overage_disabled` or `observed_auth_method`. Run `real_run.py preflight` with `--api-billing` instead of `--usage-before`.
+6. **After the run.** Read the credit balance again and record it: `python3 evaluation/harness/real_run.py record-api-balance --result <result> --after-usd <dollars>`.
+   The difference of the two balances is the actual spend; compare it with the result's `api_cost_usd`.
+7. **Afterwards.** Revoke or rotate the key if it was ever exposed, and delete the key file when the cohort is done.
+
 ## Known unverified points (carried into the run record)
 
 - Where the CLI stores a login for a non-default `HOME` (a file or the host keychain) was not

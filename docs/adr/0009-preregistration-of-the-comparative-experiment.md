@@ -65,6 +65,8 @@ ADR 0006's single-claim oracle does not grade a team cohort. The runner has a te
 
 Recorded, and merged as accepted, before the first run: the enforcing token definition; the arm B skill, its commit and license; the frozen ARE commit; the held-out bundle SHA-256 and canary; the random seed; the pinned agent versions, models and settings of both families; the prompt text and report schema hashes; the scoring script version; the frozen mechanical checklist; the Codex measurability probe result.
 
+Amendment note (2026-12-09). The owner amended the billing source of the single Arm C cohort from the subscription login to Anthropic API credits, with an API spend cap of USD 5.00 and a derived USD 4.25 stop, the token limits unchanged. Sections 1 to 9 above are not edited. The amendment is recorded in the pre-registration record (the `option_b` row) and its mechanics in the harness documentation (API billing mode); it adds no acceptance condition beyond the items above, and the section 4 token count is unchanged.
+
 ### 10. Deviation log
 
 Empty. A later change is added here with its date and reason, and states which earlier runs it affects.
