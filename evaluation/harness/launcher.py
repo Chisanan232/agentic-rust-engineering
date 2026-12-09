@@ -755,7 +755,7 @@ class Cohort:
         if cfg.parent_watchdog:
             self.start_watchdog()
         _LIVE.add(self)
-        api_key = read_api_key(cfg.api_key_file) if cfg.api_key_file else None  # at spawn only; before the first agent exists, so a bad file starts nothing
+        api_key = getattr(self, "_api_key", None)
         for st in self.states:
             usage = cfg.stub_usage[st.index]
             ctx = ada.AgentContext(st.label, st.index, st.clone, self.base, self.states[1 - st.index].label, self.canary_copies.get(st.label),
@@ -770,6 +770,7 @@ class Cohort:
             st.reader_thread = t
             t.start()
             threads.append(t)
+        api_key = self._api_key = None  # both agents hold their copy; nothing in the launcher keeps one
         self.all_started = True
         roots = {s.proc.pid for s in self.states}
         last_sample = -1e9
@@ -1101,6 +1102,9 @@ class Cohort:
         host = f"{utc_ident(cfg.host_machine_class)[:70]}+pins-{self.pins_sha256[:16]}"
         self.ledger = col.Ledger(cfg.case_id, self.cohort_id, host, cfg.load_average, "cold", cfg.utc_now)
         before = {d: col.snapshot_tree(d) for d in cfg.watch_dirs}
+        # The one read of the API key, immediately before the gate's before_start spends the one-shot markers: a malformed file is refused while nothing is consumed.
+        # It is held in this private attribute only (never serialized) and dropped once both agents are spawned.
+        self._api_key: str | None = read_api_key(cfg.api_key_file) if cfg.api_key_file else None
         if cfg.before_start is not None:
             cfg.before_start(self)  # any refusal here happens before an agent exists
         self.run_agents()

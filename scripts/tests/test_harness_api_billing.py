@@ -327,20 +327,27 @@ class KeyHandlingTest(ApiCase):
         with self.assertRaises(rr.GateError):
             rr.verify_agent_environment([state])
 
-    def test_a_file_that_goes_bad_after_the_preflight_aborts_without_the_key_in_the_message_or_the_result(self) -> None:
-        self.stub_args["per"] = []
-        real = launcher.read_api_key
-
-        def corrupt_then_read(path: str) -> str:
-            self.write_key(content=FAKE_KEY + " trailing")  # a malformed file is only seen at spawn
-            return real(path)
-        with mock.patch.object(launcher, "read_api_key", corrupt_then_read), self.assertRaises(launcher.LauncherError) as raised:
+    def test_a_malformed_file_is_refused_before_the_markers_are_spent_and_never_quoted(self) -> None:
+        self.write_key(content=FAKE_KEY + " trailing")  # passes the metadata checks of the preflight, fails the one read before the markers
+        with self.assertRaises(launcher.LauncherError) as raised:
             self.run_gate(self.write_auth(self.api_doc()), usage_before=None)
         self.assertNotIn(FAKE_KEY, str(raised.exception))
-        res = self.read_result()
-        self.assertEqual(res["status"], "aborted")
-        self.assertNotIn(FAKE_KEY, json.dumps(res))
-        self.assertNotIn(FAKE_KEY, self.all_text(self.tmp / "out"))
+        self.assertEqual(os.listdir(self.markers), [])  # nothing consumed
+        self.assertFalse((self.tmp / "out" / rr.RESULT_NAME).exists())  # and no result: the cohort never started
+        self.assertEqual(os.listdir(self.tmp / "envs"), [])  # no agent ran
+        self.assertNotIn(FAKE_KEY, self.all_text(self.tmp / "out") if (self.tmp / "out").exists() else "")
+
+    def test_the_key_is_not_kept_by_the_launcher_after_the_agents_are_spawned(self) -> None:
+        seen: dict = {}
+        real = launcher.Cohort.run_agents
+
+        def spy(cohort):
+            real(cohort)
+            seen["after"] = cohort._api_key
+        self.stub_args["per"] = [{"event": "cost", "usd": 4.25}]
+        with mock.patch.object(launcher.Cohort, "run_agents", spy):
+            self.run_gate(self.write_auth(self.api_doc()), usage_before=None)
+        self.assertIsNone(seen["after"])
 
 
 class NoSilentFallbackTest(ApiCase):
