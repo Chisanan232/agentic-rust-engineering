@@ -219,6 +219,12 @@ class CohortConfig:
     backstop_cap: int | None = None
     backstop_stop: int | None = None
     primary_stop: int | None = None
+    # API-billing mode (real-run gate only). `api_key_file` names a private file whose content is passed to the two agent processes, and to nothing else, as
+    # ANTHROPIC_API_KEY at spawn; it is never held in `AgentState.env`, so no environment record, assertion or result can carry it. A USD stop is a third stop
+    # condition beside the token limits: `total >= api_cost_stop_usd`, evaluated as each agent's terminal result reports its cost. None: not API mode.
+    api_key_file: str | None = None
+    api_cost_cap_usd: float | None = None
+    api_cost_stop_usd: float | None = None
 
 
 @dataclass
@@ -240,6 +246,7 @@ class AgentState:
     stray_killed: bool = False
     reader_thread: threading.Thread | None = None
     clone_identity: tuple | None = None  # (real path, device, inode) of the clone directory as created
+    cost_usd: float | None = None  # the terminal result's own cost figure; None until a valid one is seen
 
 
 def info_total(definition: "TokenDefinition", per_call: list[dict], components: frozenset[str]) -> object:
@@ -269,6 +276,33 @@ def safe_rmtree(path: str, root: str, created: set[str]) -> None:
     shutil.rmtree(real)
 
 
+API_KEY_MAX_BYTES = 4096
+API_KEY_ENV = "ANTHROPIC_API_KEY"
+API_KEY_TEXT_RE = re.compile(r"[\x21-\x7e]+\Z")  # visible ASCII, no whitespace: a key never needs more, and a malformed file is refused
+
+
+def read_api_key(path: str) -> str:
+    """The key held in a private file, read at spawn and nowhere else. Every refusal is generic: neither the content nor a fragment of it is ever put in a message."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        raise LauncherError("the API key file cannot be opened") from None
+    try:
+        st = os.fstat(fd)
+        if not stat_mod.S_ISREG(st.st_mode) or stat_mod.S_IMODE(st.st_mode) != 0o600 or st.st_uid != os.getuid() or not 0 < st.st_size <= API_KEY_MAX_BYTES:
+            raise LauncherError("the API key file must be a non-empty regular file of mode 0600 owned by the caller")
+        data = os.read(fd, API_KEY_MAX_BYTES + 1)
+    finally:
+        os.close(fd)
+    try:
+        key = data.decode("ascii").strip()
+    except UnicodeDecodeError:
+        key = ""
+    if not key or not API_KEY_TEXT_RE.match(key):
+        raise LauncherError("the API key file does not hold a single visible-ASCII token")
+    return key
+
+
 def build_env(base: dict[str, str], extra: dict[str, str]) -> dict[str, str]:
     """A minimal environment from named values only; a secret-looking name is refused."""
     for name in extra:
@@ -286,6 +320,8 @@ def definition_pins(cfg: "CohortConfig") -> dict:
     if cfg.backstop_definition is not None:  # only a two-limit run adds keys: the single-limit pins (and their fingerprint) stay byte-identical
         pins["primary_stop_tokens"] = cfg.primary_stop
         pins["backstop"] = {"components": sorted(cfg.backstop_definition.components), "token_cap": cfg.backstop_cap, "stop_tokens": cfg.backstop_stop}
+    if cfg.api_cost_stop_usd is not None:  # API mode only: the other pins stay byte-identical
+        pins["api_cost_usd"] = {"cap": cfg.api_cost_cap_usd, "stop": cfg.api_cost_stop_usd}
     return pins
 
 
@@ -322,7 +358,8 @@ class Cohort:
         self.stop_at = 0.0
         self.stop_total: int | None = None  # the enforced aggregate at the moment the stop was decided
         self.stop_backstop_total: int | None = None  # two-limit runs only: the backstop aggregate at the moment the stop was decided
-        self.stop_limits: list[str] = []  # the limits (primary, backstop) at or past their stop when the decision was made; the ledger reason is `token_threshold` for either
+        self.stop_limits: list[str] = []  # the limits (primary, backstop, cost) at or past their stop when the decision was made; the ledger reason is `token_threshold` for any
+        self.stop_cost_usd: float | None = None  # API mode only: the summed reported cost at the moment the stop was decided
         self.all_started = False
         self.signal_cause: str | None = None  # the name of the signal that ended the launcher, if one did
         self.end_scan_ran = False  # the instruction-file scan at the end of the run executed
@@ -348,6 +385,20 @@ class Cohort:
             if not cfg.backstop_definition.components <= ad.measurable_components:
                 raise LauncherError("the backstop token definition counts a component this agent family cannot measure")
 
+    def check_cost_limit(self) -> None:
+        """The USD stop is all-or-nothing with the API key file, exactly typed, finite, and at most 85% of its cap (compared in whole cents-of-cap, no rounding)."""
+        cfg = self.cfg
+        parts = (cfg.api_key_file, cfg.api_cost_cap_usd, cfg.api_cost_stop_usd)
+        if all(p is None for p in parts):
+            return
+        if any(p is None for p in parts) or not isinstance(cfg.api_key_file, str) or not os.path.isabs(cfg.api_key_file):
+            raise LauncherError("API mode needs the key file (absolute path), the USD cap and the USD stop together")
+        for value in (cfg.api_cost_cap_usd, cfg.api_cost_stop_usd):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
+                raise LauncherError("the USD cap and stop must be finite positive numbers")
+        if cfg.api_cost_stop_usd * 100 > cfg.api_cost_cap_usd * 85:
+            raise LauncherError("the USD stop may not be above 85% of its cap")
+
     def check(self) -> None:
         cfg = self.cfg
         if cfg.arm not in ("A", "B", "C") or len(cfg.adapters) != 2 or len(cfg.behaviors) != 2:
@@ -365,9 +416,10 @@ class Cohort:
                 raise LauncherError("the enforcing token definition counts a component this agent family cannot measure")
             if not ad.reports_usage_during_run:
                 raise LauncherError("this agent reports usage only at the end of a turn: the token cap cannot be enforced mid-run, so the owner must approve a different cap (ADR 0009 section 7)")
-            if not ad.login_present(cfg.eval_home):
+            if cfg.api_key_file is None and not ad.login_present(cfg.eval_home):
                 raise LauncherError("the expected login state is missing in the evaluation home (the owner logs in once)")
         self.check_limits()
+        self.check_cost_limit()
         if not (isinstance(cfg.token_cap, int) and cfg.token_cap >= MIN_TOKEN_CAP and isinstance(cfg.wall_cap_s, (int, float)) and math.isfinite(cfg.wall_cap_s)
                 and cfg.wall_cap_s > 0):
             raise LauncherError(f"caps must be finite and positive (token cap at least {MIN_TOKEN_CAP})")
@@ -555,6 +607,10 @@ class Cohort:
                         st.flags.add("usage_bad")  # any later or earlier non-ok check revokes confirmation for good
                     if "usage_bad" in st.flags:
                         st.flags.discard("usage_ok")
+                elif kind == "cost":
+                    usd = ev.get("usd")  # the terminal result's own figure; an invalid one is recorded as absent and counts as unknown
+                    st.cost_usd = float(usd) if isinstance(usd, (int, float)) and not isinstance(usd, bool) and math.isfinite(usd) and usd >= 0 else None
+                    usage_seen = True  # re-evaluate the stops now
                 elif kind == "tool_call":
                     st.tool_calls += 1
                 elif kind == "pushed":
@@ -608,9 +664,27 @@ class Cohort:
         reached = [name for name, total, stop in (("primary", primary, cfg.primary_stop), ("backstop", backstop, cfg.backstop_stop)) if total is not None and total >= stop]
         return primary is None or backstop is None, reached
 
+    @staticmethod
+    def result_seen(st: AgentState) -> bool:
+        return any(f.startswith("usage_") for f in st.flags)  # every Claude `result` event yields a usage_check
+
+    def cost_of(self) -> tuple[float | None, bool]:
+        """(sum of the reported costs or None when none was reported, a terminal result carried no valid cost). Call with the lock held."""
+        known = [s.cost_usd for s in self.states if s.cost_usd is not None]
+        unknown = any(self.result_seen(s) and s.cost_usd is None for s in self.states)
+        return (math.fsum(known) if known else None), unknown
+
+    def cost_reached(self) -> bool:
+        """The USD stop: the reported total is at or past the stop, or a result carried no cost (spend can then not be shown to respect the budget, so fail closed)."""
+        if self.cfg.api_cost_stop_usd is None:
+            return False
+        total, unknown = self.cost_of()
+        return unknown or (total is not None and total >= self.cfg.api_cost_stop_usd)
+
     def limit_state(self) -> tuple[bool, list[str]]:
         with self.lock:
-            return self.limits_of([c for s in self.states for c in s.calls.values()])
+            unmeasured, reached = self.limits_of([c for s in self.states for c in s.calls.values()])
+            return unmeasured, reached + (["cost"] if self.cost_reached() else [])
 
     def exited(self, st: AgentState) -> bool:
         """True once the agent's leader has exited. Portable (no waitid, which some macOS Python builds lack): the leader is reaped by `poll()`, and in the
@@ -646,7 +720,9 @@ class Cohort:
                 self.stop_total = self.cfg.token_definition.total(calls)
                 if self.cfg.backstop_definition is not None:
                     self.stop_backstop_total = self.cfg.backstop_definition.total(calls)
-                self.stop_limits = self.limits_of(calls)[1]
+                self.stop_limits = self.limits_of(calls)[1] + (["cost"] if self.cost_reached() else [])
+                if self.cfg.api_cost_stop_usd is not None:
+                    self.stop_cost_usd = self.cost_of()[0]
             self.stop_at = self.cfg.monotonic()
             self.stop_reason = reason
             self.stop_alive = {s.label for s in self.states if not self.exited(s)}
@@ -679,12 +755,13 @@ class Cohort:
         if cfg.parent_watchdog:
             self.start_watchdog()
         _LIVE.add(self)
+        api_key = read_api_key(cfg.api_key_file) if cfg.api_key_file else None  # at spawn only; before the first agent exists, so a bad file starts nothing
         for st in self.states:
             usage = cfg.stub_usage[st.index]
             ctx = ada.AgentContext(st.label, st.index, st.clone, self.base, self.states[1 - st.index].label, self.canary_copies.get(st.label),
                                    cfg.behaviors[st.index], {"usage": usage} if usage else {})
             with open(Path(self.run_dir) / "agents" / st.label / "stderr.log", "wb") as err:  # closed on every path, including a failed spawn
-                st.proc = subprocess.Popen(st.adapter.argv(ctx), cwd=st.clone, env=st.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
+                st.proc = subprocess.Popen(st.adapter.argv(ctx), cwd=st.clone, env=st.env if api_key is None else {**st.env, API_KEY_ENV: api_key}, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,
                                            start_new_session=True, close_fds=True, shell=False)
             self.watch_group(st.proc.pid)
             with self.lock:
