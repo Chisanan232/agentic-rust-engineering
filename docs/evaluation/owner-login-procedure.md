@@ -79,6 +79,8 @@ authorization file.
 
 ## API mode (existing Console API key instead of the subscription login)
 
+Owner waiver (2026-12-09): steps 2 and 3 below (Console spend limit, credit balance) apply only with `api_spend_control: console_limit_attested`. Under `owner_waiver` they are not performed and not claimed; see harness.md, "Owner waiver".
+
 The owner amended the single cohort to run on API credits. The subscription procedure above is unchanged and stays the default; this section replaces steps 3 to 8 only for an
 authorization with `billing_mode: "api"`. Nothing here has been run by an agent, and the key never goes into chat, a ticket, a pull request, a shell argument or a log.
 

@@ -103,11 +103,23 @@ class ApiCase(base.GateCase):
         p, b = rr.OPTION_B_PRIMARY, rr.OPTION_B_BACKSTOP
         doc = self.auth_doc(token_components=list(p["components"]), token_cap=p["cap"], stop_threshold=p["stop"], backstop_components=list(b["components"]),
                             backstop_cap=b["cap"], backstop_stop_threshold=b["stop"], limits_profile=rr.OPTION_B, billing_mode=rr.API, api_key_file=str(self.key),
-                            api_spend_cap_usd=5.0, console_spend_limit_attested=True, api_credit_balance_before_usd=12.5, api_key_source=SOURCE)
+                            api_spend_cap_usd=5.0, console_spend_limit_attested=True, api_credit_balance_before_usd=12.5, api_key_source=SOURCE,
+                            api_spend_control=rr.SPEND_ATTESTED)
         for name in rr.SUBSCRIPTION_ONLY_KEYS:
             del doc[name]
         doc.update(over)
         return doc
+
+    def waiver_doc(self, **over) -> dict:
+        doc = self.api_doc(api_spend_control=rr.SPEND_WAIVED, console_spend_limit_attested=False, owner_waiver_record="Owner waived Console balance, spend limit and auto-reload confirmation on 2026-12-09.")
+        del doc["api_credit_balance_before_usd"]
+        doc.update(over)
+        return doc
+
+    def run_waived(self, events: list[dict] | None = None, **over) -> dict:
+        self.stub_args["per"] = events or []
+        self.run_gate(self.write_auth(self.waiver_doc(**over)), usage_before=None)
+        return self.read_result()
 
     def run_api(self, events: list[dict] | None = None, **doc_over) -> dict:
         self.stub_args["per"] = events or []
@@ -176,7 +188,7 @@ class ApprovalTest(ApiCase):
             self.refused()
 
     def test_api_with_the_approved_single_limit_or_another_profile_is_refused_before_any_marker(self) -> None:
-        single = self.auth_doc(billing_mode=rr.API, api_key_file=str(self.key), api_spend_cap_usd=5.0, console_spend_limit_attested=True, api_credit_balance_before_usd=1,
+        single = self.auth_doc(billing_mode=rr.API, api_key_file=str(self.key), api_spend_cap_usd=5.0, console_spend_limit_attested=True, api_credit_balance_before_usd=1, api_spend_control=rr.SPEND_ATTESTED,
                                api_key_source=SOURCE)
         for name in rr.SUBSCRIPTION_ONLY_KEYS:
             del single[name]
@@ -539,6 +551,98 @@ class ScanFailClosedTest(ApiCase):
     def test_a_clean_run_result_is_recordable(self) -> None:
         res = self.run_api([{"event": "cost", "usd": 4.25}])
         self.assertEqual((res["tainted"], res["recordable"], res["key_exposure_scan"]["skipped_large"]), (False, True, 0))
+
+
+class OwnerWaiverTest(ApiCase):
+    def test_a_truthful_waiver_is_accepted_with_the_balance_absent_or_null(self) -> None:
+        rr.validate_authorization(self.waiver_doc())
+        rr.validate_authorization(self.waiver_doc(api_credit_balance_before_usd=None))
+
+    def test_a_waiver_that_attests_or_supplies_a_balance_is_refused(self) -> None:
+        for over in ({"console_spend_limit_attested": True}, {"console_spend_limit_attested": None}, {"api_credit_balance_before_usd": 12.5}, {"api_credit_balance_before_usd": 0}):
+            with self.subTest(over), self.assertRaises(rr.GateError):
+                rr.validate_authorization(self.waiver_doc(**over))
+
+    def test_the_waiver_record_is_required_non_empty_short_and_free_of_key_shaped_text(self) -> None:
+        for bad in ("", "   ", None, 3, "x" * 301, "owner " + "sk" + "-ant-" + "A" * 30, "bad\x00"):
+            with self.subTest(repr(bad)[:20]), self.assertRaises(rr.GateError):
+                rr.validate_authorization(self.waiver_doc(owner_waiver_record=bad))
+        doc = self.waiver_doc()
+        del doc["owner_waiver_record"]
+        with self.assertRaises(rr.GateError):
+            rr.validate_authorization(doc)
+        rr.validate_authorization(self.waiver_doc(owner_waiver_record="x" * 300))
+
+    def test_the_spend_control_is_required_and_closed_and_the_attested_path_rejects_a_waiver_record(self) -> None:
+        for bad in ("waived", "", None, ["owner_waiver"]):
+            with self.subTest(repr(bad)), self.assertRaises(rr.GateError):
+                rr.validate_authorization(self.api_doc(api_spend_control=bad))
+        doc = self.api_doc()
+        del doc["api_spend_control"]
+        with self.assertRaises(rr.GateError):
+            rr.validate_authorization(doc)
+        with self.assertRaises(rr.GateError):
+            rr.validate_authorization(self.api_doc(owner_waiver_record="x"))
+        doc = self.api_doc()
+        del doc["api_credit_balance_before_usd"]
+        with self.assertRaises(rr.GateError):  # attested needs its balance
+            rr.validate_authorization(doc)
+
+    def test_every_other_requirement_still_holds_under_a_waiver(self) -> None:
+        for over in ({"api_spend_cap_usd": 6.0}, {"api_key_source": "none"}, {"limits_profile": rr.DEFAULT_LIMITS_PROFILE}, {"api_key_file": "relative"}):
+            with self.subTest(over), self.assertRaises(rr.GateError):
+                rr.validate_authorization(self.waiver_doc(**over))
+        os.unlink(self.key)
+        self.assertRefusedBeforeStart(auth=self.write_auth(self.waiver_doc()), usage_before=None)
+
+    def test_a_waived_run_records_the_waiver_truthfully_and_prints_the_notice(self) -> None:
+        import contextlib
+        import io
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            res = self.run_waived([{"event": "cost", "usd": 4.25}])
+        self.assertEqual((res["api_spend_control"], res["console_spend_limit_attested"], res["console_spend_limit_verified"], res["api_credit_balance_before_usd"]),
+                         ("owner_waiver", False, False, None))
+        self.assertEqual(res["api_credit_balance"]["before_usd"], None)
+        self.assertIn("Owner waived", res["owner_waiver_record"])
+        self.assertEqual(res["spend_controls_notice"], rr.WAIVER_NOTICE)
+        self.assertEqual((res["api_cost_stop_usd"], res["api_cost_cap_usd"], res["stopped_by_limits"]), (4.25, 5.0, ["cost"]))
+        self.assertIn("WAIVED by owner, not verified: Console spend limit/balance/auto-reload; USD stop is best-effort", err.getvalue())
+        self.assertTrue(any("best-effort" in line for line in res["limitations"]))
+
+    def test_the_attested_result_keeps_its_fields_and_has_no_waiver_fields(self) -> None:
+        res = self.run_api([{"event": "cost", "usd": 4.25}])
+        self.assertEqual((res["api_spend_control"], res["console_spend_limit_attested"], res["api_credit_balance"]["before_usd"]), ("console_limit_attested", True, 12.5))
+        for key in ("console_spend_limit_verified", "owner_waiver_record", "spend_controls_notice"):
+            self.assertNotIn(key, res)
+
+    def test_preflight_prints_the_waiver_notice_and_the_attested_one_does_not(self) -> None:
+        import contextlib
+        import io
+        with contextlib.redirect_stderr(io.StringIO()):
+            out = rr.preflight(*self.write_auth(self.waiver_doc()), self.config(), str(self.canary), str(self.tmp / "pf"), usage_before=None, probes=self.probes())
+        self.assertEqual(out["spend_controls_notice"], rr.WAIVER_NOTICE)
+        out = rr.preflight(*self.write_auth(self.api_doc()), self.config(), str(self.canary), str(self.tmp / "pf2"), usage_before=None, probes=self.probes())
+        self.assertNotIn("spend_controls_notice", out)
+
+    def test_record_api_balance_after_usd_is_optional_only_under_a_waiver_and_still_refuses_a_tainted_result(self) -> None:
+        self.run_waived([{"event": "cost", "usd": 4.25}])
+        path = str(self.tmp / "out" / rr.RESULT_NAME)
+        rr.record_api_balance(path, None)
+        self.assertIsNone(self.read_result()["api_credit_balance"]["after_usd"])
+        self.assertEqual(rr.main(["record-api-balance", "--result", path]), 0)
+        rr.record_api_balance(path, 3.5)  # a value may still be recorded when the owner has one
+        self.assertEqual(self.read_result()["api_credit_balance"]["after_usd"], 3.5)
+        doc = self.read_result()
+        doc.update(tainted=True, recordable=False)
+        (self.tmp / "out" / rr.RESULT_NAME).write_text(json.dumps(doc))
+        with self.assertRaises(rr.GateError):
+            rr.record_api_balance(path, None)
+
+    def test_after_usd_stays_required_when_the_balance_was_attested(self) -> None:
+        self.run_api([{"event": "cost", "usd": 4.25}])
+        with self.assertRaises(rr.GateError):
+            rr.record_api_balance(str(self.tmp / "out" / rr.RESULT_NAME), None)
 
 
 class NoSilentFallbackTest(ApiCase):
