@@ -94,7 +94,7 @@ authorization with `billing_mode: "api"`. Nothing here has been run by an agent,
 4. **Environment.** Make sure none of the denied variables (`ANTHROPIC_API_KEY` included) is set in the shell that starts the gate: the key is not ambient.
 5. **Authorization.** The API-mode authorization carries `billing_mode`, `limits_profile: "option_b"` with its `backstop_*` fields, `api_key_file`, `api_spend_cap_usd: 5.0`,
    `console_spend_limit_attested`, `api_credit_balance_before_usd`, and `api_key_source` pinned to the value the CLI reports for an environment key (expected
-   `ANTHROPIC_API_KEY`; not yet observed). It has no `login_type`, `paid_overage_disabled` or `observed_auth_method`. Run `real_run.py preflight` (without `--usage-before`).
+   `ANTHROPIC_API_KEY`; not yet observed). It has no `login_type`, `paid_overage_disabled` or `observed_auth_method`. Run `real_run.py preflight` with `--api-billing` instead of `--usage-before`.
 6. **After the run.** Read the credit balance again and record it: `python3 evaluation/harness/real_run.py record-api-balance --result <result> --after-usd <dollars>`.
    The difference of the two balances is the actual spend; compare it with the result's `api_cost_usd`.
 7. **Afterwards.** Revoke or rotate the key if it was ever exposed, and delete the key file when the cohort is done.
