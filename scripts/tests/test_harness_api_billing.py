@@ -463,6 +463,49 @@ class KeyExposureScanTest(ApiCase):
         self.assertEqual(scan["hits"], 1)
 
 
+class ScanFailClosedTest(ApiCase):
+    def test_a_clean_complete_scan_is_recordable_and_unknown_is_tainted(self) -> None:
+        clean = {"scanned": 5, "hits": 0, "unreadable": 0, "skipped_large": 0, "exact_key_compared": True}
+        self.assertFalse(rr.scan_tainted(clean))
+        for over in ({"hits": 1}, {"unreadable": 1}, {"skipped_large": 1}):
+            self.assertTrue(rr.scan_tainted({**clean, **over}), over)
+        self.assertTrue(rr.scan_tainted(None))
+
+    def test_a_scan_that_raises_taints_the_result_and_makes_it_not_recordable(self) -> None:
+        import contextlib
+        import io
+        err = io.StringIO()
+        with mock.patch.object(rr, "scan_key_exposure", side_effect=RuntimeError("boom")), contextlib.redirect_stderr(err):
+            res = self.run_api([{"event": "cost", "usd": 4.25}])
+        self.assertEqual((res["tainted"], res["recordable"], res["key_exposure_scan"]), (True, False, None))
+        self.assertIn("Rotate the key", err.getvalue())
+
+    def test_a_large_file_or_an_unreadable_one_is_counted_and_taints(self) -> None:
+        import types as t
+        run_dir = self.tmp / "rd"
+        run_dir.mkdir()
+        (run_dir / "big.bin").write_bytes(b"x" * 10)
+        cohort = t.SimpleNamespace(states=[], run_dir=str(run_dir), origin=None)
+        with mock.patch.object(rr, "MAX_SCAN_ITEM_BYTES", 5):
+            scan = rr.scan_key_exposure(cohort, str(self.tmp / "nowhere"), str(self.key))
+        self.assertEqual(scan["skipped_large"], 1)
+        self.assertTrue(rr.scan_tainted(scan))
+
+    def test_a_failing_git_history_read_is_counted_unreadable(self) -> None:
+        import types as t
+        bad = self.tmp / "notarepo"
+        bad.mkdir()
+        cohort = t.SimpleNamespace(states=[t.SimpleNamespace(stream=b"", clone=str(bad))], run_dir=None, origin=None, git=launcher.shutil.which("git"),
+                                   git_env={"PATH": "/usr/bin:/bin", "HOME": str(self.tmp), "GIT_CEILING_DIRECTORIES": str(self.tmp)})
+        scan = rr.scan_key_exposure(cohort, str(self.tmp / "nowhere"), str(self.key))
+        self.assertGreaterEqual(scan["unreadable"], 1)
+        self.assertTrue(rr.scan_tainted(scan))
+
+    def test_a_clean_run_result_is_recordable(self) -> None:
+        res = self.run_api([{"event": "cost", "usd": 4.25}])
+        self.assertEqual((res["tainted"], res["recordable"], res["key_exposure_scan"]["skipped_large"]), (False, True, 0))
+
+
 class NoSilentFallbackTest(ApiCase):
     def test_a_matching_key_source_lets_the_run_complete(self) -> None:
         res = self.run_api([{"event": "usage", "id": "m0", "input": 90_000, "cache_creation": 0, "cache_read": 0, "output": 0}])
