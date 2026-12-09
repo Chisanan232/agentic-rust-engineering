@@ -6,12 +6,16 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Project status: pre-release. No version has been tagged or published. No
-real-agent evaluation has been run, so every claim that ARE improves agent work
-is NOT_RUN and unsupported; the highest evidence class reached is static.
+Project status: pre-release. No version has been tagged or published. One
+real-agent cohort (Arm C, single run) has been made; it was truncated at 37.6 s
+with no final reports, was not scored and measured no cost, so every claim that
+ARE improves agent work is NOT_RUN or NOT_VERIFIED and unsupported.
 
 ### Added
 
+- Result record of the single Arm C cohort
+  (`docs/evaluation/arm-c-cohort-result.md`), with the pre-registration record and
+  the acceptance report updated; no comparative claim.
 - Repository governance: Apache-2.0 license with a NOTICE file, security policy,
   contribution rules, public-hygiene scan and CI workflow.
 - Architecture decision records 0001 to 0008: skill taxonomy, canonical source
