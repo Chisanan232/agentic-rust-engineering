@@ -37,7 +37,7 @@ Not pinned for this cohort, by the amendment: a cell-order seed (NOT_APPLICABLE)
 
 ### Authorization file in API mode
 
-`real-run-authorization.template.json` is the subscription-mode template and does not validate in API mode. For the API pair (`billing_mode` `api`, `limits_profile` `option_b`) the key set is exactly: the subscription template's keys, minus `login_type`, `paid_overage_disabled` and `observed_auth_method`, plus the following. The skeleton was checked against `validate_authorization` with placeholder values.
+`real-run-authorization.template.json` is the subscription-mode template and does not validate in API mode. For the API pair (`billing_mode` `api`, `limits_profile` `option_b`) the key set is exactly: the subscription template's keys, minus `login_type`, `paid_overage_disabled` and `observed_auth_method`, plus the following. The key set was checked against `validate_authorization`; placeholder values are not validated, and preflight validates the real values.
 
 ```json
 {
@@ -68,7 +68,7 @@ M1 is the freeze commit: the commit on `main` that holds everything the run exec
 4. Draw the bundle seed and the canary into two mode 0600 files outside any git tree. Create the bundle: `python3 -B -I evaluation/harness/bundle.py create --out <bundle-dir> --seed-file <seed-file> --canary-file <canary-file>`. It prints `bundle_sha256` and `canary_sha256`.
 5. Check that the workspace compiles and the hidden and guard tests behave (see blocker 6) before spending the one shot.
 6. Compose the prompt from the bundle's task texts and write it to an owner-held file. Hash it with `bundle.py hash`. Hash the report schema string.
-7. Choose M1 (`git rev-parse origin/main` after step 1). Check the ARE freeze: `git diff --stat <D0> <M1> -- skills/ .claude-plugin/ plugin.json` prints nothing.
+7. Choose M1 (`git rev-parse origin/main` after step 1). Check the ARE freeze: `git diff --stat <D0> <M1> -- skills/ .claude-plugin/ plugin.json evaluation/harness/bundle.py` prints nothing (the bundle was built with the code at D0; if bundle code changed, rebuild the bundle at M1).
 8. Make a clean detached checkout at M1 and work only from it: `git worktree add --detach <launch-dir> <M1>`, then `git -C <launch-dir> status --short` prints nothing.
 9. In that checkout compute every pin of section 1: `git rev-parse HEAD`, the scorer and checklist versions, `tree-hash` of the bundle and its `workspace/`, the CLI hash and version, the init-event lists, and `scan --print-pins`.
 10. Fill the authorization and configuration files (owner-held), `chmod 600` the authorization, take its digest.
