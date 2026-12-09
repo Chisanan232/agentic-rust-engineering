@@ -60,6 +60,7 @@ This supersedes the two code gaps (1) and (2) listed in the token-definition row
 - the login of the evaluation home (owner action);
 - the attestation that paid overage is off (owner action, `paid_overage_disabled`);
 - filling the authorization and configuration templates (canary file, toolchain pin, `observed_auth_method`, `api_key_source`, `expected_config_files`) and a clean `preflight` result, as the runbook in [harness.md](harness.md) describes;
+- the ordered freeze steps, the pin sources and the remaining blockers are listed in [pin-freeze-checklist.md](pin-freeze-checklist.md), which follows ADR 0009 amendment 2 of section 9;
 - not required for this single Arm C cohort and therefore not pending here: the arm B skill and the Codex measurability probe (both stay `PENDING` or `NOT_RUN` in their own rows for any later cohort, which this record does not authorize).
 
 Observed on the files on `main` while writing this entry, **current, not frozen** (any edit changes them): scorer-1 combined `a983be3455bada1909fbf6c9b64a6913979fd6a64be2e8e5ccdfe2bb891f57cf`, from `python3 -B -I evaluation/harness/score_cohort.py version`; checklist-2 `76ce78b5ac83e19c53b2f03f17a0d230c4111b8e34ae550169268cbb1d4cc8bb`, from `python3 -B -I evaluation/harness/checklist_2.py version`.
