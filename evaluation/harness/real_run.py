@@ -123,7 +123,15 @@ SUBSCRIPTION, API = "subscription", "api"
 OWNER_APPROVED_API_PROFILES: frozenset[tuple[str, str]] = frozenset({(API, OPTION_B)})
 API_SPEND_CAP_USD = 5.0  # approved: existing credits only, no auto-purchase, no subscription fallback
 API_SPEND_STOP_USD = 4.25  # DERIVED, not separately approved: exactly 85% of the cap (the same rule as the token stops)
-API_ONLY_KEYS = (BILLING_MODE_KEY, "api_key_file", "api_spend_cap_usd", "console_spend_limit_attested", "api_credit_balance_before_usd")
+# How the owner stands on the Console spend limit and the credit balance (required in API mode). `console_limit_attested`: the owner attests a workspace spend limit at or below the
+# cap and supplies the balance. `owner_waiver`: the owner decided to run without confirming either, accepting the billing uncertainty; nothing is attested, so the harness records
+# console_spend_limit_attested false, no balance and the owner's waiver record, and the USD cap and stop are best-effort software controls, not a provider-enforced limit.
+SPEND_CONTROL_KEY = "api_spend_control"
+SPEND_ATTESTED, SPEND_WAIVED = "console_limit_attested", "owner_waiver"
+SPEND_CONTROLS = (SPEND_ATTESTED, SPEND_WAIVED)
+WAIVER_RECORD_KEY = "owner_waiver_record"
+WAIVER_NOTICE = "WAIVED by owner, not verified: Console spend limit/balance/auto-reload; USD stop is best-effort"
+API_ONLY_KEYS = (BILLING_MODE_KEY, "api_key_file", "api_spend_cap_usd", "console_spend_limit_attested", SPEND_CONTROL_KEY)  # plus the balance (attested) or the waiver record (waived)
 SUBSCRIPTION_ONLY_KEYS = ("login_type", "paid_overage_disabled", "observed_auth_method")
 API_KEY_SOURCE_ENV = "ANTHROPIC_API_KEY"  # the apiKeySource an env key is EXPECTED to report: UNOBSERVED, which is why the authorization pins the value
 API_KEY_SOURCE_LOGIN_RE = re.compile(r"none|oauth|login|claude\.?ai|subscription|managed", re.IGNORECASE)  # a login or absent source is never an API key source
@@ -378,6 +386,16 @@ def _validate_api_fields(doc: dict) -> None:
     cap = doc["api_spend_cap_usd"]
     if isinstance(cap, bool) or not isinstance(cap, (int, float)) or cap != API_SPEND_CAP_USD:
         raise _refuse(f"api_spend_cap_usd must be the approved {API_SPEND_CAP_USD}")
+    if doc[SPEND_CONTROL_KEY] == SPEND_WAIVED:
+        # Truthful by construction: nothing is attested, no balance is claimed, and the owner's decision is named.
+        if doc["console_spend_limit_attested"] is not False:
+            raise _refuse("under owner_waiver console_spend_limit_attested must be false: nothing was confirmed")
+        if doc.get("api_credit_balance_before_usd") is not None:
+            raise _refuse("under owner_waiver api_credit_balance_before_usd must be null or absent: no balance was confirmed")
+        record = doc[WAIVER_RECORD_KEY]
+        if not (isinstance(record, str) and record.strip() and len(record) <= 300 and record.isprintable()) or KEY_SHAPE_RE.search(record.encode("utf-8", "replace")):
+            raise _refuse(f"{WAIVER_RECORD_KEY} must be a non-empty printable string of at most 300 characters naming the owner decision, without key-shaped text")
+        return
     if doc["console_spend_limit_attested"] is not True:
         raise _refuse("console_spend_limit_attested must attest (true) that a Console workspace spend limit at or below the cap is set (the harness cannot see it)")
     balance = doc["api_credit_balance_before_usd"]
@@ -393,7 +411,11 @@ def validate_authorization(doc: object) -> "ada.PinnedSettings":
     profile = limits_profile_of(doc)
     keys = set(AUTH_KEYS) | ({LIMITS_PROFILE_KEY, *BACKSTOP_KEYS} if profile == OPTION_B else set())
     if billing == API:
+        control = doc.get(SPEND_CONTROL_KEY)
+        if not (isinstance(control, str) and control in SPEND_CONTROLS):
+            raise _refuse(f"{SPEND_CONTROL_KEY} must be one of " + ", ".join(SPEND_CONTROLS))
         keys = (keys - set(SUBSCRIPTION_ONLY_KEYS)) | set(API_ONLY_KEYS)
+        keys |= {"api_credit_balance_before_usd"} if control == SPEND_ATTESTED else {WAIVER_RECORD_KEY} | ({"api_credit_balance_before_usd"} & set(doc))
     if set(doc) != keys:
         raise _refuse("missing or unknown keys: " + ", ".join(sorted(set(doc) ^ keys))[:200])
     if doc["schema"] != SCHEMA:
@@ -1135,6 +1157,10 @@ def scan_tainted(scan: dict | None) -> bool:
     return scan is None or scan["hits"] > 0 or scan["unreadable"] > 0 or scan["skipped_large"] > 0 or scan["exact_key_compared"] is not True
 
 
+def _waiver_fields(ctx: dict) -> dict:
+    return {"console_spend_limit_verified": False, "api_credit_balance_before_usd": None, WAIVER_RECORD_KEY: ctx["owner_waiver_record"], "spend_controls_notice": WAIVER_NOTICE}
+
+
 def _api_billing_fields(cohort, ctx: dict) -> dict:
     """Result keys of an API-billing run (top level): the reported cost per agent and in total, the stop, the cap, the overshoot, and the operator-supplied balances."""
     nm = lambda v: v if v is not None else dict(col.NOT_MEASURED)  # noqa: E731
@@ -1150,7 +1176,7 @@ def _api_billing_fields(cohort, ctx: dict) -> dict:
             "api_cost_cap_exceeded": None if total is None else total > API_SPEND_CAP_USD,
             "api_cost_per_agent": [{"agent_label": s.label, "cost_usd": nm(s.cost_usd)} for s in states],
             "api_credit_balance": {"before_usd": ctx["api_balance_before"], "after_usd": None, "source": "operator-supplied", "captured_by_harness": False},
-            "console_spend_limit_attested": True, "key_exposure_scan": ctx.get("key_exposure_scan"),
+            "api_spend_control": ctx["api_spend_control"], "console_spend_limit_attested": ctx["api_spend_control"] == SPEND_ATTESTED, "key_exposure_scan": ctx.get("key_exposure_scan"),
             "tainted": scan_tainted(ctx.get("key_exposure_scan")), "recordable": not scan_tainted(ctx.get("key_exposure_scan"))}
 
 
@@ -1204,6 +1230,9 @@ def build_result(cohort, ctx: dict, result: dict | None, exc: BaseException | No
         del doc["weekly_usage"]
         doc["limitations"] = list(API_RESULT_LIMITATIONS)
         doc.update(_api_billing_fields(cohort, ctx))
+        if ctx["api_spend_control"] == SPEND_WAIVED:
+            doc.update(_waiver_fields(ctx))
+            doc["limitations"].append("The owner waived confirmation of the Console credit balance, the workspace spend limit and auto-reload and accepted the billing uncertainty: the USD 5 target and the USD 4.25 stop are best-effort software controls, not a provider-enforced cap, and nothing about them was verified.")
     if two_limits:  # Option B only: the single-limit result keeps exactly its existing keys. The existing aggregate fields above describe the PRIMARY limit.
         backstop_final = cfg.backstop_definition.total(all_calls) if all_calls else None
         stop_backstop = getattr(cohort, "stop_backstop_total", None)
@@ -1301,7 +1330,11 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
     ctx = {"authorization_sha256": auth.sha256, "model": settings.model, "effort": settings.effort, "cli_version": settings.cli_version, "cli_version_line": line[:200],
            "task_family": doc["task_family"], "host": host, "usage_before": usage_before, "consumed": False, "result_write_failed": False}
     if billing == API:
-        ctx.update(billing_mode=API, api_balance_before=doc["api_credit_balance_before_usd"])
+        ctx.update(billing_mode=API, api_balance_before=doc.get("api_credit_balance_before_usd"), api_spend_control=doc[SPEND_CONTROL_KEY],
+                   owner_waiver_record=doc.get(WAIVER_RECORD_KEY))
+        if doc[SPEND_CONTROL_KEY] == SPEND_WAIVED:
+            sys.stderr.write("real_run: " + WAIVER_NOTICE + "\n")
+            sys.stderr.flush()
     now = lambda: launcher.dt.datetime.now(launcher.dt.timezone.utc)  # noqa: E731
 
     def violations(cohort) -> list[str]:
@@ -1445,7 +1478,9 @@ def preflight(authorization_path: str, authorization_sha256: str, config: dict, 
     bad = config_violations(found, prep.auth.doc["expected_config_files"], 2)
     if bad:
         raise GateError("NOT_RUN: instruction or settings files differ from the owner's pinned list: " + ", ".join(bad)[:300])
-    return {"preflight": "ok", "authorization_sha256": prep.auth.sha256, "markers_consumed": False, "login_status": prep.login,
+    waived = prep.ctx.get("api_spend_control") == SPEND_WAIVED
+    return {**({"spend_controls_notice": WAIVER_NOTICE} if waived else {}),
+            "preflight": "ok", "authorization_sha256": prep.auth.sha256, "markers_consumed": False, "login_status": prep.login,
             "note": "every gate check passed; no marker was written and no agent started. The CLI itself WAS run (`--version` and `auth status --json`, no model call) "
                     "under the evaluation home, which can create runtime state files there; the instruction scan ignores those."}
 
@@ -1488,15 +1523,19 @@ def record_usage(result_path: str, before: float | None, after: float | None) ->
     _locked_result_update(result_path, mutate)
 
 
-def record_api_balance(result_path: str, after: float) -> None:
+def record_api_balance(result_path: str, after: float | None = None) -> None:
     """Fill the operator-supplied credit balance after an API-billing run. Write-once under a lock: a value already recorded is never replaced."""
-    if isinstance(after, bool) or not isinstance(after, (int, float)) or not math.isfinite(after) or not 0 <= after <= 1_000_000:
+    if after is not None and (isinstance(after, bool) or not isinstance(after, (int, float)) or not math.isfinite(after) or not 0 <= after <= 1_000_000):
         raise GateError("the credit balance after the run is a number of US dollars")
 
     def mutate(doc: dict) -> None:
         if doc.get("recordable") is not True or doc.get("tainted") is not False:  # a tainted result, or one with no scan verdict, is never completed
             raise GateError("this result is tainted or has no clean key exposure verdict: the balance is not recorded; rotate the key and see the owner")
         balance = doc["api_credit_balance"]
+        if after is None:  # optional only under an owner waiver, where no balance was ever confirmed; the result keeps its null
+            if doc.get("api_spend_control") != SPEND_WAIVED:
+                raise GateError("the credit balance after the run is required (--after-usd) unless the owner waived the spend confirmation")
+            return
         if balance.get("after_usd") is not None:
             raise GateError("after_usd is already recorded and is never overwritten")
         balance["after_usd"] = after
@@ -1540,7 +1579,7 @@ def main(argv: list[str]) -> int:
     rec.add_argument("--after", type=float, required=True)
     rab = sub.add_parser("record-api-balance", help="write the operator's API credit balance after the run into the result (API mode, write-once)")
     rab.add_argument("--result", required=True)
-    rab.add_argument("--after-usd", type=float, required=True)
+    rab.add_argument("--after-usd", type=float, default=None, help="credit balance after the run; optional only when the result records an owner waiver")
     cor = sub.add_parser("correct-usage", help="correct a mistyped weekly usage percentage: the original is kept in a corrections list, with a reason")
     cor.add_argument("--result", required=True)
     cor.add_argument("--which", required=True, choices=("before", "after"))
