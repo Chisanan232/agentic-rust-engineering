@@ -1105,7 +1105,8 @@ class Cohort:
         self.ledger = col.Ledger(cfg.case_id, self.cohort_id, host, cfg.load_average, "cold", cfg.utc_now)
         before = {d: col.snapshot_tree(d) for d in cfg.watch_dirs}
         # The one read of the API key, immediately before the gate's before_start spends the one-shot markers: a malformed file is refused while nothing is consumed.
-        # It is held in this private attribute only (never serialized) and dropped once both agents are spawned.
+        # It is held in this private attribute only (never serialized). It is cleared right after both agents are spawned (in run_agents), and the finally below clears it on every
+        # other exit, so on a refusal or a failed spawn it stays on the object only until run_agents (or before_start) returns or raises.
         self._api_key: str | None = None
         try:  # whatever refuses or raises between the read and the end of the spawn path, the key never stays on this object
             self._api_key = read_api_key(cfg.api_key_file) if cfg.api_key_file else None
