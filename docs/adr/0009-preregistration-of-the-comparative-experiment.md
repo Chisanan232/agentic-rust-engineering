@@ -67,6 +67,27 @@ Recorded, and merged as accepted, before the first run: the enforcing token defi
 
 Amendment note (2026-12-09). The owner amended the billing source of the single Arm C cohort from the subscription login to Anthropic API credits, with an API spend cap of USD 5.00 and a derived USD 4.25 stop, the token limits unchanged. Sections 1 to 9 above are not edited. The amendment is recorded in the pre-registration record (the `option_b` row) and its mechanics in the harness documentation (API billing mode); it adds no acceptance condition beyond the items above, and the section 4 token count is unchanged.
 
+Amendment 2 to section 9 (2026-12-09, append-only; the conditions above are preserved as written). The owner authorized exactly one cohort: Claude Code, Arm C, two agents, billed to Anthropic API credits. Section 9 as written also demands items that cohort cannot use and that the amended authorization does not allow (an Arm B skill, Codex pins and probe, a cell-order seed). For this cohort the conditions of section 9 are replaced by the set below, which equals what the gated path (`evaluation/harness/real_run.py`) needs; the original list stays in force for any later cohort, which this ADR does not authorize.
+
+Enforcing limits for this cohort (these state which count is enforced, and replace the single count of sections 3 and 4 for this cohort alone; the earlier note's word "unchanged" means unchanged by the billing change): the `option_b` profile, two limits over both agents with each token counted once, and either one stops the run. Primary: uncached input + cache creation + output, cap 100,000, stop 85,000. Backstop: all four components, cap 450,000, stop 380,000. Wall cap 3,600 s. Billing is `api`: an API spend cap of USD 5.00 and a derived stop of USD 4.25, which acts only after an agent's terminal result and is not a live stop; the owner-attested Console workspace spend limit is the real spend bound. Section 3's "existing subscriptions only" is superseded for this cohort by "existing API credits only, no auto-purchase, no subscription fallback". Section 7's pilot, blocks and replacement rules do not apply to a single cohort. The 900,000-token total is not used.
+
+| Section 9 item | Status for the single Arm C cohort |
+|---|---|
+| Enforcing token definition | REQUIRED: the `option_b` limits and the USD cap and stop above, as constants in the code at the frozen commit |
+| Frozen ARE commit | REQUIRED: the full SHA; the launch checkout must equal it with clean tracked files |
+| Held-out bundle SHA-256 and canary | REQUIRED: the bundle tree hash, the workspace tree hash and the SHA-256 of the canary; the canary itself stays private |
+| Pinned agent version, model and settings, Claude Code only | REQUIRED: CLI SHA-256 and version, full model id, effort, tools, skills, plugins, agents, slash commands, permission mode and `api_key_source` |
+| Prompt text and report schema hashes | REQUIRED: recorded as hashes; the prompt text itself contains held-out task text and stays private until scores are sealed |
+| Scoring script version | REQUIRED: `scorer-1`, its files and combined hash |
+| Frozen mechanical checklist | REQUIRED: `checklist-2` and its SHA-256 |
+| Task family and case | REQUIRED: both named at the freeze |
+| Random seed (cell order) | NOT_APPLICABLE: a single cohort has no cell order; the private bundle seed is never recorded |
+| Arm B skill, commit and license | NOT_AUTHORIZED |
+| Codex versions, models and settings | NOT_AUTHORIZED |
+| Codex measurability probe result | NOT_AUTHORIZED |
+
+The procedure, the commands and the open blockers are in [the pin freeze checklist](../evaluation/pin-freeze-checklist.md).
+
 ### 10. Deviation log
 
 Empty. A later change is added here with its date and reason, and states which earlier runs it affects.
