@@ -29,7 +29,7 @@ with open(os.path.join(out_dir, "env-%d.json" % os.getpid()), "w") as fh:
     json.dump({"key_matches": os.environ.get("ANTHROPIC_API_KEY") == __KEY__, "names": names}, fh)
 print(json.dumps({"event": "init", "config": {"model_id": "claude-test-model-1", "tools": ["Edit", "Bash", "StructuredOutput"], "skills": [], "mcp_servers": [], "instruction_files": [], "env_names": ["PATH"]}}), flush=True)
 if first and leak == "exact":
-    sys.stderr.write("oops " + __KEY__ + "\n"); sys.stderr.flush()
+    sys.stderr.write("oops " + __KEY__ + "\\n"); sys.stderr.flush()
 if first and leak == "shape":
     print("sk" + "-ant-" + "A" * 30, flush=True)
 if first:
@@ -420,7 +420,10 @@ class KeyExposureScanTest(ApiCase):
         self.stub_args["leak"] = leak
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            res = self.run_api([{"event": "cost", "usd": 4.25}])
+            try:
+                res = self.run_api([{"event": "cost", "usd": 4.25}])
+            except launcher.NotRecordable:  # the frozen checklist itself stops on a secret-shaped string: the cohort is not recorded, and the result still says why
+                res = self.read_result()
         return res, err.getvalue()
 
     def test_a_clean_run_records_the_scan_and_is_not_tainted(self) -> None:
