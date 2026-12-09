@@ -25,7 +25,7 @@ WAIVED, NOT_VERIFIED, and are never collapsed into one another. Evidence classes
 | `real_agent_run` | nothing: `evaluation/results` and `evaluation/transcripts` do not exist and no manifest exists | nothing; every effectiveness claim is NOT_RUN |
 | `simulated` | eleven scripted stub cohorts under `evaluation/team-stubs/` and the launcher's stub agents (`StubAgent`), graded by `are_eval.py grade-team` in tests | that the harness and grader behave as designed; no claim about any agent |
 | `synthetic` | hand-built staged receipts, the generated sample streams in the adapter tests (each marked `synthetic_sample`), the six-crate workspace | that the pipeline and oracles are consistent |
-| `static` | schemas and their fixtures, 30 evaluation case files (28 workspace cases and 2 single-agent cases), workspace oracles, decision patterns, the skill text and its reference documents, the audit records | that files are well formed and agree with their oracle; nothing ran |
+| `static` | schemas and their fixtures, 32 evaluation case files (30 workspace cases and 2 single-agent cases), workspace oracles, decision patterns, the skill text and its reference documents, the audit records | that files are well formed and agree with their oracle; nothing ran |
 
 ## Checklist
 
@@ -45,9 +45,11 @@ WAIVED, NOT_VERIFIED, and are never collapsed into one another. Evidence classes
 ## Case families
 
 Fifteen families are tracked in [coverage-matrix.md](coverage-matrix.md). Cases with an oracle
-exist for 14 (1 to 11 and 13 to 15), as 28 workspace case files; two further evidence-state cases
+exist for all 15, as 30 workspace case files; two further evidence-state cases
 (`lib-selection-runs-nothing`, `unit-tests-really-pass`) are single-agent and are not counted by
-family. Family 12 (hardware-aware decisions) has no case and no oracle. Families 14 (archetype
+family. Family 12 (hardware-aware decisions) has a static pair of cases over a stated memory
+budget (`wc-f12-pos`, `wc-f12-neg`): the budgets, the peak bound and the machine snapshot are
+staged numbers, nothing was measured, and hardware measurement is NOT covered. Families 14 (archetype
 and context inference) and 15 (multi-objective trade-off under hard constraints) have static
 cases only: they test whether an agent infers or abstains, and applies a constraint before
 dominance, over small synthetic workspaces; no agent has run on them. Family 3 asks only for a prediction of
