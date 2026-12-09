@@ -23,11 +23,15 @@ SOURCE = rr.API_KEY_SOURCE_ENV
 # The first agent prints the given raw events after its init event; both agents record, in a file named by their own pid, whether the key they were
 # given is the fake one and which credential-like names they hold besides it. Nothing else is written.
 EMIT_API = """import json, os, sys, time
-events, out_dir, first = json.loads(sys.argv[1]), sys.argv[2], int(sys.argv[3])
+events, out_dir, first, leak = json.loads(sys.argv[1]), sys.argv[2], int(sys.argv[3]), sys.argv[4]
 names = sorted(n for n in os.environ if n.startswith("ANTHROPIC") or n.startswith("CLAUDE_CODE_USE") or n.endswith("_KEY") or n.endswith("TOKEN"))
 with open(os.path.join(out_dir, "env-%d.json" % os.getpid()), "w") as fh:
     json.dump({"key_matches": os.environ.get("ANTHROPIC_API_KEY") == __KEY__, "names": names}, fh)
 print(json.dumps({"event": "init", "config": {"model_id": "claude-test-model-1", "tools": ["Edit", "Bash", "StructuredOutput"], "skills": [], "mcp_servers": [], "instruction_files": [], "env_names": ["PATH"]}}), flush=True)
+if first and leak == "exact":
+    sys.stderr.write("oops " + __KEY__ + "\n"); sys.stderr.flush()
+if first and leak == "shape":
+    print("sk" + "-ant-" + "A" * 30, flush=True)
 if first:
     time.sleep(1.0)  # the other agent must have reported its own init event before anything here can stop the run
     for ev in events:
@@ -41,6 +45,7 @@ class ApiStub(base.RealStub):
     """A real-class stub that reports the pinned API key source and understands two extra raw events: `cost` and `result` (a terminal result with no cost)."""
     source = SOURCE
     argvs: list = []
+    leak = "none"
 
     def parse(self, line: bytes):
         try:
@@ -58,7 +63,7 @@ class ApiStub(base.RealStub):
         return events
 
     def argv(self, ctx):
-        out = [sys.executable, "-B", "-I", self.script, json.dumps(self.per), self.count, str(1 if ctx.index == 0 else 0)]
+        out = [sys.executable, "-B", "-I", self.script, json.dumps(self.per), self.count, str(1 if ctx.index == 0 else 0), self.leak]
         self.clone = ctx.clone
         ApiStub.argvs.append(list(out))
         return out
@@ -90,6 +95,7 @@ class ApiCase(base.GateCase):
         def make():
             stub = ApiStub(script=str(self.tmp / "emit_api.py"))
             stub.per, stub.count, stub.source = self.stub_args["per"], str(self.tmp / "envs"), self.stub_args["source"]
+            stub.leak = self.stub_args.get("leak", "none")
             return stub
         return (make(), make()), ("correct", "correct")
 
@@ -357,6 +363,101 @@ class KeyHandlingTest(ApiCase):
         with mock.patch.object(launcher.Cohort, "run_agents", spy):
             self.run_gate(self.write_auth(self.api_doc()), usage_before=None)
         self.assertIsNone(seen["after"])
+
+
+class HardeningTest(ApiCase):
+    def test_the_key_is_not_left_on_the_cohort_when_before_start_refuses(self) -> None:
+        seen: dict = {}
+        real = launcher.Cohort.run_agents
+
+        def refuse(cohort):
+            seen["during"] = cohort._api_key
+            raise launcher.LauncherError("spawn failed")
+        with mock.patch.object(launcher.Cohort, "run_agents", refuse), mock.patch.object(rr.launcher.Cohort, "execute", launcher.Cohort.execute):
+            prep = rr.prepare(*self.write_auth(self.api_doc()), self.config(), str(self.tmp / "canary.txt"), str(self.tmp / "o"), usage_before=None, probes=self.probes())
+            cohort = launcher.Cohort(prep.cfg)
+            cohort.setup()
+            self.addCleanup(cohort.close)
+            with self.assertRaises(launcher.LauncherError):
+                cohort.execute()
+        self.assertEqual(seen.get("during"), FAKE_KEY)
+        self.assertIsNone(cohort._api_key)
+        self.assertIs(real, launcher.Cohort.run_agents)
+
+    def test_the_key_is_not_left_when_before_start_itself_raises(self) -> None:
+        prep = rr.prepare(*self.write_auth(self.api_doc()), self.config(), str(self.tmp / "canary.txt"), str(self.tmp / "o"), usage_before=None, probes=self.probes())
+        prep.cfg.before_start = lambda c: (_ for _ in ()).throw(launcher.LauncherError("refused"))
+        cohort = launcher.Cohort(prep.cfg)
+        cohort.setup()
+        self.addCleanup(cohort.close)
+        with self.assertRaises(launcher.LauncherError):
+            cohort.execute()
+        self.assertIsNone(cohort._api_key)
+
+    def test_a_key_file_with_more_than_one_hard_link_is_refused(self) -> None:
+        other = self.tmp / "keys" / "second-name"
+        os.link(self.key, other)
+        with self.assertRaises(rr.GateError):
+            rr.check_api_key_file(str(self.key), [])
+        with self.assertRaises(launcher.LauncherError):
+            launcher.read_api_key(str(self.key))
+        self.refused()
+
+    def test_the_size_limit_is_enforced_on_what_was_read_as_well(self) -> None:
+        real_read = launcher.os.read
+        with mock.patch.object(launcher.os, "read", lambda fd, n: real_read(fd, n) + b"x" * (launcher.API_KEY_MAX_BYTES + 1)):
+            with self.assertRaises(launcher.LauncherError):
+                launcher.read_api_key(str(self.key))
+        self.write_key(content="k" * (launcher.API_KEY_MAX_BYTES + 1))
+        with self.assertRaises(rr.GateError):
+            rr.check_api_key_file(str(self.key), [])
+
+
+class KeyExposureScanTest(ApiCase):
+    def run_leaky(self, leak: str) -> tuple[dict, str]:
+        import contextlib
+        import io
+        self.stub_args["leak"] = leak
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            res = self.run_api([{"event": "cost", "usd": 4.25}])
+        return res, err.getvalue()
+
+    def test_a_clean_run_records_the_scan_and_is_not_tainted(self) -> None:
+        res, err = self.run_leaky("none")
+        scan = res["key_exposure_scan"]
+        self.assertEqual((scan["hits"], scan["exact_key_compared"], res["tainted"]), (0, True, False))
+        self.assertGreater(scan["scanned"], 2)
+        self.assertNotIn("KEY EXPOSURE", err)
+
+    def test_the_exact_key_in_an_agents_stderr_taints_the_result_without_printing_it(self) -> None:
+        res, err = self.run_leaky("exact")
+        self.assertTrue(res["tainted"])
+        self.assertGreaterEqual(res["key_exposure_scan"]["hits"], 1)
+        self.assertIn("Rotate the key", err)
+        for text in (err, json.dumps(res)):
+            self.assertNotIn(FAKE_KEY, text)
+
+    def test_a_key_shaped_string_in_a_stream_taints_the_result_without_printing_it(self) -> None:
+        shaped = "sk" + "-ant-" + "A" * 30
+        res, err = self.run_leaky("shape")
+        self.assertTrue(res["tainted"])
+        self.assertNotIn(shaped, err + json.dumps(res))
+
+    def test_a_key_in_a_commit_of_a_clone_is_found(self) -> None:
+        import subprocess
+        import types as t
+        clone = self.tmp / "clone"
+        subprocess.run(["git", "init", "-q", str(clone)], check=True)
+        (clone / "f.txt").write_text("sk" + "-ant-" + "B" * 30)
+        env = {"GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@i", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@i", "PATH": "/usr/bin:/bin", "HOME": str(self.tmp)}
+        subprocess.run(["git", "-C", str(clone), "add", "."], check=True, env=env)
+        subprocess.run(["git", "-C", str(clone), "commit", "-q", "-m", "x"], check=True, env=env)
+        os.unlink(clone / "f.txt")  # gone from the tree, still in history
+        subprocess.run(["git", "-C", str(clone), "commit", "-qam", "rm"], check=True, env=env)
+        cohort = t.SimpleNamespace(states=[t.SimpleNamespace(stream=b"", clone=str(clone))], run_dir=None, origin=None, git=launcher.shutil.which("git"), git_env=env)
+        scan = rr.scan_key_exposure(cohort, str(self.tmp / "nowhere"), str(self.key))
+        self.assertEqual(scan["hits"], 1)
 
 
 class NoSilentFallbackTest(ApiCase):
