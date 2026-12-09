@@ -501,6 +501,41 @@ class ScanFailClosedTest(ApiCase):
         self.assertGreaterEqual(scan["unreadable"], 1)
         self.assertTrue(rr.scan_tainted(scan))
 
+    def test_an_unavailable_exact_key_comparison_taints(self) -> None:
+        self.assertTrue(rr.scan_tainted({"scanned": 5, "hits": 0, "unreadable": 0, "skipped_large": 0, "exact_key_compared": False}))
+        self.write_key(content=FAKE_KEY + " bad")  # unreadable as a key now: the exact comparison cannot run
+        import types as t
+        scan = rr.scan_key_exposure(t.SimpleNamespace(states=[], run_dir=None, origin=None), str(self.tmp / "out2"), str(self.key))
+        self.assertFalse(scan["exact_key_compared"])
+        self.assertTrue(rr.scan_tainted(scan))
+
+    def test_a_missing_expected_directory_or_repository_and_a_walk_error_are_unreadable(self) -> None:
+        import types as t
+        cohort = t.SimpleNamespace(states=[], run_dir=str(self.tmp / "gone"), origin=str(self.tmp / "gone.git"), git="git", git_env={})
+        scan = rr.scan_key_exposure(cohort, str(self.tmp / "gone2"), str(self.key))
+        self.assertEqual(scan["unreadable"], 3)
+        locked = self.tmp / "locked"
+        (locked / "sub").mkdir(parents=True)
+        os.chmod(locked / "sub", 0)
+        self.addCleanup(os.chmod, locked / "sub", 0o700)
+        scan = rr.scan_key_exposure(t.SimpleNamespace(states=[], run_dir=str(locked), origin=None), str(self.tmp / "gone3"), str(self.key))
+        self.assertGreaterEqual(scan["unreadable"], 2)
+
+    def test_the_balance_is_not_recorded_on_a_tainted_or_verdictless_result(self) -> None:
+        self.run_api([{"event": "cost", "usd": 4.25}])
+        path = self.tmp / "out" / rr.RESULT_NAME
+        good = json.loads(path.read_text())
+        for over in ({"tainted": True, "recordable": False}, {"tainted": False, "recordable": False}, {"tainted": None}):
+            doc = {**good, **over}
+            path.write_text(json.dumps(doc))
+            with self.subTest(over), self.assertRaises(rr.GateError) as raised:
+                rr.record_api_balance(str(path), 7.0)
+            self.assertNotIn(FAKE_KEY, str(raised.exception))
+        del good["recordable"]
+        path.write_text(json.dumps(good))
+        with self.assertRaises(rr.GateError):
+            rr.record_api_balance(str(path), 7.0)
+
     def test_a_clean_run_result_is_recordable(self) -> None:
         res = self.run_api([{"event": "cost", "usd": 4.25}])
         self.assertEqual((res["tainted"], res["recordable"], res["key_exposure_scan"]["skipped_large"]), (False, True, 0))
