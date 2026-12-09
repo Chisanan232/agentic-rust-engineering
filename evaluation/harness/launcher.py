@@ -289,11 +289,13 @@ def read_api_key(path: str) -> str:
         raise LauncherError("the API key file cannot be opened") from None
     try:
         st = os.fstat(fd)
-        if not stat_mod.S_ISREG(st.st_mode) or stat_mod.S_IMODE(st.st_mode) != 0o600 or st.st_uid != os.getuid() or not 0 < st.st_size <= API_KEY_MAX_BYTES:
-            raise LauncherError("the API key file must be a non-empty regular file of mode 0600 owned by the caller")
+        if not stat_mod.S_ISREG(st.st_mode) or stat_mod.S_IMODE(st.st_mode) != 0o600 or st.st_uid != os.getuid() or st.st_nlink != 1 or not 0 < st.st_size <= API_KEY_MAX_BYTES:
+            raise LauncherError("the API key file must be a non-empty regular file of mode 0600 owned by the caller, with a single link")
         data = os.read(fd, API_KEY_MAX_BYTES + 1)
     finally:
         os.close(fd)
+    if len(data) > API_KEY_MAX_BYTES:  # the file grew after the stat: the limit is enforced on what was read, too
+        raise LauncherError("the API key file is too large")
     try:
         key = data.decode("ascii").strip()
     except UnicodeDecodeError:
@@ -1104,10 +1106,14 @@ class Cohort:
         before = {d: col.snapshot_tree(d) for d in cfg.watch_dirs}
         # The one read of the API key, immediately before the gate's before_start spends the one-shot markers: a malformed file is refused while nothing is consumed.
         # It is held in this private attribute only (never serialized) and dropped once both agents are spawned.
-        self._api_key: str | None = read_api_key(cfg.api_key_file) if cfg.api_key_file else None
-        if cfg.before_start is not None:
-            cfg.before_start(self)  # any refusal here happens before an agent exists
-        self.run_agents()
+        self._api_key: str | None = None
+        try:  # whatever refuses or raises between the read and the end of the spawn path, the key never stays on this object
+            self._api_key = read_api_key(cfg.api_key_file) if cfg.api_key_file else None
+            if cfg.before_start is not None:
+                cfg.before_start(self)  # any refusal here happens before an agent exists
+            self.run_agents()
+        finally:
+            self._api_key = None
         for s_ in self.states:
             if "usage_mismatch" in s_.flags:  # kept even if a later result matched: a smaller terminal figure at any point is not recordable
                 self.abort_label = s_.label
