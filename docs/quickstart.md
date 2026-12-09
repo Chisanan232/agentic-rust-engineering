@@ -1,8 +1,9 @@
 # Quickstart
 
-Status: pre-release. No version is tagged or published, and no real-agent run
-has been made, so any claim that ARE improves agent work is `NOT_RUN`. The
-repository is private today; the install commands below take a local clone.
+Status: pre-release. No version is tagged or published, and the only real-agent
+run made was one truncated, unscored cohort, so any claim that ARE improves agent
+work is `NOT_RUN`. The repository is private today; the install commands below
+take a local clone.
 
 Official documentation used, retrieved 2026-12-03:
 Claude Code plugins <https://code.claude.com/docs/en/plugins-reference> and

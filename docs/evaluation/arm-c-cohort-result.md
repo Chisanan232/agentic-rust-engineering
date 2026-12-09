@@ -116,7 +116,9 @@ No USD figure is stated as a result. For orientation only, the following is an o
 bound, and every price in it is an **assumption**: the harness holds no price table and this
 record has not checked the model's published prices. Assume cache writes cost 1.25 times the
 input price, cache reads 0.1 times, and output 5 times, with the input price at USD 5 per
-million tokens, or alternatively at USD 15 per million tokens (with output 5 times). On those
+million tokens, or alternatively at USD 15 per million tokens (with output 5 times). If the
+cache writes were billed at the 1-hour rate of 2 times instead of 1.25 times, the two figures
+would rise to roughly USD 0.5 and USD 1.6, still under USD 5. On those
 assumptions the stream tokens above would come to roughly USD 0.4 and USD 1.2 respectively. That
 puts the spend below the USD 5 target under both assumptions, if the stream counts are right. It is a bound under assumptions, not a measurement; the real spend
 is whatever the provider billed, which the owner can read from the Console.
@@ -124,8 +126,8 @@ is whatever the provider billed, which the owner can read from the Console.
 ## What the agents did
 
 Facts below are from the two event streams, the ledger and the files the harness collected. The
-agents' workspace clones and the cohort's origin repository no longer exist under the run root
-(the directory was empty when this record was written), so the produced code could not be
+agents' workspace clones and the cohort's origin repository were not found under the owner-held
+cohort directory (the run root was empty when this record was written), so the produced code could not be
 re-read from a repository; only five collected files remain.
 
 - Tool calls: 19 for `8bc62935` and 16 for `c91873d5` (35 in all) against 28 model calls with
@@ -164,9 +166,11 @@ Status: **NOT_RUN** for the cohort scorer and for `grade-team`. The mechanical c
 Reasons the scorer could not be run read-only after the fact:
 
 1. `score_cohort.py score` needs a bare clone of the cohort's origin repository at the
-   integrated head. The origin repository and the agents' clones were removed from the run
-   root after the run, and nothing in the repository is allowed to be reconstructed from the five
-   collected files without guessing the rest of the workspace.
+   integrated head. No bare origin repository was found under the owner-held cohort directory
+   (the run root was empty; the only repository found there is a checkout of the launched
+   code). Whether the harness removes the run root by design was not established. The five
+   collected files are not a repository and the rest of the workspace cannot be rebuilt from
+   them without guessing.
 2. Its claims input comes from each agent's final report. Neither agent produced one.
 3. The case's hidden tests and oracle are owner-held. Running them is a separate scoring
    session's job (ADR 0009 section 5), not this record's, and this record does not read the oracle.
@@ -184,7 +188,7 @@ The owner-held directory for this cohort measured 33,216 KiB (about 32.4 MiB) wi
 after the run. By subdirectory: launch scripts, schemas and docs 14,524 KiB; private area 17,856
 KiB, of which 17,736 KiB is one build target directory; plugin 448 KiB; bundle 116 KiB; eval
 home 68 KiB; outputs 196 KiB; secrets 8 KiB; run root 0 KiB (emptied). The agents' own working
-directories and cargo target directories were already removed, so the peak footprint during the
+directories and cargo target directories were not present (the run root was empty), so the peak footprint during the
 run was not captured and the figure above is a floor. For the resource-admission class that
 declared 10 GiB for a build of a crate, the real retained footprint here was about 0.3% of it.
 
@@ -228,7 +232,7 @@ authorized.
   for cell order, enough cohorts for the pre-registered comparison and a stated stopping rule,
   and checks that the arm's distinguishing feature is exercised (here, a `Skill` call) or
   reported as not used.
-- Retention of the cohort's origin repository and agent clones until a separate scoring session
-  has scored the cohort, so `score_cohort.py` can run.
+- Retention of the cohort's origin repository and agent clones (not found after this run) until
+  a separate scoring session has scored the cohort, so `score_cohort.py` can run.
 - A fresh owner decision on budget and on which bundle to use, because the held-out bundle has
   now been seen by agents in one run.
