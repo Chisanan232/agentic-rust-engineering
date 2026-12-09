@@ -11,7 +11,8 @@ What is approved, in code
   creation, cache reads, output, summed over both agents, each call once), a cap of 50,000 with the stop at 42,500 (exactly 85%), a 3,600 s
   wall cap. An authorization file may not loosen any of them; changing them needs a reviewed code change.
   PROPOSAL, NOT IN EFFECT: an optional `limits_profile` of `option_b` (two limits, either stops the run; constants OPTION_B_*) is recognized, but it is
-  refused unless `OWNER_APPROVED_LIMIT_PROFILES` names it. That set is edited only by a reviewed change made after the owner approves the numbers.
+  refused unless `OWNER_APPROVED_LIMIT_PROFILES` names it. That set is edited only by a reviewed change made after the owner approves the numbers. The one exception is the
+  reviewed pair api + option_b in `OWNER_APPROVED_API_PROFILES` (API billing, below): under the subscription login `option_b` is still refused.
 
   API BILLING (amendment): an optional `billing_mode: "api"` runs the same cohort on API credits instead of the subscription login. It is accepted only as the reviewed pair in
   `OWNER_APPROVED_API_PROFILES` (api + option_b), with a USD 5.00 cap and a derived USD 4.25 stop. The key is read from a private file at spawn only and given to the two agents' environment
@@ -112,7 +113,7 @@ OPTION_B_PRIMARY = {"components": ("cache_creation", "input", "output"), "cap": 
 OPTION_B_BACKSTOP = {"components": ("cache_creation", "cache_read", "input", "output"), "cap": 450_000, "stop": 380_000}
 BACKSTOP_KEYS = ("backstop_components", "backstop_cap", "backstop_stop_threshold")
 # Profiles the owner has approved. Option B is NOT in this set, so an authorization naming it is refused until a reviewed change adds it here (and records it
-# in the preregistration record). Merging the proposal therefore cannot change what a real run does.
+# in the preregistration record). Merging the proposal therefore cannot change what a real run does under the subscription login (it is in effect only as the pair api + option_b, `OWNER_APPROVED_API_PROFILES`).
 OWNER_APPROVED_LIMIT_PROFILES: frozenset[str] = frozenset({DEFAULT_LIMITS_PROFILE})
 # Billing modes. The default (no `billing_mode` key) is the owner's SUBSCRIPTION login and is unchanged. `api` runs the same cohort on Anthropic API billing with an
 # existing Console key, held in a private file the launcher reads only at spawn. A (billing mode, limits profile) pair is accepted only when this reviewed set names it;

@@ -1,7 +1,7 @@
 """Tests of the proposed Option B limits profile (two token limits, either stops the run) and of the guarantee that merging it changes nothing.
 
-No real CLI is started and no token is spent: the same stub-backed gate as test_harness_real_run.py. Option B is refused unless the owner-approved
-set names it, so most tests patch that set; `test_option_b_is_refused_while_it_is_not_approved` does not, and is the merge-safety test.
+No real CLI is started and no token is spent: the same stub-backed gate as test_harness_real_run.py. Option B is refused under the subscription login unless the owner-approved
+set names it (it is accepted only as the pair api + option_b, see test_harness_api_billing.py), so most tests patch that set; `test_option_b_is_refused_while_it_is_not_approved` does not, and is the merge-safety test.
 """
 from __future__ import annotations
 
