@@ -1092,8 +1092,13 @@ def scan_key_exposure(cohort, out_dir: str, key_file: str) -> dict:
     for st in getattr(cohort, "states", []):
         visit(bytes(st.stream))
     run_dir = getattr(cohort, "run_dir", None)
-    for root in [d for d in (run_dir, out_dir) if d and os.path.isdir(d)]:
-        for dirpath, dirs, files in os.walk(root, followlinks=False):
+    for root in [d for d in (run_dir, out_dir) if d]:
+        if not os.path.isdir(root):
+            state["unreadable"] += 1  # a directory the scan expected is missing: not covered
+            continue
+        def walk_failed(_exc: OSError) -> None:
+            state["unreadable"] += 1
+        for dirpath, dirs, files in os.walk(root, followlinks=False, onerror=walk_failed):
             dirs[:] = [d for d in dirs if d != ".git" and not d.endswith(".git")]  # object stores are compressed: the history is read through git below
             for name in files:
                 path = os.path.join(dirpath, name)
@@ -1108,7 +1113,10 @@ def scan_key_exposure(cohort, out_dir: str, key_file: str) -> dict:
                 except OSError:
                     state["unreadable"] += 1
     repos = [getattr(cohort, "origin", None), *[s.clone for s in getattr(cohort, "states", [])]]
-    for repo in [r for r in repos if r and os.path.isdir(r)]:
+    for repo in [r for r in repos if r]:
+        if not os.path.isdir(repo):
+            state["unreadable"] += 1  # an expected repository is missing: its history was not covered
+            continue
         try:
             out = subprocess.run([cohort.git, *launcher.GIT_SAFE, "-C", repo, "log", "--all", "-p", "--no-ext-diff", "--no-textconv", "--format=%H%n%an%n%ae%n%B"],
                                  env=cohort.git_env, capture_output=True, stdin=subprocess.DEVNULL, timeout=120, check=False)
@@ -1124,7 +1132,7 @@ def scan_key_exposure(cohort, out_dir: str, key_file: str) -> dict:
 
 def scan_tainted(scan: dict | None) -> bool:
     """Fail closed: a hit, a failed scan, an unreadable or skipped-large item, or a failed git history read all taint the result. Unknown is never clean."""
-    return scan is None or scan["hits"] > 0 or scan["unreadable"] > 0 or scan["skipped_large"] > 0
+    return scan is None or scan["hits"] > 0 or scan["unreadable"] > 0 or scan["skipped_large"] > 0 or scan["exact_key_compared"] is not True
 
 
 def _api_billing_fields(cohort, ctx: dict) -> dict:
@@ -1486,6 +1494,8 @@ def record_api_balance(result_path: str, after: float) -> None:
         raise GateError("the credit balance after the run is a number of US dollars")
 
     def mutate(doc: dict) -> None:
+        if doc.get("recordable") is not True or doc.get("tainted") is not False:  # a tainted result, or one with no scan verdict, is never completed
+            raise GateError("this result is tainted or has no clean key exposure verdict: the balance is not recorded; rotate the key and see the owner")
         balance = doc["api_credit_balance"]
         if balance.get("after_usd") is not None:
             raise GateError("after_usd is already recorded and is never overwritten")
