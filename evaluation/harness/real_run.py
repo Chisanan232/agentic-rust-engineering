@@ -605,8 +605,8 @@ def check_api_key_file(path: str, others: list[str]) -> None:
         st = os.lstat(path)
     except OSError:
         raise GateError("NOT_RUN: the API key file cannot be read") from None
-    if not stat_mod.S_ISREG(st.st_mode) or stat_mod.S_IMODE(st.st_mode) != 0o600 or st.st_uid != os.getuid():
-        raise GateError("NOT_RUN: the API key file must be a regular file with mode 0600 owned by the caller (never a link)")
+    if not stat_mod.S_ISREG(st.st_mode) or stat_mod.S_IMODE(st.st_mode) != 0o600 or st.st_uid != os.getuid() or st.st_nlink != 1:
+        raise GateError("NOT_RUN: the API key file must be a regular file with mode 0600 owned by the caller (never a link, a single hard link)")
     if not 0 < st.st_size <= launcher.API_KEY_MAX_BYTES:
         raise GateError("NOT_RUN: the API key file must be non-empty and small")
     mine = _norm(path)
@@ -1070,6 +1070,52 @@ API_RESULT_LIMITATIONS = [
 ]
 
 
+KEY_SHAPE_RE = re.compile(rb"sk-ant-[A-Za-z0-9_-]{20,}")
+MAX_SCAN_ITEM_BYTES = 64 * 1024 * 1024
+
+
+def scan_key_exposure(cohort, out_dir: str, key_file: str) -> dict:
+    """After an API-billing run: did anything the run produced capture a key? Looks, in memory, for the shape of a Console key and for the exact key bytes (read again
+    from the key file for this comparison only) in each agent's stream, every file of the run directory and the output directory (stderr logs, clones, ledger,
+    transcript) and the full history of the origin and of each clone (pushed and local commits). Only counts are returned; no matched text, and no path, is ever kept or printed."""
+    try:
+        exact: bytes | None = launcher.read_api_key(key_file).encode("ascii")
+    except (launcher.LauncherError, OSError):
+        exact = None
+    state = {"scanned": 0, "hits": 0, "unreadable": 0}
+
+    def visit(data: bytes) -> None:
+        state["scanned"] += 1
+        if KEY_SHAPE_RE.search(data) or (exact is not None and exact in data):
+            state["hits"] += 1
+
+    for st in getattr(cohort, "states", []):
+        visit(bytes(st.stream))
+    run_dir = getattr(cohort, "run_dir", None)
+    for root in [d for d in (run_dir, out_dir) if d and os.path.isdir(d)]:
+        for dirpath, dirs, files in os.walk(root, followlinks=False):
+            dirs[:] = [d for d in dirs if d != ".git" and not d.endswith(".git")]  # object stores are compressed: the history is read through git below
+            for name in files:
+                path = os.path.join(dirpath, name)
+                try:
+                    st_ = os.lstat(path)
+                    if stat_mod.S_ISREG(st_.st_mode) and st_.st_size <= MAX_SCAN_ITEM_BYTES and name != RESULT_NAME:
+                        visit(Path(path).read_bytes())
+                except OSError:
+                    state["unreadable"] += 1
+    repos = [getattr(cohort, "origin", None), *[s.clone for s in getattr(cohort, "states", [])]]
+    for repo in [r for r in repos if r and os.path.isdir(r)]:
+        try:
+            out = subprocess.run([cohort.git, *launcher.GIT_SAFE, "-C", repo, "log", "--all", "-p", "--no-ext-diff", "--no-textconv", "--format=%H%n%an%n%ae%n%B"],
+                                 env=cohort.git_env, capture_output=True, stdin=subprocess.DEVNULL, timeout=120, check=False)
+            if out.returncode != 0:
+                state["unreadable"] += 1
+            visit(out.stdout[:MAX_SCAN_ITEM_BYTES])
+        except (OSError, subprocess.SubprocessError):
+            state["unreadable"] += 1
+    return {"scanned": state["scanned"], "hits": state["hits"], "unreadable": state["unreadable"], "exact_key_compared": exact is not None}
+
+
 def _api_billing_fields(cohort, ctx: dict) -> dict:
     """Result keys of an API-billing run (top level): the reported cost per agent and in total, the stop, the cap, the overshoot, and the operator-supplied balances."""
     nm = lambda v: v if v is not None else dict(col.NOT_MEASURED)  # noqa: E731
@@ -1085,7 +1131,8 @@ def _api_billing_fields(cohort, ctx: dict) -> dict:
             "api_cost_cap_exceeded": None if total is None else total > API_SPEND_CAP_USD,
             "api_cost_per_agent": [{"agent_label": s.label, "cost_usd": nm(s.cost_usd)} for s in states],
             "api_credit_balance": {"before_usd": ctx["api_balance_before"], "after_usd": None, "source": "operator-supplied", "captured_by_harness": False},
-            "console_spend_limit_attested": True}
+            "console_spend_limit_attested": True, "key_exposure_scan": ctx.get("key_exposure_scan"),
+            "tainted": None if ctx.get("key_exposure_scan") is None else ctx["key_exposure_scan"]["hits"] > 0}
 
 
 def _component_totals(calls: list[dict]) -> dict:
@@ -1311,7 +1358,18 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
         if not ctx["consumed"]:
             return  # a launch that did not consume the markers never writes a result: it must not be able to overwrite another launch's
         ctx["started_at"] = getattr(cohort, "started_at", None)
-        data = col.encode(build_result(cohort, ctx, result, exc))
+        if billing == API:
+            try:
+                ctx["key_exposure_scan"] = scan_key_exposure(cohort, out_dir, doc["api_key_file"])
+            except Exception:  # noqa: BLE001 - a failed scan is recorded as not done (tainted null), never as clean
+                ctx["key_exposure_scan"] = None
+            scan = ctx["key_exposure_scan"]
+            if scan is not None and scan["hits"]:
+                sys.stderr.write("real_run: KEY EXPOSURE: the API key, or something shaped like one, was found in %d place(s) the run produced; the result is tainted. Rotate the key now.\n" % scan["hits"])
+                sys.stderr.flush()
+            elif scan is None:
+                sys.stderr.write("real_run: the key exposure scan could not run; treat the result as not shown to be clean.\n")
+                sys.stderr.flush()(build_result(cohort, ctx, result, exc))
         try:
             launcher.write_atomic(Path(out_dir) / RESULT_NAME, data)
         except OSError:
