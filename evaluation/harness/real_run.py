@@ -1369,7 +1369,8 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
                 sys.stderr.flush()
             elif scan is None:
                 sys.stderr.write("real_run: the key exposure scan could not run; treat the result as not shown to be clean.\n")
-                sys.stderr.flush()(build_result(cohort, ctx, result, exc))
+                sys.stderr.flush()
+        data = col.encode(build_result(cohort, ctx, result, exc))
         try:
             launcher.write_atomic(Path(out_dir) / RESULT_NAME, data)
         except OSError:
