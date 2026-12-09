@@ -8,6 +8,7 @@ Normalized events (dicts with a `kind`):
   init            {"config": {"model_id", "tools", "skills", "mcp_servers", "instruction_files"}} as the agent reported it
   usage           {"id", "components": {"input", "cache_creation", "cache_read", "output"}} each an int or None (unmeasured);
                   a repeated `id` replaces the earlier values, so a message is counted once
+  cost            {"usd"} the terminal result's own cost figure in US dollars (Claude Code only; None when the figure is not a number)
   tool_call       one tool invocation
   pushed          hint that the agent pushed; the launcher reads the real commit from the origin, never from the agent
   evidence_use    {"evidence_agent_label", "evidence_commit"}
@@ -377,6 +378,9 @@ class ClaudeCodeAgent(Adapter):
             return out
         if kind == "result":
             extra = self._result_remainder(doc.get("usage"))
+            if "total_cost_usd" in doc:  # observed on a real result event (docs/evaluation/harness.md); absent on older shapes. Validity is judged by the launcher, which treats a bad figure as unknown
+                cost = doc["total_cost_usd"]
+                extra.append({"kind": "cost", "usd": cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else None})
             if str(doc.get("is_error")).lower() == "true":
                 text = " ".join(str(doc.get(k, "")) for k in ("subtype", "error", "result"))  # classified, never stored
                 if is_rate_limit_text(text):
