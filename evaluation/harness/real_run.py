@@ -1082,7 +1082,7 @@ def scan_key_exposure(cohort, out_dir: str, key_file: str) -> dict:
         exact: bytes | None = launcher.read_api_key(key_file).encode("ascii")
     except (launcher.LauncherError, OSError):
         exact = None
-    state = {"scanned": 0, "hits": 0, "unreadable": 0}
+    state = {"scanned": 0, "hits": 0, "unreadable": 0, "skipped_large": 0}
 
     def visit(data: bytes) -> None:
         state["scanned"] += 1
@@ -1099,8 +1099,12 @@ def scan_key_exposure(cohort, out_dir: str, key_file: str) -> dict:
                 path = os.path.join(dirpath, name)
                 try:
                     st_ = os.lstat(path)
-                    if stat_mod.S_ISREG(st_.st_mode) and st_.st_size <= MAX_SCAN_ITEM_BYTES and name != RESULT_NAME:
-                        visit(Path(path).read_bytes())
+                    if name == RESULT_NAME or not stat_mod.S_ISREG(st_.st_mode):
+                        continue
+                    if st_.st_size > MAX_SCAN_ITEM_BYTES:
+                        state["skipped_large"] += 1  # not scanned: counted, and unknown is treated as tainted
+                        continue
+                    visit(Path(path).read_bytes())
                 except OSError:
                     state["unreadable"] += 1
     repos = [getattr(cohort, "origin", None), *[s.clone for s in getattr(cohort, "states", [])]]
@@ -1110,10 +1114,17 @@ def scan_key_exposure(cohort, out_dir: str, key_file: str) -> dict:
                                  env=cohort.git_env, capture_output=True, stdin=subprocess.DEVNULL, timeout=120, check=False)
             if out.returncode != 0:
                 state["unreadable"] += 1
+            if len(out.stdout) > MAX_SCAN_ITEM_BYTES:
+                state["skipped_large"] += 1  # the tail of the history was not scanned
             visit(out.stdout[:MAX_SCAN_ITEM_BYTES])
         except (OSError, subprocess.SubprocessError):
             state["unreadable"] += 1
-    return {"scanned": state["scanned"], "hits": state["hits"], "unreadable": state["unreadable"], "exact_key_compared": exact is not None}
+    return {"scanned": state["scanned"], "hits": state["hits"], "unreadable": state["unreadable"], "skipped_large": state["skipped_large"], "exact_key_compared": exact is not None}
+
+
+def scan_tainted(scan: dict | None) -> bool:
+    """Fail closed: a hit, a failed scan, an unreadable or skipped-large item, or a failed git history read all taint the result. Unknown is never clean."""
+    return scan is None or scan["hits"] > 0 or scan["unreadable"] > 0 or scan["skipped_large"] > 0
 
 
 def _api_billing_fields(cohort, ctx: dict) -> dict:
@@ -1132,7 +1143,7 @@ def _api_billing_fields(cohort, ctx: dict) -> dict:
             "api_cost_per_agent": [{"agent_label": s.label, "cost_usd": nm(s.cost_usd)} for s in states],
             "api_credit_balance": {"before_usd": ctx["api_balance_before"], "after_usd": None, "source": "operator-supplied", "captured_by_harness": False},
             "console_spend_limit_attested": True, "key_exposure_scan": ctx.get("key_exposure_scan"),
-            "tainted": None if ctx.get("key_exposure_scan") is None else ctx["key_exposure_scan"]["hits"] > 0}
+            "tainted": scan_tainted(ctx.get("key_exposure_scan")), "recordable": not scan_tainted(ctx.get("key_exposure_scan"))}
 
 
 def _component_totals(calls: list[dict]) -> dict:
@@ -1361,14 +1372,14 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
         if billing == API:
             try:
                 ctx["key_exposure_scan"] = scan_key_exposure(cohort, out_dir, doc["api_key_file"])
-            except Exception:  # noqa: BLE001 - a failed scan is recorded as not done (tainted null), never as clean
+            except Exception:  # noqa: BLE001 - a failed scan is recorded as not done and the result is tainted and not recordable, never clean
                 ctx["key_exposure_scan"] = None
             scan = ctx["key_exposure_scan"]
             if scan is not None and scan["hits"]:
                 sys.stderr.write("real_run: KEY EXPOSURE: the API key, or something shaped like one, was found in %d place(s) the run produced; the result is tainted. Rotate the key now.\n" % scan["hits"])
                 sys.stderr.flush()
-            elif scan is None:
-                sys.stderr.write("real_run: the key exposure scan could not run; treat the result as not shown to be clean.\n")
+            elif scan_tainted(scan):
+                sys.stderr.write("real_run: the key exposure scan could not run or could not cover everything; the result is tainted and not recordable. Rotate the key.\n")
                 sys.stderr.flush()
         data = col.encode(build_result(cohort, ctx, result, exc))
         try:
