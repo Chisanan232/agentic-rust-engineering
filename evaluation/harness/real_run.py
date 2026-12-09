@@ -1453,7 +1453,8 @@ def main(argv: list[str]) -> int:
         sp.add_argument("--config", required=True, help="JSON with workspace_dir, run_root, eval_home, bundle_dir and watch_dirs")
         sp.add_argument("--canary-file", required=True, help="a 0600 file holding the canary (a path, never the value)")
         sp.add_argument("--out-dir", required=True, help="must not exist yet; the gate creates it")
-        sp.add_argument("--usage-before", type=float, default=None, help="weekly usage percentage before the run, typed by the operator (subscription login only; required there, refused in API mode)")
+        sp.add_argument("--usage-before", type=float, default=None, help="weekly usage percentage before the run, typed by the operator (subscription login: required)")
+        sp.add_argument("--api-billing", action="store_true", help="API billing mode: given instead of --usage-before; the authorization must name billing_mode api (a mismatch is refused)")
     rec = sub.add_parser("record-usage", help="write the operator's weekly usage percentage after the run into the result (write-once)")
     rec.add_argument("--result", required=True)
     rec.add_argument("--after", type=float, required=True)
@@ -1472,6 +1473,8 @@ def main(argv: list[str]) -> int:
     th = sub.add_parser("tree-hash", help="print the scorer's tree hash of a directory (for bundle_sha256 and workspace_tree_sha256)")
     th.add_argument("--dir", required=True)
     args = ap.parse_args(argv)
+    if args.cmd in ("run", "preflight") and args.api_billing == (args.usage_before is not None):
+        ap.error("exactly one of --usage-before (subscription login) and --api-billing (API billing mode) is required")  # exit status 2, as for any missing required argument
     try:
         if args.cmd == "record-usage":
             record_usage(args.result, None, args.after)

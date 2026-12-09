@@ -227,6 +227,15 @@ class FieldValidationTest(ApiCase):
             with self.subTest(repr(bad)), self.assertRaises(rr.GateError):
                 rr.validate_authorization(self.api_doc(api_key_file=bad))
 
+    def test_the_command_line_takes_exactly_one_of_usage_before_and_api_billing(self) -> None:
+        import contextlib
+        import io
+        common = ["--authorization", "a", "--authorization-sha256", "b", "--config", "c", "--canary-file", "d", "--out-dir", "e"]
+        for extra in ([], ["--usage-before", "1", "--api-billing"]):
+            with self.subTest(extra), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+                rr.main(["run", *common, *extra])
+            self.assertEqual(raised.exception.code, 2)
+
     def test_the_weekly_percentage_does_not_apply_to_api_billing(self) -> None:
         self.assertRefusedBeforeStart(auth=self.write_auth(self.api_doc()), usage_before=10.0)
 
