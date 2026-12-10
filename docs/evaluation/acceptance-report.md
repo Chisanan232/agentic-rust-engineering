@@ -82,8 +82,14 @@ remains needs an owner or a real run:
    4 to 6 cannot exceed NOT_RUN.
 5. The choice of history remediation ([history-audit.md](../history-audit.md) and
    [publication-audit.md](../publication-audit.md): findings recorded, nothing remediated).
+   A reproducible export script and procedure for the fresh-repository option exist
+   ([publication-tree.md](../publication-tree.md)); no repository has been created from them.
 6. Owner decisions recorded as open by the publication audit: the copyright holder and licence-header policy, a security reporting channel (SECURITY.md says none is guaranteed while the
-   repository is private) and the allowed merge-method settings of the repository.
+   repository is private) and the allowed merge-method settings of the repository. SECURITY.md now names GitHub private
+   vulnerability reporting, which still has to be enabled in the repository that is published; the
+   copyright holder is still undecided, with candidate wordings in
+   [publication-tree.md](../publication-tree.md) and a licence review in
+   [license-compliance.md](../license-compliance.md).
 7. A dated `0.1.0` changelog entry, ADR 0002 confirmed and ADR 0009 accepted, which
    `release_readiness.py` reads as gates.
 8. The owner's separate release approval, which covers any tag, release, publication or

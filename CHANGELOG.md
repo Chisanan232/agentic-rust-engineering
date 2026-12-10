@@ -13,6 +13,10 @@ ARE improves agent work is NOT_RUN or NOT_VERIFIED and unsupported.
 
 ### Added
 
+- Publication preparation: `scripts/build_publication_tree.py` (read-only export of a
+  commit into a new directory with a manifest), `docs/publication-tree.md` and
+  `docs/license-compliance.md`; `SECURITY.md` names GitHub private vulnerability reporting.
+  No repository, tag or release was created.
 - Result record of the single Arm C cohort
   (`docs/evaluation/arm-c-cohort-result.md`), with the pre-registration record and
   the acceptance report updated; no comparative claim.
