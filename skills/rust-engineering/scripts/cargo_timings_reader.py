@@ -35,7 +35,7 @@ State (a fact reader: it never prints PASS):
                 use
   NOT_RUN       --tool-missing (input may be absent or empty)
   ERROR         empty input, non-zero --exit, input over --max-input-bytes (JSON
-                cannot be read in part), invalid or truncated JSON, a JSON value
+                cannot be read in part), invalid or truncated JSON, an object with a repeated key, a JSON value
                 that is not a unit graph
 `durations` is always present and always `{"available": false, "state":
 "NOT_VERIFIED"}`: PARSED never speaks for timing.
@@ -54,8 +54,8 @@ A unit missing a field this reader needs is counted as unusable, not guessed.
 Bounds: lists show at most --max-items entries (default 20), every text value at
 most --max-text characters (default 2000), the whole report at most
 --max-output-bytes (default 65536); when it does not fit, caps are scaled down and
-`truncation` says so. Distinct mode, kind and profile names are capped at 20 each
-(the rest count under "(other)"). Input over --max-input-bytes (default 33554432)
+`truncation` says so. Distinct mode, kind, profile and platform names are capped at 20 each
+(the rest count under "(other)"); each name is redacted, then cut to 64 characters, for display. Input over --max-input-bytes (default 33554432)
 is ERROR. Redaction uses the redactor of cargo_diagnostics.py before any cut.
 
 Evidence: unit tests on synthetic input shaped from the documentation only; no
@@ -111,6 +111,18 @@ def cut(value, limit: int) -> str:
     return f"{text[:limit]}...[truncated {len(text) - limit} chars]"
 
 
+class DuplicateKey(ValueError):
+    pass
+
+
+def reject_duplicate_keys(pairs: list) -> dict:
+    """A JSON object with a repeated key reads differently in different parsers."""
+    keys = [k for k, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise DuplicateKey("duplicate key")
+    return dict(pairs)
+
+
 def is_int(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
@@ -144,7 +156,10 @@ class Graph:
             self.kind = "html"
             return
         try:
-            doc = json.loads(data.decode("utf-8"))
+            doc = json.loads(data.decode("utf-8"), object_pairs_hook=reject_duplicate_keys)
+        except DuplicateKey:
+            self.error = "JSON repeats an object key; parsers disagree on which value wins, so nothing was read"
+            return
         except (UnicodeDecodeError, ValueError, RecursionError):
             self.error = "input is not valid JSON (truncated, or neither a unit graph nor an HTML report)"
             return
@@ -188,12 +203,12 @@ class Graph:
             and isinstance(deps, list)
         ):
             return False
-        bump(self.by_mode, unit["mode"][:NAME_CHARS])
-        bump(self.by_target_kind, "+".join(kinds)[:NAME_CHARS] or "(none)")
+        bump(self.by_mode, unit["mode"])
+        bump(self.by_target_kind, "+".join(kinds) or "(none)")
         pname = profile.get("name") if isinstance(profile, dict) else None
-        bump(self.by_profile, pname[:NAME_CHARS] if isinstance(pname, str) else "(missing)")
+        bump(self.by_profile, pname if isinstance(pname, str) else "(missing)")
         platform = unit.get("platform")
-        bump(self.by_platform, platform[:NAME_CHARS] if isinstance(platform, str) else "host")
+        bump(self.by_platform, platform if isinstance(platform, str) else "host")
         self.std_units += unit.get("is_std") is True
         self.feature_units += bool(features)
         for dep in deps:

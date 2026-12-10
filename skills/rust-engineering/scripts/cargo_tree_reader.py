@@ -112,6 +112,18 @@ PATH_SOURCE = re.compile(r"\((?:/|[A-Za-z]:[\\/]|\\\\)")
 KINDS = {"": "normal", "build-": "build", "dev-": "dev"}
 
 
+def iter_lines(data: bytes):
+    """Yield what data.split(b"\\n") would, one piece at a time (no list of every line)."""
+    pos = 0
+    while True:
+        end = data.find(b"\n", pos)
+        if end < 0:
+            yield data[pos:]
+            return
+        yield data[pos:end]
+        pos = end + 1
+
+
 class Tree:
     def __init__(self, data: bytes, max_input: int, prefix: str) -> None:
         self.prefix = prefix
@@ -144,8 +156,8 @@ class Tree:
         self.tool_errors = 0
         self.tool_warnings = 0
         self._stack: list[tuple[int, str]] = []
-        for number, raw in enumerate(data.decode("utf-8", "replace").split("\n"), start=1):
-            line = raw.rstrip("\r")
+        for number, raw in enumerate(iter_lines(data), start=1):
+            line = raw.decode("utf-8", "replace").rstrip("\r")
             if line.strip():
                 self.lines += 1
                 self._line(number, line)
