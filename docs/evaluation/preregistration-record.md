@@ -39,6 +39,20 @@ cost status, scoring status and limitations, is in
 does not authorize a second cohort, and the Codex probe, the pilot and the 18 valid runs remain
 `NOT_RUN`.
 
+## Follow-up cohort (appended 2026-12-10, recorded before execution)
+
+The owner authorized exactly one additional Claude Code Arm C cohort, API billing, after the first cohort was inconclusive. The first cohort's record above is unchanged and its interpretation stands: its inclusive count (cache reads included, 90.8% of the count) reached its 380,000 stop at 37.6 s, both agents were ended before any result event, and cost and task completion were not measured. The inclusive definition with cache reads made the backstop reachable almost at once; that, not the primary limit, is why the revision is made. This section records the revised limits before the follow-up runs.
+
+| Row | Owner | Status | Value | Evidence |
+|---|---|---|---|---|
+| Follow-up limits profile `option_c` | owner | RECORDED (before execution) | Primary 100,000 with stop 85,000 over fresh input + cache creation + output (cache reads excluded, as before); inclusive backstop 2,000,000 with stop 1,800,000 over all four components; USD target 5.00 with best-effort stop 4.25; wall clock 3,600 s; two agents; first of the four stops ends the run. Accepted only as the pair `api` + `option_c` with `followup_of` naming the consumed first-cohort authorization | [harness.md](harness.md), [ADR 0009](../adr/0009-preregistration-of-the-comparative-experiment.md) amendment 3 |
+| Console-attestation waiver | owner | RECORDED, preserved | Still waived and still reported as not verified, never as attested | [harness.md](harness.md) |
+| Cost accounting labels | agent | RECORDED | `measured` (terminal result `total_cost_usd`), `estimate` (stream usage times the owner price table, with source and date) or `not_computed`; an estimate is never presented as measured | [harness.md](harness.md) |
+| Price table for the pinned model (claude-opus-5-5, USD per million tokens) | agent proposal, pending owner confirmation in the digest-bound authorization | PROPOSED | Input 4.00; output 20.00; cache reads 0.20; cache creation 8.00 (the 1-hour-TTL rate, deliberately the higher of 5.00 for 5 minutes and 8.00, so the estimate does not understate). Source: the Anthropic pricing page, https://platform.claude.com/docs/en/about-claude/pricing (Claude Opus 5.5 row: base input 4, 5-minute cache writes 5, 1-hour cache writes 8, cache hits 0.20, output 20, all per million tokens), fetched 2026-12-10. The authorization carries the table, so its digest binds whatever the owner confirms | [harness.md](harness.md) |
+| Not authorized | owner | RECORDED | A third cohort, a calibration run, a Codex run, a subscription fallback | |
+
+A single Arm C result does not establish comparative superiority. This follow-up, like the first cohort, is one Arm C observation and supports no comparative claim.
+
 ## Arm C, host and launch status
 
 Status of the items below: `RECORDED` where the owner's decision is stated, `PENDING` where a value or action is still missing, `NOT_RUN` where a check has not been performed. Nothing here widens the owner's approval, which is one Claude Code cohort and nothing else (see the token-definition row).

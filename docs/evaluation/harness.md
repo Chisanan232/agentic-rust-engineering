@@ -183,6 +183,31 @@ Unobserved and therefore unverified (the first item is now observed with a dummy
 Weekly usage (subscription login only): `--usage-before` is required at launch; the after value is added with `record-usage --result <file> --after <percent>` (there is no `--before` option: the before value is set at launch).
 Both are typed by the operator and write-once under a lock (a recorded value is never replaced), with a limitations note (rounding by the provider, account-wide scope, no per-agent attribution). The harness never captures them.
 
+### Follow-up cohort limits (`option_c`) and cost labels (one reviewed, authorized cohort)
+
+The first Arm C cohort was stopped by its inclusive backstop after 37.6 s, because cache reads were 90.8% of that count, and its agents were ended before any result event, so its cost was not measured (see [arm-c-cohort-result.md](arm-c-cohort-result.md), which is unchanged). The owner authorized exactly one more Arm C cohort on API billing. Nothing else about the harness is redesigned.
+
+`option_c` (constants in `real_run.py`, accepted only as the reviewed pair `api` + `option_c`; the subscription login and every other pair are refused before any marker):
+
+| Limit | Counts | Cap | Stop |
+|---|---|---|---|
+| Primary | fresh input + cache creation + output (cache reads excluded, as in `option_b`) | 100,000 | 85,000 |
+| Inclusive backstop | all four components, cache reads included | 2,000,000 | 1,800,000 |
+| USD (best effort) | see "Cost labels" | 5.00 | 4.25 |
+| Wall clock | | 3,600 s | |
+
+The run stops on the first of the primary stop, the inclusive stop, the USD stop and the wall clock. 1,800,000 is 90% of its cap, so the launcher's per-limit allowance (`backstop_max_stop_percent`, default 85, accepted range 85 to 90) is raised to 90 for this profile only; the primary keeps its 85% rule. Two agents, no subscription fallback, no calibration, no Codex run, no third cohort. The earlier Console-attestation waiver is preserved and enforced: `option_c` is accepted only with `api_spend_control: "owner_waiver"` (an attested `option_c` is refused), and the result records `console_spend_limit_verified` false and the waiver notice, never an attestation.
+
+One follow-up, fail closed. The one-shot markers are digest-bound: `authorization-<sha256>.used` per authorization plus one global marker. The consumed first cohort holds `single-cohort.used`, which is never read as permission, deleted or altered. `option_c` requires a `followup_of` field (the SHA-256 of the consumed first-cohort authorization) and the gate then checks, before creating anything, that `authorization-<followup_of>.used` exists and records that same digest and that `single-cohort.used` exists and records that same digest. The follow-up creates its own pair: `authorization-<its sha256>.used` and `single-cohort-followup.used`. A second follow-up, a re-run of the same authorization, an `option_c` without a consumed first cohort and an `option_c` whose numbers differ in any way are all refused. `followup_of` exists only in `option_c`; the closed key set refuses it elsewhere. The result records `followup_of`.
+
+Cost labels. Every cost figure in `cost_accounting` carries a basis.
+
+- `measured`: the agent's own terminal result event, `total_cost_usd`. This is the only measured cost. The existing `api_cost_usd` fields are measured only and are never filled from an estimate.
+- `estimate`: an agent ended before a result event gets stream usage tokens (input, cache creation, cache reads, output, each call once) times an owner-supplied price table. The table is the optional `price_table` field of the digest-bound authorization (`model`, `usd_per_mtok` with exactly the four components, `source`, `retrieved_on`); its model must be the pinned model. With no table the estimate is `not_computed` and nothing is guessed. One cache-creation rate is applied to all cache writes (the stream's TTL split is not read), so an owner who wants the estimate not to understate supplies the higher rate.
+- `not_computed`: no result event and no table, or an unmeasured usage component.
+
+The best-effort USD stop acts on the best available total (measured where a result exists, otherwise estimated) as each usage event is read, and keeps the fail-closed rule for a result event with no valid cost. `cost_accounting` also records the totals at the stop decision and, separately, what accrued between the stop decision and the agents actually ending: `in_flight_tokens_after_stop_decision` under each limit, and `in_flight_after_stop_decision.estimated_usd` (always an estimate). `combined_basis` is `measured` only when every figure is measured, `estimate` or `mixed` otherwise, and `not_computed` when nothing could be computed. The USD figures remain a best-effort software control: the Console limit is not verified (waived), the estimate uses partial stream usage, and the provider's bill can differ in either direction. A single Arm C result does not establish comparative superiority.
+
 ### Observed offline 2026-12-04, no login (what the pinned binary does with no credentials)
 
 Method: the installed binary (`2.1.328 (Claude Code)`) was started only under `env -i PATH=/usr/bin:/bin HOME=<fresh scratch directory under $TMPDIR> LANG=C`, with no login and no credential
