@@ -134,6 +134,10 @@ class Redactor:
         self.count += n
         return value
 
+    def cut(self, value, limit: int) -> str:
+        """Redact the whole value first, then cut: a secret astride the cap cannot leak a prefix."""
+        return cut(self.text(value if isinstance(value, str) else str(value)), limit)
+
     def walk(self, obj):
         if isinstance(obj, str):
             return self.text(obj)
@@ -142,6 +146,16 @@ class Redactor:
         if isinstance(obj, dict):
             return {self.text(str(k)): self.walk(v) for k, v in obj.items()}
         return obj
+
+
+KEY_CHARS = 64
+
+
+def bump(counter: dict, key: str, limit: int = 20) -> None:
+    """Count key; past `limit` distinct keys, new ones share the "(other)" bucket."""
+    if key not in counter and len(counter) >= limit:
+        key = "(other)"
+    counter[key] = counter.get(key, 0) + 1
 
 
 def cut(value, limit: int) -> str:
@@ -242,30 +256,34 @@ def classify(s: Stream, exit_code: int | None, interrupted: str | None) -> tuple
     return "PASS", "exit 0, build-finished success, no error diagnostics, stream fully parsed"
 
 
-def span_view(span: dict, cap: int) -> dict:
+def span_view(span: dict, red: Redactor, cap: int) -> dict:
     return {
-        "file": cut(span.get("file_name", ""), cap),
-        "line": span.get("line_start"),
-        "column": span.get("column_start"),
-        "end_line": span.get("line_end"),
-        "end_column": span.get("column_end"),
-        "label": cut(span.get("label") or "", cap),
+        "file": red.cut(span.get("file_name", ""), cap),
+        "line": num(span.get("line_start")),
+        "column": num(span.get("column_start")),
+        "end_line": num(span.get("line_end")),
+        "end_column": num(span.get("column_end")),
+        "label": red.cut(span.get("label") or "", cap),
     }
 
 
-def diagnostic_view(d: dict, caps: dict) -> dict:
+def num(value) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def diagnostic_view(d: dict, red: Redactor, caps: dict) -> dict:
     m = d["message"]
     spans = [x for x in m.get("spans") or [] if isinstance(x, dict)]
     primary = [x for x in spans if x.get("is_primary")]
     shown = primary[: caps["items"]]
     return {
         "id": d["id"],
-        "level": m.get("level"),
-        "code": code_of(m),
-        "message": cut(m.get("message", ""), caps["text"]),
-        "primary_spans": [span_view(x, caps["text"]) for x in shown],
+        "level": red.cut(m.get("level"), KEY_CHARS),
+        "code": red.cut(code_of(m), KEY_CHARS),
+        "message": red.cut(m.get("message", ""), caps["text"]),
+        "primary_spans": [span_view(x, red, caps["text"]) for x in shown],
         "primary_spans_omitted": len(primary) - len(shown),
-        "rendered": cut(m.get("rendered") or "", caps["text"]),
+        "rendered": red.cut(m.get("rendered") or "", caps["text"]),
     }
 
 
@@ -275,7 +293,7 @@ def code_of(message: dict) -> str:
     return value if isinstance(value, str) and value else NO_CODE
 
 
-def build_report(s: Stream, args, caps: dict, state: str, reason: str) -> dict:
+def build_report(s: Stream, args, caps: dict, state: str, reason: str, red: Redactor) -> dict:
     levels = {"error", "warning"}
     report: dict = {
         "format": FORMAT,
@@ -303,11 +321,10 @@ def build_report(s: Stream, args, caps: dict, state: str, reason: str) -> dict:
         groups: dict[str, dict] = {}
         for d in s.diagnostics:
             m = d["message"]
-            g = groups.setdefault(code_of(m), {"code": code_of(m), "levels": {}, "count": 0, "first": None, "ids": []})
+            g = groups.setdefault(code_of(m), {"code": red.cut(code_of(m), KEY_CHARS), "levels": {}, "count": 0, "first": None, "ids": []})
             g["count"] += 1
-            lvl = str(m.get("level"))
-            g["levels"][lvl] = g["levels"].get(lvl, 0) + 1
-            g["first"] = g["first"] if g["first"] is not None else cut(m.get("message", ""), caps["text"])
+            bump(g["levels"], red.cut(m.get("level"), KEY_CHARS))
+            g["first"] = g["first"] if g["first"] is not None else red.cut(m.get("message", ""), caps["text"])
             g["ids"].append(d["id"])
         ordered = sorted(groups.values(), key=lambda g: (-g["count"], g["code"]))
         shown = ordered[: caps["items"]]
@@ -323,7 +340,7 @@ def build_report(s: Stream, args, caps: dict, state: str, reason: str) -> dict:
         shown = picked[: caps["items"]]
         report["L2"] = {
             "selected": len(picked),
-            "diagnostics": [diagnostic_view(d, caps) for d in shown],
+            "diagnostics": [diagnostic_view(d, red, caps) for d in shown],
             "omitted": len(picked) - len(shown),
         }
     if args.level >= 3:
@@ -331,8 +348,9 @@ def build_report(s: Stream, args, caps: dict, state: str, reason: str) -> dict:
         raw = {}
         for ident in args.id[: caps["items"]]:
             d = by_id.get(ident)
-            raw[ident] = None if d is None else cut(json.dumps(d["raw"], sort_keys=True), caps["raw"])
-        report["L3"] = {"raw": raw, "unknown_ids": [i for i in args.id if i not in by_id], "ids_omitted": max(0, len(args.id) - caps["items"])}
+            # Redact the parsed object first: JSON escaping must not hide a secret from the scan.
+            raw[red.cut(ident, KEY_CHARS)] = None if d is None else cut(json.dumps(red.walk(d["raw"]), sort_keys=True), caps["raw"])
+        report["L3"] = {"raw": raw, "unknown_ids": [red.cut(i, KEY_CHARS) for i in args.id if i not in by_id], "ids_omitted": max(0, len(args.id) - caps["items"])}
     return report
 
 
@@ -352,7 +370,7 @@ def render(s: Stream, args, state: str, reason: str, homes: list[str]) -> str:
             "raw": max(80, int(args.max_text * 4 * scale)),
         }
         redactor = Redactor(homes)
-        report = build_report(s, args, caps, state, reason)
+        report = build_report(s, args, caps, state, reason, redactor)
         report["truncation"] = {"caps": caps, "scale": scale, "scaled_to_fit": scale != 1.0}
         report = redactor.walk(report)
         report["redactions"] = redactor.count
@@ -360,7 +378,7 @@ def render(s: Stream, args, state: str, reason: str, homes: list[str]) -> str:
         if len(out.encode("utf-8")) <= args.max_output_bytes:
             return out
     report = redactor.walk({
-        "format": FORMAT, "state": state, "reason": reason, "L0": build_report(s, args, caps, state, reason)["L0"],
+        "format": FORMAT, "state": state, "reason": reason, "L0": build_report(s, args, caps, state, reason, redactor)["L0"],
         "truncation": {"scaled_to_fit": True, "note": "levels above L0 omitted: --max-output-bytes too small"},
     })
     report["redactions"] = redactor.count
