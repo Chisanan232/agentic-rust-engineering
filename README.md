@@ -13,7 +13,8 @@ evidence, and abstain when evidence is insufficient.
 Pre-release. Plugin manifests exist for Claude Code and Codex, but nothing is
 published or released, and no claim about effectiveness has been evaluated.
 See [docs/quickstart.md](docs/quickstart.md) for the install options, which
-are verified against official documentation only where it says so.
+are verified against official documentation only where it says so, then
+[docs/examples](docs/examples/README.md) and [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## Intended shape
 

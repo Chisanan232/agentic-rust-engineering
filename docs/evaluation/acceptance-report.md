@@ -82,8 +82,14 @@ remains needs an owner or a real run:
    4 to 6 cannot exceed NOT_RUN.
 5. The choice of history remediation ([history-audit.md](../history-audit.md) and
    [publication-audit.md](../publication-audit.md): findings recorded, nothing remediated).
+   A reproducible export script and procedure for the fresh-repository option exist
+   ([publication-tree.md](../publication-tree.md)); no repository has been created from them.
 6. Owner decisions recorded as open by the publication audit: the copyright holder and licence-header policy, a security reporting channel (SECURITY.md says none is guaranteed while the
-   repository is private) and the allowed merge-method settings of the repository.
+   repository is private) and the allowed merge-method settings of the repository. SECURITY.md now names GitHub private
+   vulnerability reporting, which still has to be enabled in the repository that is published; the
+   copyright holder is still undecided, with candidate wordings in
+   [publication-tree.md](../publication-tree.md) and a licence review in
+   [license-compliance.md](../license-compliance.md).
 7. A dated `0.1.0` changelog entry, ADR 0002 confirmed and ADR 0009 accepted, which
    `release_readiness.py` reads as gates.
 8. The owner's separate release approval, which covers any tag, release, publication or
@@ -111,7 +117,7 @@ python3 -B -I -m unittest discover -s scripts/tests -p 'test_*.py'   # exit 0  R
 other ten PASS. The unit suite line above ran on the working tree that held the result record and the
 pre-registration update, before the last wording edits of this report, the changelog and the
 quickstart (documentation only). It ran without a resource-admission check or step classification
-(`memory-admission.py` and `classify-step.py` are scripts of another checkout), at a load average
+(neither tool is part of this repository), at a load average
 of about 11, about 14 minutes. The earlier per-file counts (93, 95 and 17 tests) are not repeated.
 No `cargo` or `rustc` command was run, so the workspace build in criterion 4 still rests on the
 earlier run named there. The cohort's own run (the build and test commands the agents ran) is

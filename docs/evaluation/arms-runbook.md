@@ -29,7 +29,7 @@ workspace until workspace tasks can be graded.
    Missing or ambiguous: stop, report `BLOCKED`, run nothing.
 2. Check the fixture: `are_eval.py static` clean, so the workspace hash matches its
    manifest.
-3. Check resources with `scripts/memory-admission.py check --weight heavy`. In every
+3. Check available memory and disk before heavy work. In every
    arm the harness sets a fresh, empty `CARGO_TARGET_DIR` per agent; a shared writable
    target directory is not assumed safe. This is environment, not guidance, so it is
    the same for A, B and C. `CARGO_HOME`, any registry or compiler cache and the
