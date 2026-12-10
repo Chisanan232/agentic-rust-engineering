@@ -225,6 +225,12 @@ class CohortConfig:
     api_key_file: str | None = None
     api_cost_cap_usd: float | None = None
     api_cost_stop_usd: float | None = None
+    # Highest permitted backstop stop as a percentage of its cap (the primary limit keeps its 85% rule). A reviewed limits profile may raise it; the default keeps every
+    # existing run unchanged.
+    backstop_max_stop_percent: int = 85
+    # Owner-supplied USD price per million tokens for each of the four usage components (API mode only). With it, an agent that ends before a terminal result event gets an
+    # ESTIMATE of its spend from the stream's own usage figures; without it that spend is not computed (never guessed). A reported `total_cost_usd` is always preferred.
+    price_table: dict | None = None
 
 
 @dataclass
@@ -253,6 +259,25 @@ def info_total(definition: "TokenDefinition", per_call: list[dict], components: 
     """An informational total: a real number (zero included) when every counted component was measured, else not measured."""
     total = definition.total(per_call, components) if per_call else None
     return dict(col.NOT_MEASURED) if total is None else total
+
+
+PRICE_COMPONENTS = ("input", "cache_creation", "cache_read", "output")
+COST_MEASURED, COST_ESTIMATE, COST_NOT_COMPUTED = "measured", "estimate", "not_computed"
+
+
+def estimate_usd(price_table: dict | None, calls: list[dict]) -> float | None:
+    """USD estimate of the calls' usage under an owner-supplied table (USD per million tokens). None when there is no table, no call, or a component was not measured:
+    an estimate is never built from a guess."""
+    if not price_table or not calls:
+        return None
+    total = 0.0
+    for call in calls:
+        for name in PRICE_COMPONENTS:
+            value = call.get(name)
+            if value is None:
+                return None
+            total += value * price_table[name]
+    return total / 1_000_000
 
 
 def merge_usage(old: dict | None, new: dict) -> dict:
@@ -322,8 +347,12 @@ def definition_pins(cfg: "CohortConfig") -> dict:
     if cfg.backstop_definition is not None:  # only a two-limit run adds keys: the single-limit pins (and their fingerprint) stay byte-identical
         pins["primary_stop_tokens"] = cfg.primary_stop
         pins["backstop"] = {"components": sorted(cfg.backstop_definition.components), "token_cap": cfg.backstop_cap, "stop_tokens": cfg.backstop_stop}
+        if cfg.backstop_max_stop_percent != 85:
+            pins["backstop"]["max_stop_percent"] = cfg.backstop_max_stop_percent
     if cfg.api_cost_stop_usd is not None:  # API mode only: the other pins stay byte-identical
         pins["api_cost_usd"] = {"cap": cfg.api_cost_cap_usd, "stop": cfg.api_cost_stop_usd}
+        if cfg.price_table is not None:
+            pins["api_cost_usd"]["price_table_usd_per_mtok"] = {k: cfg.price_table[k] for k in sorted(cfg.price_table)}
     return pins
 
 
@@ -361,7 +390,9 @@ class Cohort:
         self.stop_total: int | None = None  # the enforced aggregate at the moment the stop was decided
         self.stop_backstop_total: int | None = None  # two-limit runs only: the backstop aggregate at the moment the stop was decided
         self.stop_limits: list[str] = []  # the limits (primary, backstop, cost) at or past their stop when the decision was made; the ledger reason is `token_threshold` for any
-        self.stop_cost_usd: float | None = None  # API mode only: the summed reported cost at the moment the stop was decided
+        self.stop_cost_usd: float | None = None  # API mode only: the summed REPORTED (measured) cost at the moment the stop was decided
+        self.stop_effective_cost: tuple[float | None, str] = (None, COST_NOT_COMPUTED)  # API mode: the cost the USD stop acted on at the stop decision, with its basis
+        self.stop_token_estimate_usd: float | None = None  # API mode with a price table: the token-based estimate at the stop decision (baseline of the in-flight overshoot)
         self.all_started = False
         self.signal_cause: str | None = None  # the name of the signal that ended the launcher, if one did
         self.end_scan_ran = False  # the instruction-file scan at the end of the run executed
@@ -381,8 +412,13 @@ class Cohort:
         for name, cap, stop in (("primary", cfg.token_cap, cfg.primary_stop), ("backstop", cfg.backstop_cap, cfg.backstop_stop)):
             if not (type(cap) is int and type(stop) is int and MIN_TOKEN_CAP <= stop <= cap):
                 raise LauncherError(f"the {name} limit needs integer MIN <= stop <= cap")
-        if cfg.primary_stop * 100 > cfg.token_cap * 85 or cfg.backstop_stop * 100 > cfg.backstop_cap * 85:
+        pct = cfg.backstop_max_stop_percent
+        if type(pct) is not int or not 85 <= pct <= 90:
+            raise LauncherError("the backstop stop percentage allowance must be an integer from 85 to 90")
+        if cfg.primary_stop * 100 > cfg.token_cap * 85:
             raise LauncherError("a stop may not be above 85% of its cap")
+        if cfg.backstop_stop * 100 > cfg.backstop_cap * pct:
+            raise LauncherError(f"the backstop stop may not be above {pct}% of its cap")
         for ad in cfg.adapters:
             if not cfg.backstop_definition.components <= ad.measurable_components:
                 raise LauncherError("the backstop token definition counts a component this agent family cannot measure")
@@ -400,6 +436,10 @@ class Cohort:
                 raise LauncherError("the USD cap and stop must be finite positive numbers")
         if cfg.api_cost_stop_usd * 100 > cfg.api_cost_cap_usd * 85:
             raise LauncherError("the USD stop may not be above 85% of its cap")
+        table = cfg.price_table
+        if table is not None and not (isinstance(table, dict) and set(table) == set(PRICE_COMPONENTS)
+                                      and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v > 0 for v in table.values())):
+            raise LauncherError("the price table must give a finite positive USD per million tokens for exactly input, cache_creation, cache_read and output")
 
     def check(self) -> None:
         cfg = self.cfg
@@ -676,17 +716,41 @@ class Cohort:
         unknown = any(self.result_seen(s) and s.cost_usd is None for s in self.states)
         return (math.fsum(known) if known else None), unknown
 
+    def agent_cost(self, st: AgentState) -> tuple[float | None, str]:
+        """(USD, basis) of one agent. A terminal result's own `total_cost_usd` is MEASURED. Without one, an ESTIMATE from the stream's usage under the owner's price table;
+        without a table, or with an unmeasured component, NOT_COMPUTED. Call with the lock held."""
+        if st.cost_usd is not None:
+            return st.cost_usd, COST_MEASURED
+        est = estimate_usd(self.cfg.price_table, list(st.calls.values()))
+        return (est, COST_ESTIMATE) if est is not None else (None, COST_NOT_COMPUTED)
+
+    def effective_cost(self) -> tuple[float | None, bool, str]:
+        """(sum over agents, a result carried no valid cost, basis): `measured` when every counted agent is measured, `estimate` when any is an estimate, `not_computed`
+        when none could be computed. Call with the lock held."""
+        parts = [self.agent_cost(s) for s in self.states]
+        known = [v for v, _ in parts if v is not None]
+        unknown = any(self.result_seen(s) and s.cost_usd is None for s in self.states)
+        if not known:
+            return None, unknown, COST_NOT_COMPUTED
+        return math.fsum(known), unknown, (COST_ESTIMATE if any(b == COST_ESTIMATE for _, b in parts) else COST_MEASURED)
+
     def cost_reached(self) -> bool:
-        """The USD stop: the reported total is at or past the stop, or a result carried no cost (spend can then not be shown to respect the budget, so fail closed)."""
+        """The USD stop: the best available total (measured, else estimated) is at or past the stop, or a result carried no cost (spend can then not be shown to respect the
+        budget, so fail closed)."""
         if self.cfg.api_cost_stop_usd is None:
             return False
-        total, unknown = self.cost_of()
+        total, unknown, _ = self.effective_cost()
         return unknown or (total is not None and total >= self.cfg.api_cost_stop_usd)
 
     def limit_state(self) -> tuple[bool, list[str]]:
         with self.lock:
             unmeasured, reached = self.limits_of([c for s in self.states for c in s.calls.values()])
             return unmeasured, reached + (["cost"] if self.cost_reached() else [])
+
+    def token_estimate_total(self) -> float | None:
+        """Sum of the per-agent token-based estimates (never a reported cost), None without a price table or when any agent's usage is not fully measured. Lock held."""
+        parts = [estimate_usd(self.cfg.price_table, list(s.calls.values())) for s in self.states if s.calls]  # an agent that reported no usage adds nothing
+        return math.fsum(parts) if parts and all(p is not None for p in parts) else None
 
     def exited(self, st: AgentState) -> bool:
         """True once the agent's leader has exited. Portable (no waitid, which some macOS Python builds lack): the leader is reaped by `poll()`, and in the
@@ -725,6 +789,8 @@ class Cohort:
                 self.stop_limits = self.limits_of(calls)[1] + (["cost"] if self.cost_reached() else [])
                 if self.cfg.api_cost_stop_usd is not None:
                     self.stop_cost_usd = self.cost_of()[0]
+                    self.stop_effective_cost = (lambda t: (t[0], t[2]))(self.effective_cost())
+                    self.stop_token_estimate_usd = self.token_estimate_total()
             self.stop_at = self.cfg.monotonic()
             self.stop_reason = reason
             self.stop_alive = {s.label for s in self.states if not self.exited(s)}
