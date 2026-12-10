@@ -56,6 +56,19 @@ PUBLICATION_RULES: tuple[tuple[str, str], ...] = (
     # Scripts of another checkout that the exported docs must not name; the
     # generic queue-wrapper options of the harness are product behaviour, not leaks.
     ("operator-helper-name", r"memory-admissi[o]n|classify-ste[p]"),
+    # Secret shapes. Every pattern is a literal prefix plus one flat character-class
+    # run (no nested or overlapping quantifiers), so matching is linear in line length.
+    # A finding names the rule and location only, never the matched text.
+    ("secret-shape-github-token", r"(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pa[t]_[A-Za-z0-9_]{22,})"),
+    ("secret-shape-anthropic-key", r"s[k]-ant-[A-Za-z0-9_-]{20,}"),
+    ("secret-shape-api-key", r"(?<![A-Za-z0-9_-])s[k]-[A-Za-z0-9]{32,}"),
+    ("secret-shape-aws-key-id", r"(?<![A-Za-z0-9])AKI[A][0-9A-Z]{16}(?![A-Za-z0-9])"),
+    ("secret-shape-slack-token", r"xo[x][baprs]-[A-Za-z0-9-]{10,}"),
+    ("secret-shape-google-key", r"AIz[a][0-9A-Za-z_-]{35}"),
+    ("secret-shape-private-key-block", r"-----BEGIN[A-Z ]{0,30}PRIVATE KEY-----"),
+    ("secret-shape-bearer", r"Beare[r]\s+[A-Za-z0-9._~+/=-]{24,}"),
+    ("secret-shape-assigned-literal",
+     r"(?:passwor[d]|passwd|token|secret|api[_-]?key)[\"']?\s{0,5}[:=]\s{0,5}[\"'][^\s\"']{16,}[\"']"),
 )
 
 REPO_ENV = (
