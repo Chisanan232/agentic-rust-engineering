@@ -47,7 +47,8 @@ def call(**c: int) -> dict:
 
 def two_limit_cfg(**over) -> types.SimpleNamespace:
     cfg = dict(token_definition=launcher.TokenDefinition(list(PRIMARY["components"])), token_cap=PRIMARY["cap"], primary_stop=PRIMARY["stop"],
-               backstop_definition=launcher.TokenDefinition(list(BACKSTOP["components"])), backstop_cap=BACKSTOP["cap"], backstop_stop=BACKSTOP["stop"])
+               backstop_definition=launcher.TokenDefinition(list(BACKSTOP["components"])), backstop_cap=BACKSTOP["cap"], backstop_stop=BACKSTOP["stop"],
+               backstop_max_stop_percent=85)  # the launcher's default allowance
     cfg.update(over)
     return types.SimpleNamespace(**cfg)
 

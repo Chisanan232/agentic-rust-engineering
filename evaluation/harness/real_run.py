@@ -14,6 +14,10 @@ What is approved, in code
   refused unless `OWNER_APPROVED_LIMIT_PROFILES` names it. That set is edited only by a reviewed change made after the owner approves the numbers. The one exception is the
   reviewed pair api + option_b in `OWNER_APPROVED_API_PROFILES` (API billing, below): under the subscription login `option_b` is still refused.
 
+  FOLLOW-UP (`option_c`): the one further cohort the owner authorized after the first was stopped by its inclusive backstop. Same shape as `option_b` with the inclusive limit 2,000,000 / 1,800,000;
+  accepted only as the pair api + option_c with `followup_of` (the SHA-256 of the consumed first-cohort authorization), under its own global marker `single-cohort-followup.used`. The consumed
+  markers are only read, never changed. An optional digest-bound `price_table` lets the result carry a labelled cost ESTIMATE for an agent ended before a result event.
+
   API BILLING (amendment): an optional `billing_mode: "api"` runs the same cohort on API credits instead of the subscription login. It is accepted only as the reviewed pair in
   `OWNER_APPROVED_API_PROFILES` (api + option_b), with a USD 5.00 cap and a derived USD 4.25 stop. The key is read from a private file at spawn only and given to the two agents' environment
   alone; the init event must report the pinned `api_key_source`. The default (no `billing_mode`) is unchanged. See docs/evaluation/harness.md, "API billing mode".
@@ -37,7 +41,8 @@ Checks, in order (any failure refuses; nothing has started, nothing is spent)
   7. The marker directory is FIXED IN CODE (`~/.are-real-run`, the owner's real home from the account database, mode 0700, created by the
      owner); no flag, environment variable or authorization field can move it, so a second directory cannot buy a second cohort.
   8. Last, after setup and before the first agent exists: the one-shot markers are created exclusively (O_EXCL). An authorization is
-     consumed exactly once; ANY second real run is refused while the global marker exists. Deleting a marker is an owner action.
+     consumed exactly once; ANY second real run is refused while the global marker exists, except the one `option_c` follow-up, which has its
+     own global marker and requires both markers of the consumed first cohort (see FOLLOW-UP). Deleting a marker is an owner action.
 
 Provenance of the two checklist inputs a real Claude Code stream cannot supply (honest, not agent-reported)
   The Claude `init` event reports no environment names and no instruction files. For this gated path only, the launcher feeds the checklist
@@ -112,6 +117,18 @@ OPTION_B = "option_b"
 OPTION_B_PRIMARY = {"components": ("cache_creation", "input", "output"), "cap": 100_000, "stop": 85_000}
 OPTION_B_BACKSTOP = {"components": ("cache_creation", "cache_read", "input", "output"), "cap": 450_000, "stop": 380_000}
 BACKSTOP_KEYS = ("backstop_components", "backstop_cap", "backstop_stop_threshold")
+# OPTION_C: the limits of the ONE follow-up cohort the owner authorized after the first cohort was stopped by its inclusive backstop (cache reads were 90.8% of that count).
+# Same shape as option_b; the primary accounting still EXCLUDES cache reads. The inclusive backstop is raised to 2,000,000 with its stop at 1,800,000 (90% of the cap, which is why
+# the launcher's backstop allowance is raised to 90 for this profile only). It is accepted only as the reviewed pair api + option_c and only together with `followup_of`.
+OPTION_C = "option_c"
+OPTION_C_PRIMARY = {"components": ("cache_creation", "input", "output"), "cap": 100_000, "stop": 85_000}
+OPTION_C_BACKSTOP = {"components": ("cache_creation", "cache_read", "input", "output"), "cap": 2_000_000, "stop": 1_800_000, "max_stop_percent": 90}
+LIMIT_SPECS = {OPTION_B: (OPTION_B_PRIMARY, OPTION_B_BACKSTOP), OPTION_C: (OPTION_C_PRIMARY, OPTION_C_BACKSTOP)}
+TWO_LIMIT_PROFILES = frozenset(LIMIT_SPECS)
+FOLLOWUP_KEY, PRICE_TABLE_KEY = "followup_of", "price_table"
+FOLLOWUP_GLOBAL_MARKER = "single-cohort-followup.used"
+PRICE_TABLE_KEYS = ("model", "usd_per_mtok", "source", "retrieved_on")
+DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}\Z")
 # Profiles the owner has approved. Option B is NOT in this set, so an authorization naming it is refused until a reviewed change adds it here (and records it
 # in the preregistration record). Merging the proposal therefore cannot change what a real run does under the subscription login (it is in effect only as the pair api + option_b, `OWNER_APPROVED_API_PROFILES`).
 OWNER_APPROVED_LIMIT_PROFILES: frozenset[str] = frozenset({DEFAULT_LIMITS_PROFILE})
@@ -120,7 +137,7 @@ OWNER_APPROVED_LIMIT_PROFILES: frozenset[str] = frozenset({DEFAULT_LIMITS_PROFIL
 # nothing else (not `api` with the approved single limit, not `api` with another profile) can start a run.
 BILLING_MODE_KEY = "billing_mode"
 SUBSCRIPTION, API = "subscription", "api"
-OWNER_APPROVED_API_PROFILES: frozenset[tuple[str, str]] = frozenset({(API, OPTION_B)})
+OWNER_APPROVED_API_PROFILES: frozenset[tuple[str, str]] = frozenset({(API, OPTION_B), (API, OPTION_C)})
 API_SPEND_CAP_USD = 5.0  # approved: existing credits only, no auto-purchase, no subscription fallback
 API_SPEND_STOP_USD = 4.25  # DERIVED, not separately approved: exactly 85% of the cap (the same rule as the token stops)
 # How the owner stands on the Console spend limit and the credit balance (required in API mode). `console_limit_attested`: the owner attests a workspace spend limit at or below the
@@ -356,7 +373,7 @@ def limits_profile_of(doc: dict) -> str:
     name = doc[LIMITS_PROFILE_KEY]
     if name == DEFAULT_LIMITS_PROFILE:
         raise _refuse(f"{LIMITS_PROFILE_KEY} must be left out for the approved single limit")  # one spelling of the default: no key
-    if name != OPTION_B:
+    if name not in TWO_LIMIT_PROFILES:
         raise _refuse(f"unknown {LIMITS_PROFILE_KEY}")
     if name not in OWNER_APPROVED_LIMIT_PROFILES and (billing_mode_of(doc), name) not in OWNER_APPROVED_API_PROFILES:
         raise _refuse(f"the limits profile {name} is not approved by the owner")
@@ -374,7 +391,7 @@ def billing_mode_of(doc: dict) -> str:
         raise _refuse(f"unknown {BILLING_MODE_KEY}")
     profile = doc.get(LIMITS_PROFILE_KEY, DEFAULT_LIMITS_PROFILE)
     if (API, profile) not in OWNER_APPROVED_API_PROFILES:
-        raise _refuse("the billing mode api is approved only together with the limits profile " + OPTION_B)
+        raise _refuse("the billing mode api is approved only together with the limits profile " + OPTION_B + " or " + OPTION_C)
     return API
 
 
@@ -403,13 +420,30 @@ def _validate_api_fields(doc: dict) -> None:
         raise _refuse("api_credit_balance_before_usd must be the owner-supplied credit balance before the run: a number of US dollars")
 
 
+def _validate_price_table(table: object, model: str) -> None:
+    """The owner-supplied USD price table behind the cost ESTIMATE: exact keys, the pinned model, four finite positive USD-per-million-token rates, a named source and a date."""
+    if not (isinstance(table, dict) and set(table) == set(PRICE_TABLE_KEYS)):
+        raise _refuse(f"{PRICE_TABLE_KEY} must have exactly: " + ", ".join(PRICE_TABLE_KEYS))
+    if table["model"] != model:
+        raise _refuse(f"{PRICE_TABLE_KEY} must be for the pinned model")
+    rates = table["usd_per_mtok"]
+    if not (isinstance(rates, dict) and set(rates) == set(launcher.PRICE_COMPONENTS)
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0 < v <= 1000 for v in rates.values())):
+        raise _refuse("usd_per_mtok must give a positive USD per million tokens for exactly " + ", ".join(launcher.PRICE_COMPONENTS))
+    src, day = table["source"], table["retrieved_on"]
+    if not (isinstance(src, str) and src.strip() and len(src) <= 300 and src.isprintable()) or not (isinstance(day, str) and DATE_RE.match(day)):
+        raise _refuse("the price table needs a printable source (at most 300 characters) and a retrieved_on date (YYYY-MM-DD)")
+
+
 def validate_authorization(doc: object) -> "ada.PinnedSettings":
     """Every field, exactly. Returns the pinned settings of the agents; raises GateError otherwise."""
     if not isinstance(doc, dict):
         raise _refuse("not an object")
     billing = billing_mode_of(doc)
     profile = limits_profile_of(doc)
-    keys = set(AUTH_KEYS) | ({LIMITS_PROFILE_KEY, *BACKSTOP_KEYS} if profile == OPTION_B else set())
+    keys = set(AUTH_KEYS) | ({LIMITS_PROFILE_KEY, *BACKSTOP_KEYS} if profile in TWO_LIMIT_PROFILES else set())
+    if profile == OPTION_C:
+        keys |= {FOLLOWUP_KEY} | ({PRICE_TABLE_KEY} & set(doc))  # the price table is optional: without it a killed agent's spend is not computed
     if billing == API:
         control = doc.get(SPEND_CONTROL_KEY)
         if not (isinstance(control, str) and control in SPEND_CONTROLS):
@@ -423,15 +457,22 @@ def validate_authorization(doc: object) -> "ada.PinnedSettings":
     if doc["adapter"] != APPROVED["adapter"]:
         raise _refuse("only the claude_code adapter is approved (Codex and every other adapter are refused)")
     comps = doc["token_components"]
-    if profile == OPTION_B:
+    if profile == OPTION_C:
+        if doc.get(SPEND_CONTROL_KEY) != SPEND_WAIVED:  # the follow-up preserves the owner's waiver: a Console attestation is never recorded for it
+            raise _refuse(f"{OPTION_C} is authorized only with {SPEND_CONTROL_KEY} {SPEND_WAIVED}: the Console limit is not verified and is never recorded as attested")
+        followup = doc[FOLLOWUP_KEY]
+        if not (isinstance(followup, str) and HEX64.match(followup)):
+            raise _refuse(f"{FOLLOWUP_KEY} must be the 64 lowercase hex SHA-256 of the consumed first-cohort authorization")
+    if profile in TWO_LIMIT_PROFILES:
+        primary_spec, backstop_spec = LIMIT_SPECS[profile]
         # The legacy three fields describe the PRIMARY limit; the backstop has its own three. All six equal the code constants.
-        for key, comp_key, spec in (("token_cap", "token_components", OPTION_B_PRIMARY), ("backstop_cap", "backstop_components", OPTION_B_BACKSTOP)):
+        for key, comp_key, spec in (("token_cap", "token_components", primary_spec), ("backstop_cap", "backstop_components", backstop_spec)):
             got = doc[comp_key]
             if not (isinstance(got, list) and all(isinstance(c, str) for c in got) and tuple(sorted(got)) == spec["components"]):
-                raise _refuse(f"{comp_key} must be exactly the {OPTION_B} components")
+                raise _refuse(f"{comp_key} must be exactly the {profile} components")
             if type(doc[key]) is not int or doc[key] != spec["cap"]:
                 raise _refuse(f"{key} must be the proposed integer {spec['cap']}")
-        for key, spec in (("stop_threshold", OPTION_B_PRIMARY), ("backstop_stop_threshold", OPTION_B_BACKSTOP)):
+        for key, spec in (("stop_threshold", primary_spec), ("backstop_stop_threshold", backstop_spec)):
             if type(doc[key]) is not int or doc[key] != spec["stop"]:
                 raise _refuse(f"{key} must be the proposed integer {spec['stop']}")
         if type(doc["wall_cap_s"]) is not int or doc["wall_cap_s"] != APPROVED["wall_cap_s"]:
@@ -512,6 +553,8 @@ def validate_authorization(doc: object) -> "ada.PinnedSettings":
         raise _refuse("effort must be one of " + ", ".join(EFFORTS))
     if not settings.cli_version.strip():
         raise _refuse("cli_version must be pinned")
+    if PRICE_TABLE_KEY in doc:
+        _validate_price_table(doc[PRICE_TABLE_KEY], settings.model)
     if not settings.tools:
         raise _refuse("tools is required: the exact tool list the agents may have")
     problem = schema_shape_problem(settings.schema_json)
@@ -1002,8 +1045,21 @@ def check_marker_dir(marker_dir: str, others: list[str]) -> str:
     return real
 
 
-def marker_names(auth_sha256: str) -> tuple[str, str]:
-    return f"authorization-{auth_sha256}.used", GLOBAL_MARKER
+def marker_names(auth_sha256: str, followup: bool = False) -> tuple[str, str]:
+    """(the authorization's own marker, the global marker). The one follow-up cohort has its own global marker, so it never touches the consumed `single-cohort.used`."""
+    return f"authorization-{auth_sha256}.used", FOLLOWUP_GLOBAL_MARKER if followup else GLOBAL_MARKER
+
+
+def require_first_cohort_consumed(marker_dir: str, followup_of: str) -> None:
+    """A follow-up is allowed only after the first cohort was really consumed: both its global marker and the marker of the named authorization exist, the latter as a plain
+    file that records that very digest. Anything else refuses (fail closed). Nothing is created or changed."""
+    first_keyed, first_global = (os.path.join(marker_dir, n) for n in marker_names(followup_of))
+    try:
+        recorded = [json.loads(read_private_file(path, "the first cohort's marker", 4096).decode("utf-8")) for path in (first_keyed, first_global)]
+    except (OSError, GateError, ValueError, RecursionError, UnicodeDecodeError):
+        raise MarkerExists("NOT_RUN: the follow-up names a first cohort whose consumed markers are not both present: nothing to follow up") from None
+    if not all(isinstance(r, dict) and r.get("authorization_sha256") == followup_of for r in recorded):
+        raise MarkerExists("NOT_RUN: the first cohort's markers do not both record the authorization named by followup_of")
 
 
 def _create_exclusive(path: str, payload: dict) -> None:
@@ -1015,15 +1071,22 @@ def _create_exclusive(path: str, payload: dict) -> None:
         os.close(fd)
 
 
-def consume_markers(marker_dir: str, auth_sha256: str, when: str) -> None:
+def consume_markers(marker_dir: str, auth_sha256: str, when: str, followup_of: str | None = None) -> None:
     """Create the authorization's marker and then the global one, each with O_EXCL, and make them durable before returning.
 
     Of any number of concurrent launches exactly one creates the global marker; a launch that loses removes only the authorization marker
     it had just created itself. An existing marker of either kind refuses the launch (MarkerExists). Removing a marker is an owner action.
     """
-    keyed, global_name = (os.path.join(marker_dir, n) for n in marker_names(auth_sha256))
+    if followup_of is not None:
+        if followup_of == auth_sha256:
+            raise MarkerExists("NOT_RUN: a follow-up cannot name itself")
+        require_first_cohort_consumed(marker_dir, followup_of)
+    keyed, global_name = (os.path.join(marker_dir, n) for n in marker_names(auth_sha256, followup_of is not None))
     payload = {"authorization_sha256": auth_sha256, "created_at": when, "pid": os.getpid(),
                "note": "one-shot marker of the single approved real cohort; removing it is an owner decision"}
+    if followup_of is not None:
+        payload["followup_of"] = followup_of
+        payload["note"] = "one-shot marker of the one authorized follow-up cohort; removing it is an owner decision"
     try:
         _create_exclusive(keyed, payload)
     except FileExistsError:
@@ -1032,7 +1095,7 @@ def consume_markers(marker_dir: str, auth_sha256: str, when: str) -> None:
         _create_exclusive(global_name, payload)
     except FileExistsError:
         os.unlink(keyed)  # created by this launch a moment ago, nothing else refers to it
-        raise MarkerExists("NOT_RUN: a real cohort has already been started on this host (the single-cohort marker exists)") from None
+        raise MarkerExists("NOT_RUN: a real cohort has already been started on this host (the %s marker exists)" % ("follow-up" if followup_of is not None else "single-cohort")) from None
     except BaseException:
         os.unlink(keyed)
         raise
@@ -1043,9 +1106,13 @@ def consume_markers(marker_dir: str, auth_sha256: str, when: str) -> None:
         os.close(dir_fd)
 
 
-def preflight_markers(marker_dir: str, auth_sha256: str) -> None:
+def preflight_markers(marker_dir: str, auth_sha256: str, followup_of: str | None = None) -> None:
     """An early, advisory look so that an obvious refusal costs nothing; the exclusive creation later is what decides."""
-    if any(os.path.lexists(os.path.join(marker_dir, n)) for n in marker_names(auth_sha256)):
+    if followup_of is not None:
+        if followup_of == auth_sha256:
+            raise MarkerExists("NOT_RUN: a follow-up cannot name itself")
+        require_first_cohort_consumed(marker_dir, followup_of)
+    if any(os.path.lexists(os.path.join(marker_dir, n)) for n in marker_names(auth_sha256, followup_of is not None)):
         raise MarkerExists("NOT_RUN: a one-shot marker already exists for this authorization or for the single cohort")
 
 
@@ -1061,17 +1128,25 @@ ADAPTER_FACTORIES: dict[str, Callable] = {"claude_code": claude_factory}
 
 def limit_kwargs(doc: dict) -> dict:
     """The optional second limit for the launcher: nothing for the approved single limit, the explicit stops for an approved Option B authorization."""
-    if limits_profile_of(doc) != OPTION_B:
+    profile = limits_profile_of(doc)
+    if profile not in TWO_LIMIT_PROFILES:
         return {}
-    return {"primary_stop": doc["stop_threshold"], "backstop_definition": launcher.TokenDefinition(list(doc["backstop_components"])),
-            "backstop_cap": doc["backstop_cap"], "backstop_stop": doc["backstop_stop_threshold"]}
+    out = {"primary_stop": doc["stop_threshold"], "backstop_definition": launcher.TokenDefinition(list(doc["backstop_components"])),
+           "backstop_cap": doc["backstop_cap"], "backstop_stop": doc["backstop_stop_threshold"]}
+    pct = LIMIT_SPECS[profile][1].get("max_stop_percent")
+    if pct is not None:
+        out["backstop_max_stop_percent"] = pct
+    return out
 
 
 def billing_kwargs(doc: dict) -> dict:
     """The launcher's API-mode settings: nothing for the subscription login."""
     if billing_mode_of(doc) != API:
         return {}
-    return {"api_key_file": doc["api_key_file"], "api_cost_cap_usd": API_SPEND_CAP_USD, "api_cost_stop_usd": API_SPEND_STOP_USD}
+    out = {"api_key_file": doc["api_key_file"], "api_cost_cap_usd": API_SPEND_CAP_USD, "api_cost_stop_usd": API_SPEND_STOP_USD}
+    if PRICE_TABLE_KEY in doc:
+        out["price_table"] = {k: float(v) for k, v in doc[PRICE_TABLE_KEY]["usd_per_mtok"].items()}
+    return out
 
 
 # -- result file ---------------------------------------------------------------------------------------------------
@@ -1081,9 +1156,12 @@ API_RESULT_LIMITATIONS = [
     "The environment names and the instruction-file list given to the checklist are the launcher's own (launcher-built environment, launcher file scan against the owner's pinned list), not agent reports; login state files are not read. "
     "The API key is added to the two agent processes' environment at spawn only, so its name is not in the launcher-built names.",
     "Markers and checks detect and refuse; agents run as the same operating-system user as the launcher, and an agent with a shell tool can read its own environment, key included.",
-    "The USD figure is the agent's own terminal result (`total_cost_usd`). A Claude result event arrives only when an agent ends normally: an agent ended by the harness (SIGKILL) sends none, so its spend is "
-    "not measured by the harness and the cost stop acts on completed agents only. The token limits are the live stop; the Console workspace spend limit and the credit balance after the run are the real bound.",
+    "The measured USD figure is the agent's own terminal result (`total_cost_usd`). A Claude result event arrives only when an agent ends normally: an agent ended by the harness (SIGKILL) sends none, so its spend is "
+    "not measured by the harness. Without an owner price table the cost stop acts on completed agents only; with one it also acts on a labelled estimate. The token limits are the live stop; the Console workspace spend limit and the credit balance after the run are the real bound.",
     "The cost stop (4.25) is a derived 85% of the approved 5.00 cap, not a separately approved number.",
+    "Every cost figure is labelled `measured` (a terminal result's total_cost_usd) or `estimate` (stream usage tokens x the owner-supplied price table, with its source and date); an estimate is "
+    "never reported as measured, and with no price table a killed agent's spend is `not_computed`. The estimate uses the stream's usage, whose output_tokens can be partial, and "
+    "applies one cache-creation rate to all cache writes, so it can differ from the provider's bill in either direction.",
     "A result event with no valid cost counts as unknown spend, which stops the other agent (fail closed) and is recorded; it is never counted as zero.",
     "The Console workspace spend limit and the credit balance before and after are the owner's attestations and typed figures: the harness cannot see either.",
     "A Claude agent ended by SIGKILL sends no result event, so the transcript's tokens are not_measured; the authoritative numbers are the stream-based ones in real-run-result.json.",
@@ -1177,7 +1255,49 @@ def _api_billing_fields(cohort, ctx: dict) -> dict:
             "api_cost_per_agent": [{"agent_label": s.label, "cost_usd": nm(s.cost_usd)} for s in states],
             "api_credit_balance": {"before_usd": ctx["api_balance_before"], "after_usd": None, "source": "operator-supplied", "captured_by_harness": False},
             "api_spend_control": ctx["api_spend_control"], "console_spend_limit_attested": ctx["api_spend_control"] == SPEND_ATTESTED, "key_exposure_scan": ctx.get("key_exposure_scan"),
-            "tainted": scan_tainted(ctx.get("key_exposure_scan")), "recordable": not scan_tainted(ctx.get("key_exposure_scan"))}
+            "tainted": scan_tainted(ctx.get("key_exposure_scan")), "recordable": not scan_tainted(ctx.get("key_exposure_scan")),
+            "cost_accounting": _cost_accounting(cohort, ctx)}
+
+
+COST_BASIS_TEXT = {
+    launcher.COST_MEASURED: "the agent's own terminal result event (total_cost_usd)",
+    launcher.COST_ESTIMATE: "no valid cost from a terminal result event (the agent was ended before one, or it carried none): stream usage tokens x the owner-supplied price table (an estimate, never a measured cost)",
+    launcher.COST_NOT_COMPUTED: "no result event and no price table (or an unmeasured usage component): the spend of this agent is not computed",
+}
+
+
+def _cost_accounting(cohort, ctx: dict) -> dict:
+    """Every cost figure with its label: `measured` (a terminal result's total_cost_usd) or `estimate` (tokens x the owner's price table), never one presented as the other.
+    The in-flight part is what accrued between the stop decision and the agents actually ending, kept apart from the totals up to the decision."""
+    nm = lambda v: v if v is not None else dict(col.NOT_MEASURED)  # noqa: E731
+    states = getattr(cohort, "states", [])
+    parts = [cohort.agent_cost(s) for s in states]  # read without the lock, like _api_billing_fields: the agents have ended and `on_finish` may run on a path that holds it
+    token_estimate_end = cohort.token_estimate_total()
+    measured = [v for v, b in parts if b == launcher.COST_MEASURED]
+    estimated = [v for v, b in parts if b == launcher.COST_ESTIMATE]
+    known = [v for v, _ in parts if v is not None]
+    if not known:
+        basis = launcher.COST_NOT_COMPUTED
+    elif len(known) < len(parts):
+        basis = launcher.COST_PARTIAL  # some agent has no figure: the combined figure is the known part only
+    elif not estimated:
+        basis = launcher.COST_MEASURED
+    else:
+        basis = launcher.COST_ESTIMATE if not measured else "mixed"
+    at_usd, at_basis = getattr(cohort, "stop_effective_cost", (None, launcher.COST_NOT_COMPUTED))
+    at_est = getattr(cohort, "stop_token_estimate_usd", None)
+    in_flight = None if token_estimate_end is None or at_est is None else round(max(0.0, token_estimate_end - at_est), 8)
+    table = ctx.get("price_table")
+    return {
+        "per_agent": [{"agent_label": s.label, "usd": nm(v), "basis": b, "basis_detail": COST_BASIS_TEXT[b]} for s, (v, b) in zip(states, parts)],
+        "measured_usd": nm(round(math.fsum(measured), 8) if measured else None),
+        "estimated_usd": nm(round(math.fsum(estimated), 8) if estimated else None),
+        "combined_usd": nm(round(math.fsum(known), 8) if known else None), "combined_basis": basis, "combined_complete": bool(states) and len(known) == len(states),
+        "at_stop_decision": {"usd": nm(None if at_usd is None else round(at_usd, 8)), "basis": at_basis},
+        "in_flight_after_stop_decision": {"estimated_usd": nm(in_flight), "basis": launcher.COST_ESTIMATE if in_flight is not None else launcher.COST_NOT_COMPUTED},
+        "price_table": table if table is not None else "not_supplied",
+        "usd_stop_is_best_effort": True,
+    }
 
 
 def _component_totals(calls: list[dict]) -> dict:
@@ -1237,16 +1357,21 @@ def build_result(cohort, ctx: dict, result: dict | None, exc: BaseException | No
         backstop_final = cfg.backstop_definition.total(all_calls) if all_calls else None
         stop_backstop = getattr(cohort, "stop_backstop_total", None)
         nm = lambda v: v if v is not None else dict(col.NOT_MEASURED)  # noqa: E731
-        doc["limits_profile"] = OPTION_B
+        doc["limits_profile"] = ctx.get("limits_profile", OPTION_B)
+        if ctx.get("followup_of") is not None:
+            doc["followup_of"] = ctx["followup_of"]
+        in_flight = lambda end, at: max(0, end - at) if end is not None and at is not None else dict(col.NOT_MEASURED)  # noqa: E731
         doc["limits"] = {
             "primary": {"components": sorted(cfg.token_definition.components), "token_cap": cfg.token_cap, "stop_threshold_tokens": cfg.primary_stop,
                         "final_aggregate_tokens": nm(final), "aggregate_at_stop_decision": nm(stop_total),
                         "overshoot_tokens": max(0, final - cfg.primary_stop) if final is not None else dict(col.NOT_MEASURED),
-                        "token_cap_exceeded": (final > cfg.token_cap) if final is not None else None},
+                        "token_cap_exceeded": (final > cfg.token_cap) if final is not None else None,
+                        "in_flight_tokens_after_stop_decision": in_flight(final, stop_total)},
             "backstop": {"components": sorted(cfg.backstop_definition.components), "token_cap": cfg.backstop_cap, "stop_threshold_tokens": cfg.backstop_stop,
                          "final_aggregate_tokens": nm(backstop_final), "aggregate_at_stop_decision": nm(stop_backstop),
                          "overshoot_tokens": max(0, backstop_final - cfg.backstop_stop) if backstop_final is not None else dict(col.NOT_MEASURED),
-                         "token_cap_exceeded": (backstop_final > cfg.backstop_cap) if backstop_final is not None else None}}
+                         "token_cap_exceeded": (backstop_final > cfg.backstop_cap) if backstop_final is not None else None,
+                         "in_flight_tokens_after_stop_decision": in_flight(backstop_final, stop_backstop)}}
         doc["stopped_by_limits"] = list(getattr(cohort, "stop_limits", [])) if getattr(cohort, "stop_reason", None) == "token_threshold" else []
     doc["init_mismatch"] = getattr(cohort, "init_mismatch", None)
     doc["cause"] = "launcher_signal" if getattr(cohort, "signal_cause", None) else None
@@ -1303,7 +1428,8 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
         raise GateError("NOT_RUN: the configuration needs watch_dirs: existing directories that must stay untouched (the file-access evidence)")
     check_private(canary_file, "the canary file")
     marker_real = check_marker_dir(marker_directory(), [config["run_root"], out_dir, config["workspace_dir"], config["eval_home"], config["bundle_dir"], *watch])
-    preflight_markers(marker_real, auth.sha256)
+    followup_of = doc.get(FOLLOWUP_KEY)
+    preflight_markers(marker_real, auth.sha256, followup_of)
     host = verify_host(auth, probes)
     line = verify_pins(auth, probes, config["eval_home"])
     verify_trees(auth, config)
@@ -1328,7 +1454,8 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
             raise GateError("NOT_RUN: the adapter is not a real Claude Code adapter")
     plugins = plugin_dirs_of(settings)
     ctx = {"authorization_sha256": auth.sha256, "model": settings.model, "effort": settings.effort, "cli_version": settings.cli_version, "cli_version_line": line[:200],
-           "task_family": doc["task_family"], "host": host, "usage_before": usage_before, "consumed": False, "result_write_failed": False}
+           "task_family": doc["task_family"], "host": host, "usage_before": usage_before, "consumed": False, "result_write_failed": False,
+           "limits_profile": limits_profile_of(doc), "followup_of": doc.get(FOLLOWUP_KEY), "price_table": doc.get(PRICE_TABLE_KEY)}
     if billing == API:
         ctx.update(billing_mode=API, api_balance_before=doc.get("api_credit_balance_before_usd"), api_spend_control=doc[SPEND_CONTROL_KEY],
                    owner_waiver_record=doc.get(WAIVER_RECORD_KEY))
@@ -1402,7 +1529,7 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
         bad = violations(cohort)
         if bad:
             raise GateError("NOT_RUN: instruction or settings files differ from the owner's pinned list: " + render_details(ctx["config_violation_details"]))
-        consume_markers(marker_real, auth.sha256, col.utc_text(now()))  # durable before the first agent exists
+        consume_markers(marker_real, auth.sha256, col.utc_text(now()), followup_of)  # durable before the first agent exists
         ctx["consumed"] = True
         ctx["start_dt"] = cohort.cfg.utc_now()
 
