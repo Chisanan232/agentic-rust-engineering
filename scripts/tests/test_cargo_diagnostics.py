@@ -355,5 +355,19 @@ class QuotedAndSplitSecretsTest(unittest.TestCase):
         self.assertNotIn("MIIEopen", out)
 
 
+class AdversarialInputTest(unittest.TestCase):
+    def test_long_adversarial_lines_finish_quickly(self) -> None:
+        import time
+
+        begin = "-----BEGIN " + "RSA PRIVATE KEY-----"
+        lines = ["a-" * 200_000, "password" * 40_000, "://" * 100_000, begin * 10_000, 'token=\\"' * 50_000,
+                 "x" * 400_000 + "password", " " * 400_000 + "token=", "authorization" * 30_000, "ghp_" * 100_000]
+        for line in lines:
+            with self.subTest(line[:20]):
+                started = time.monotonic()
+                run(diag("error", line, "E0001") + FINISHED_BAD, "--level", "2", exit_code=101)
+                self.assertLess(time.monotonic() - started, 20)
+
+
 if __name__ == "__main__":
     unittest.main()
