@@ -1,0 +1,5 @@
+demo v0.1.0 (/work/demo)
+├── a v1.0.0
+│   └── shared v2.0.0
+└── b v1.0.0
+    └── shared v2.0.0 (*)

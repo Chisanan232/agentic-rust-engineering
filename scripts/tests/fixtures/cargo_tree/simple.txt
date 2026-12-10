@@ -1,0 +1,13 @@
+demo v0.1.0 (/work/demo)
+├── serde v1.0.200
+│   └── serde_derive v1.0.200 (proc-macro)
+├── rand v0.8.5
+│   └── rand_core v0.6.4
+└── tokio v1.37.0
+    └── bytes v1.6.0
+[build-dependencies]
+└── cc v1.0.98
+[dev-dependencies]
+├── rand v0.7.3
+│   └── rand_core v0.5.1
+└── bytes v1.5.0

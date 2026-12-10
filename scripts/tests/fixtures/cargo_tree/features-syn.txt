@@ -1,0 +1,15 @@
+syn v1.0.17
+├── syn feature "clone-impls"
+│   └── syn feature "default"
+│       └── rustversion v1.0.2
+│           └── rustversion feature "default"
+│               └── myproject v0.1.0 (/myproject)
+│                   └── myproject feature "default" (command-line)
+├── syn feature "default" (*)
+├── syn feature "derive"
+│   └── syn feature "default" (*)
+├── syn feature "full"
+│   └── rustversion v1.0.2 (*)
+└── syn feature "quote"
+    ├── syn feature "printing" (*)
+    └── syn feature "proc-macro" (*)

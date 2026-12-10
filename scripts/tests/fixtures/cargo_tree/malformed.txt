@@ -1,0 +1,5 @@
+demo v0.1.0 (/work/demo)
+├── a v1.0.0
+this is not a tree line
+ └── b v1.0.0
+└── c v1.0.0
