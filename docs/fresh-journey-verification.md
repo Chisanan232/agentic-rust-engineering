@@ -25,8 +25,8 @@ NOT run:
 
 macOS on arm64, Python 3.14.7, cargo 1.99.1 (2026-08-27), a throwaway directory created
 with `mktemp -d`. Tested revision: `df60e3c`, the head that held every file this record
-describes except this record itself; the later commit adds only this file and the link
-to it.
+describes except this record itself; later commits add this file and a one-sentence wording
+correction in `docs/examples/README.md`, and nothing else.
 
 ## Steps and results
 

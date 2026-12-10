@@ -8,8 +8,8 @@ measured: the single real-agent cohort made so far was truncated and inconclusiv
 comparison with anything.
 
 The commands are run from the repository root with Python 3 and, where stated, `cargo`
-(1.99.1 when the outputs were captured). No example compiles anything except the two
-three-line crates in `before-after.md`.
+(1.99.1 when the outputs were captured). No example compiles anything except the one
+three-line crate in `before-after.md`.
 
 ## What discovery distinguishes
 
