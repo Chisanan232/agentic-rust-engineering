@@ -129,3 +129,45 @@ then given a trigger prompt. Record CLI version, OS, command and transcript hash
   preparations, or more than 2 manual manifest corrections are needed in that
   period, which would show two manifests cannot be kept in sync without
   generation.
+
+## Status review 2026-12-10
+
+Append-only; the decision text above is unchanged. Reviewed at `main`
+`16aa1b15196512a448ad07d371b6e91da63b9b8b`. Outcome: the status stays
+**provisional**, because this ADR says the decision is "confirmed only after the
+probes below" and none of those probes has been run.
+
+Verified by the repository's own checkers (all run at the commit above):
+
+| Part of the decision | Evidence | Result |
+|---|---|---|
+| One canonical `skills/<name>/SKILL.md`, no `SKILL.md` elsewhere | `git ls-files` lists exactly one, `skills/rust-engineering/SKILL.md`; `python3 -I -B scripts/check_skills.py` printed `skills: PASS (2296 entries)`, exit 0 | PASS |
+| No committed projections (`.claude/`, `.agents/`, `.codex/`) | no tracked path under any of the three; same checker, exit 0 | PASS |
+| Root entries limited to the allowlist; manifest and front matter key allowlists; description and size budgets; relative links | same checker, exit 0; `python3 -I -B -m unittest discover -s scripts/tests -p 'test_check_skills.py'`: 95 tests, OK, exit 0 | PASS |
+| Two manifests are the only projections and agree | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and root `plugin.json` exist; `python3 -I -B -m unittest discover -s scripts/tests -p 'test_distribution_manifests.py'`: 11 tests, OK, exit 0 | PASS (static) |
+| Claude Code's host validator reads the layout | `claude plugin validate .` (Claude Code 2.1.328): exit 0, lists the provided skill `agentic-rust-engineering:rust-engineering`. With `--strict` it exits 1 on warnings only (no `version` in the manifests, no icon) | PASS (non-strict, static); not a discovery probe |
+
+Not verified, so the ADR cannot move to accepted:
+
+1. Discovery facts 1 to 5 above (whether Claude Code reads `.agents/skills`, symlink
+   handling in the plugin cache, whether the Codex CLI reads `.claude-plugin/marketplace.json`
+   or accepts `.claude-plugin/plugin.json` alone, Codex handling of optional front matter keys).
+   No nonce probe has been run and no probe record exists in the repository.
+   Status: NOT_RUN.
+2. A fresh-session nonce probe that the skill is listed and triggers when loaded from the
+   plugin layout (the first falsification condition). NOT_RUN. The host validator above
+   reads the manifests statically; it does not start a session.
+3. The Codex install flow. `skills-ref validate` is not installed on the reviewing host, so
+   it is NOT_RUN; the Codex CLI is present but no install or listing was attempted.
+4. The second falsification condition (manifest consistency over the first five release
+   preparations) cannot be evaluated: no release preparation has happened.
+
+Drift noted, not a blocker: the layout block above lists `evaluation/` as
+`{cases,fixtures,runner,results}`; the tree holds `cases`, `fixtures`, `harness`, `runner`,
+`team-stubs` and `workspaces` and no tracked `results`. The checkers allow it, and the
+decision (one canonical source, no committed projections) is unaffected. Reword the block
+when the status is next changed.
+
+Resume trigger: record the nonce-probe transcripts and CLI versions for the five facts
+(a person or an authorized agent run with host CLIs), then change the status line to
+`Status: accepted` with a link to that record.
