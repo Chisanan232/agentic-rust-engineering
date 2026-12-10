@@ -395,7 +395,7 @@ class DistinctNameCapTest(unittest.TestCase):
         r = run(lines + diag("error", "e") + diag("warning", "w") + FINISHED_BAD, exit_code=101)
         l0 = r["L0"]
         self.assertLessEqual(len(l0["messages_by_reason"]), 21)
-        self.assertEqual(sum(l0["messages_by_reason"].values()), 200 + 402 + 1)
+        self.assertEqual(sum(l0["messages_by_reason"].values()), 200 + 202 + 1)
         self.assertIn("(other)", l0["messages_by_reason"])
         self.assertTrue(all(len(k) < 100 for k in l0["messages_by_reason"]))
         self.assertLessEqual(len(l0["counts_by_level"]), 21)
@@ -412,6 +412,69 @@ class DistinctNameCapTest(unittest.TestCase):
         g = run(data, "--level", "1")["L1"]["groups"][0]
         self.assertLessEqual(len(g["levels"]), 21)
         self.assertEqual(sum(g["levels"].values()), 60)
+
+
+class RustAndSchemeSecretsTest(unittest.TestCase):
+    def out(self, message: str) -> str:
+        return json.dumps(run(diag("error", message, "E0001") + FINISHED_BAD, "--level", "3", "--id", "d1", exit_code=101))
+
+    def test_rust_assignments_are_redacted(self) -> None:
+        cases = [
+            'const API_KEY: &str = "apik1 apik2";',
+            'let token: String = "tok1 tok2";',
+            'if password == "pw1 pw2" {',
+            'if password != "pw3 pw4" {',
+            'let secret = Some("sec1 sec2");',
+            'let secret = String::from("sec3 sec4");',
+            "let api_key: &'static str = 'ak5 ak6';",
+        ]
+        for case in cases:
+            with self.subTest(case):
+                out = self.out("note " + case)
+                for word in ("apik", "tok1", "tok2", "pw1", "pw2", "pw3", "pw4", "sec1", "sec2", "sec3", "sec4", "ak5", "ak6"):
+                    self.assertNotIn(word, out)
+
+    def test_unclosed_quotes_redact_to_end_of_line(self) -> None:
+        out = self.out('secret="never closed\nnext line stays')
+        self.assertNotIn("never", out)
+        self.assertNotIn("closed", out)
+        self.assertIn("next line stays", out)
+        self.assertNotIn("open1", self.out("password='open1 open2"))
+
+    def test_authorization_forms(self) -> None:
+        cases = ('Authorization: "Bearer zqa1 zqb2"', "Authorization: Bearer zqa1zqb2zqc3", "authorization = Basic zqdXNlcjpwdw== x",
+                 'Authorization: "Bearer zqa1 zqb2')
+        for case in cases:
+            with self.subTest(case):
+                out = self.out(case)
+                for word in ("zqa1", "zqb2", "zqdXN"):
+                    self.assertNotIn(word, out)
+
+    def test_overlong_credentials_and_jwt_are_redacted_whole(self) -> None:
+        long_url = "https://user:" + "p" * 9000 + "@example.invalid/x"
+        long_jwt = "eyJ" + "a" * 9000 + ".bbbbbbbbbb.cccccccccc"
+        for case in (long_url, long_jwt):
+            with self.subTest(case[:12]):
+                out = self.out("see " + case)
+                self.assertNotIn("pppppppp", out)
+                self.assertNotIn("aaaaaaaa", out)
+
+
+class KeyCapRedactionTest(unittest.TestCase):
+    def test_secret_straddling_the_name_cap_leaks_no_prefix(self) -> None:
+        token = "ghp_" + "Z9y8X7w6V5u4T3s2R1q0"
+        reason = "r" * (cd.KEY_CHARS - 7) + token
+        data = json.dumps({"reason": reason}).encode() + b"\n" + diag(("l" * (cd.KEY_CHARS - 7)) + token, "m") + FINISHED_BAD
+        out = json.dumps(run(data, "--level", "1", exit_code=101))
+        self.assertNotIn("ghp_", out)
+        self.assertNotIn("Z9y8", out)
+
+    def test_colliding_redacted_names_add_up(self) -> None:
+        a = json.dumps({"reason": "tok" + "en=aaaa1"}).encode() + b"\n"
+        b = json.dumps({"reason": "tok" + "en=bbbb2"}).encode() + b"\n"
+        r = run(a + b + FINISHED_OK)
+        self.assertEqual(sum(r["L0"]["messages_by_reason"].values()), 3)
+        self.assertNotIn("aaaa1", json.dumps(r))
 
 
 if __name__ == "__main__":
