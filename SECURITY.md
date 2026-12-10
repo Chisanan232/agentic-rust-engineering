@@ -5,13 +5,17 @@
 Do not open a public issue containing exploit details for a suspected
 vulnerability.
 
-Pre-release limitation: this repository is private and has no published
-security contact. GitHub private vulnerability reporting is not available on a
-private repository. Until the repository is public, report to the repository
-owner through the GitHub account that owns the repository, privately, and
-share details only through that private channel. Private vulnerability
-reporting and a named contact are expected to be set up, and this file updated,
-before the first public release; until then no channel is guaranteed.
+The reporting channel is GitHub private vulnerability reporting (security
+advisories): open the repository's Security tab and choose "Report a
+vulnerability". The project publishes no e-mail address or other private
+contact.
+
+This channel depends on a repository setting. It exists only while a
+maintainer has enabled private vulnerability reporting for this repository, and
+GitHub does not offer it on a private repository. If the "Report a
+vulnerability" option is not shown, the channel is not enabled and no private
+channel is guaranteed; in that case do not post exploit details anywhere
+public.
 
 Include the affected commit, impact, and a minimal reproduction using
 synthetic data only.
