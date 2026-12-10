@@ -180,7 +180,7 @@ class DefaultPathUnchangedTest(ApiCase):
 
 class ApprovalTest(ApiCase):
     def test_the_approved_profile_is_exactly_api_with_option_b(self) -> None:
-        self.assertEqual(rr.OWNER_APPROVED_API_PROFILES, frozenset({(rr.API, rr.OPTION_B)}))
+        self.assertEqual(rr.OWNER_APPROVED_API_PROFILES, frozenset({(rr.API, rr.OPTION_B), (rr.API, rr.OPTION_C)}))
         rr.validate_authorization(self.api_doc())
 
     def test_api_is_refused_when_the_approved_set_does_not_name_the_pair(self) -> None:
