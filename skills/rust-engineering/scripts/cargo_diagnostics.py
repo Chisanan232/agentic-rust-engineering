@@ -96,7 +96,7 @@ HOME_SHAPES = (
 SECRET_SHAPES = tuple(
     re.compile(rx)
     for rx in (
-        r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)",
+        r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)",
         r"(?i)\b(?:authorization|proxy-authorization)\s*[:=]\s*(?:bearer|basic|token)?\s*[^\s\"',;]+",
         r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}",
         r"(?i)([a-z][a-z0-9+.-]*://)[^/\s:@\"']+:[^/\s@\"']+@",
