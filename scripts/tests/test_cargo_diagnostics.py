@@ -477,5 +477,41 @@ class KeyCapRedactionTest(unittest.TestCase):
         self.assertNotIn("aaaa1", json.dumps(r))
 
 
+class UnclassifiableMessageTest(unittest.TestCase):
+    def test_non_object_message_is_malformed_not_pass(self) -> None:
+        data = b'{"reason":"compiler-message","message":"error: boom"}\n' + FINISHED_OK
+        r = run(data)
+        self.assertEqual(r["L0"]["malformed_lines"], 1)
+        self.assertEqual(r["L0"]["malformed_line_numbers"], [1])
+        self.assertEqual(r["state"], "NOT_VERIFIED")
+
+    def test_unrecognised_level_is_malformed_not_pass(self) -> None:
+        bad_levels = ["Error", "ERROR", "", "  ", "7", "err\u0000or"]
+        for level in bad_levels:
+            with self.subTest(level=level):
+                msg = {"level": level, "message": "m", "code": None, "spans": [], "rendered": "m"}
+                data = json.dumps({"reason": "compiler-message", "message": msg}).encode() + b"\n" + FINISHED_OK
+                r = run(data)
+                self.assertNotEqual(r["state"], "PASS")
+                self.assertEqual(r["L0"]["malformed_lines"], 1)
+
+    def test_missing_level_and_missing_message_are_malformed(self) -> None:
+        for body in ({"reason": "compiler-message"}, {"reason": "compiler-message", "message": {"message": "m"}},
+                     {"reason": "compiler-message", "message": {"level": 3}}):
+            with self.subTest(body=body):
+                r = run(json.dumps(body).encode() + b"\n" + FINISHED_OK)
+                self.assertNotEqual(r["state"], "PASS")
+
+    def test_unknown_lowercase_levels_stay_forward_compatible(self) -> None:
+        for level in ("failure-note", "error: internal compiler error", "future level"):
+            with self.subTest(level=level):
+                r = run(diag(level, "m") + FINISHED_OK, exit_code=0 if not level.startswith("error") else 101)
+                self.assertEqual(r["L0"]["malformed_lines"], 0)
+
+    def test_internal_compiler_error_level_counts_as_error(self) -> None:
+        r = run(diag("error: internal compiler error", "ice") + FINISHED_BAD, exit_code=101)
+        self.assertEqual((r["state"], r["L0"]["errors"]), ("FAIL", 1))
+
+
 if __name__ == "__main__":
     unittest.main()
