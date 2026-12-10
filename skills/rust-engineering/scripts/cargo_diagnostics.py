@@ -49,7 +49,8 @@ Nothing is dropped silently: omitted items are counted, cut text is marked
 Redaction: every string in the report passes one choke point first. It replaces
 home-directory paths (the current user's, --home values, and the per-user
 directory shapes of macOS, Linux and Windows), URL credentials, authorization values,
-key=value pairs whose name looks secret, private-key blocks and well-known token
+key=value pairs whose name contains a known secret name (password, pwd, passphrase,
+secret, token, api/access/private key, credential, auth, cookie headers), private-key blocks and well-known token
 shapes (GitHub, AWS access key id, Slack, OpenAI-style, JWT). `redactions` counts
 replacements. A scan finds secret shapes, not every secret; keep the raw log where
 it was produced and do not share it.
@@ -115,6 +116,7 @@ _ASSIGN = r"""\\?["']?\s{0,8}(?:(?::[^="\n;]{1,80})?\s{0,8}(?:!=|={1,2})|[:=])\s
 # literals keep a long line with no secret-like text off the regex engine.
 SECRET_RULES = (
     (("private key",), r"(?s)-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----.*?(?:-----END [A-Z ]{0,30}PRIVATE KEY-----|\Z)"),
+    (("cookie",), r"(?i)\b(?:set-)?cookie\s{0,8}[:=][^\n]*"),
     (("bearer",), r"(?i)\bbearer\s{1,8}[A-Za-z0-9._~+/=-]{8,}"),
     (("authorization",), r"(?i)authorization" + _ASSIGN + r"(?:(?:bearer|basic|token)\s{0,8})?" + _VALUE),
     (("://",), r"(?i)([a-z][a-z0-9+.-]{0,20}://)[^/\s:@\"']{1,8192}:[^/\s@\"']{1,8192}@"),
@@ -127,12 +129,12 @@ SECRET_RULES = (
     (("eyj",), r"eyJ[A-Za-z0-9_-]{8,8192}\.[A-Za-z0-9_-]{8,8192}\.[A-Za-z0-9_-]{8,8192}"),
     (("eyj",), r"eyJ[A-Za-z0-9_.-]{8192}[A-Za-z0-9_.-]*"),
     (
-        ("password", "passwd", "secret", "token", "api_key", "api-key", "apikey", "access_key", "access-key", "accesskey", "private_key", "private-key", "privatekey"),
-        r"(?i)(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[a-z0-9_.-]{0,40}" + _ASSIGN + _WRAPPED_VALUE,
+        ("password", "passwd", "pwd", "passphrase", "credential", "auth", "secret", "token", "api_key", "api-key", "apikey", "access_key", "access-key", "accesskey", "private_key", "private-key", "privatekey"),
+        r"(?i)(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|credentials?|auth(?:entication)?(?![a-z]))[a-z0-9_.-]{0,40}" + _ASSIGN + _WRAPPED_VALUE,
     ),
 )
 SECRET_SHAPES = tuple((needles, re.compile(rx)) for needles, rx in SECRET_RULES)
-URL_CREDENTIALS = SECRET_SHAPES[3][1]  # the one rule that keeps its scheme
+URL_CREDENTIALS = next(rx for needles, rx in SECRET_SHAPES if needles == ("://",))  # the one rule that keeps its scheme
 
 
 KEY_BEGIN = re.compile(r"-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----")
@@ -207,6 +209,9 @@ class Redactor:
 
 
 KEY_CHARS = 64
+# rustc level names are lowercase ("error", "warning", "note", "failure-note",
+# "error: internal compiler error"); anything else is not trusted as a level.
+LEVEL_NAME = re.compile(r"[a-z][a-z0-9 :_-]{0,63}\Z")
 
 
 def shown_counts(counter: dict, red: "Redactor") -> dict:
@@ -285,10 +290,13 @@ class Stream:
         elif reason == "are-interrupted":
             kind = obj.get("kind")
             self.interrupt = kind if kind in INTERRUPT_KINDS else "unknown"
-        elif reason == "compiler-message" and isinstance(obj.get("message"), dict):
-            message = obj["message"]
-            level = message.get("level")
-            level = level if isinstance(level, str) else "(missing)"
+        elif reason == "compiler-message":
+            message = obj.get("message")
+            level = message.get("level") if isinstance(message, dict) else None
+            if not isinstance(level, str) or not LEVEL_NAME.match(level):
+                # Not a diagnostic this reader can classify: never let it count as clean.
+                self._bad(number)
+                return
             if level == "error" or level.startswith("error:"):
                 self.error_count += 1
             elif level == "warning":
