@@ -90,31 +90,57 @@ HOME_PLACEHOLDER = "<home>"
 # Hostnames and keys below are shapes only; bracket tricks keep this file clean
 # of the repository's own hygiene rules.
 HOME_SHAPES = (
-    re.compile(r"/(?:Use[r]s|hom[e])/[^/\s\"'\\]+"),
-    re.compile(r"[A-Za-z]:\\{1,2}Use[r]s\\{1,2}[^\\\s\"']+"),
+    re.compile(r"/(?:Use[r]s|hom[e])/[^/\s\"'\\]{1,128}"),
+    re.compile(r"[A-Za-z]:\\{1,2}Use[r]s\\{1,2}[^\\\s\"']{1,128}"),
 )
-SECRET_SHAPES = tuple(
-    re.compile(rx)
-    for rx in (
-        r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)",
-        r"(?i)\b(?:authorization|proxy-authorization)\s*[:=]\s*(?:bearer|basic|token)?\s*[^\s\"',;]+",
-        r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}",
-        r"(?i)([a-z][a-z0-9+.-]*://)[^/\s:@\"']+:[^/\s@\"']+@",
-        r"gh[pousr]_[A-Za-z0-9]{20,}",
-        r"github_pat_[A-Za-z0-9_]{20,}",
-        r"(?:AKIA|ASIA)[0-9A-Z]{16}",
-        r"xox[abprs]-[A-Za-z0-9-]{10,}",
-        r"\bsk-[A-Za-z0-9_-]{20,}",
-        r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
-        r"(?i)\b[a-z0-9_.-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[a-z0-9_.-]*\s*[=:]\s*[^\s\"',;]+",
-    )
+# Every quantifier is bounded (the private-key rule alone is lazy to the end of
+# the string, and a match consumes what it scans), so one adversarial line cannot
+# make the scan superlinear.
+_QUOTED_OR_BARE = (
+    r'(?:\\"[^"\\]{0,512}\\"'  # value wrapped in backslash-escaped quotes
+    r'|"(?:[^"\\]|\\.){0,512}"'  # double-quoted value
+    r"|'[^']{0,512}'"  # single-quoted value
+    r"""|\\?["']?[^\s"',;]{1,512})"""  # bare value, or a quoted one that never closes
 )
-URL_CREDENTIALS = SECRET_SHAPES[3]
+# (cheap lowercase literals, at least one of which must occur; pattern). The
+# literals keep a long line with no secret-like text off the regex engine.
+SECRET_RULES = (
+    (("private key",), r"(?s)-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----.*?(?:-----END [A-Z ]{0,30}PRIVATE KEY-----|\Z)"),
+    (("authorization",), r"(?i)authorization\\?[\"']?\s{0,8}[:=]\s{0,8}(?:bearer|basic|token)?\s{0,8}" + _QUOTED_OR_BARE),
+    (("bearer",), r"(?i)\bbearer\s{1,8}[A-Za-z0-9._~+/=-]{8,512}"),
+    (("://",), r"(?i)([a-z][a-z0-9+.-]{0,20}://)[^/\s:@\"']{1,128}:[^/\s@\"']{1,256}@"),
+    (("ghp_", "gho_", "ghu_", "ghs_", "ghr_"), r"gh[pousr]_[A-Za-z0-9]{20,256}"),
+    (("github_pat_",), r"github_pat_[A-Za-z0-9_]{20,256}"),
+    (("akia", "asia"), r"(?:AKIA|ASIA)[0-9A-Z]{16}"),
+    (("xox",), r"xox[abprs]-[A-Za-z0-9-]{10,256}"),
+    (("sk-",), r"\bsk-[A-Za-z0-9_-]{20,256}"),
+    (("eyj",), r"eyJ[A-Za-z0-9_-]{8,1024}\.[A-Za-z0-9_-]{8,1024}\.[A-Za-z0-9_-]{8,1024}"),
+    (
+        ("password", "passwd", "secret", "token", "api_key", "api-key", "apikey", "access_key", "access-key", "accesskey", "private_key", "private-key", "privatekey"),
+        r"(?i)(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[a-z0-9_.-]{0,40}\\?[\"']?\s{0,8}[=:]\s{0,8}" + _QUOTED_OR_BARE,
+    ),
+)
+SECRET_SHAPES = tuple((needles, re.compile(rx)) for needles, rx in SECRET_RULES)
+URL_CREDENTIALS = SECRET_SHAPES[3][1]
+
+
+KEY_BEGIN = re.compile(r"-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----")
+KEY_END = re.compile(r"-----END [A-Z ]{0,30}PRIVATE KEY-----")
+
+
+def key_block_stays_open(value: str, already_open: bool) -> bool:
+    """True when a private-key block is still unterminated at the end of value."""
+    begins = [m.start() for m in KEY_BEGIN.finditer(value)]
+    ends = [m.start() for m in KEY_END.finditer(value)]
+    if begins and (not ends or begins[-1] > ends[-1]):
+        return True
+    return already_open and not ends
 
 
 class Redactor:
     def __init__(self, homes: list[str]) -> None:
         self.count = 0
+        self.in_key = False
         self.homes = sorted({h.rstrip("/\\") for h in homes if h and h.rstrip("/\\")}, key=len, reverse=True)
 
     def text(self, value: str) -> str:
@@ -122,7 +148,10 @@ class Redactor:
             value = self._sub(re.compile(re.escape(home)), HOME_PLACEHOLDER, value)
         for rx in HOME_SHAPES:
             value = self._sub(rx, HOME_PLACEHOLDER, value)
-        for rx in SECRET_SHAPES:
+        lowered = value.lower()
+        for needles, rx in SECRET_SHAPES:
+            if not any(n in lowered for n in needles):
+                continue
             if rx is URL_CREDENTIALS:
                 value = self._sub(rx, r"\g<1>" + PLACEHOLDER + "@", value)
             else:
@@ -139,13 +168,31 @@ class Redactor:
         return cut(self.text(value if isinstance(value, str) else str(value)), limit)
 
     def walk(self, obj):
+        """Redact every string of a JSON value, in document order.
+
+        A private-key block can be split over sibling strings (rustc keeps source
+        text as one entry per line), so a block opened in one string redacts every
+        later string until the one that closes it.
+        """
+        self.in_key = False
+        return self._walk(obj)
+
+    def _walk(self, obj):
         if isinstance(obj, str):
-            return self.text(obj)
+            return self._leaf(obj)
         if isinstance(obj, list):
-            return [self.walk(x) for x in obj]
+            return [self._walk(x) for x in obj]
         if isinstance(obj, dict):
-            return {self.text(str(k)): self.walk(v) for k, v in obj.items()}
+            return {self.text(str(k)): self._walk(v) for k, v in obj.items()}
         return obj
+
+    def _leaf(self, value: str) -> str:
+        if self.in_key:
+            self.in_key = key_block_stays_open(value, True)
+            self.count += 1
+            return PLACEHOLDER
+        self.in_key = key_block_stays_open(value, False)
+        return self.text(value)
 
 
 KEY_CHARS = 64
@@ -295,6 +342,15 @@ def code_of(message: dict) -> str:
 
 def build_report(s: Stream, args, caps: dict, state: str, reason: str, red: Redactor) -> dict:
     levels = {"error", "warning"}
+    cache: dict[str, dict] = {}
+
+    def safe(d: dict) -> dict:
+        """The diagnostic with every string redacted in document order, once."""
+        if d["id"] not in cache:
+            walked = red.walk(d["raw"])
+            cache[d["id"]] = {"id": d["id"], "message": walked["message"], "raw": walked}
+        return cache[d["id"]]
+
     report: dict = {
         "format": FORMAT,
         "state": state,
@@ -319,7 +375,7 @@ def build_report(s: Stream, args, caps: dict, state: str, reason: str, red: Reda
     }
     if args.level >= 1:
         groups: dict[str, dict] = {}
-        for d in s.diagnostics:
+        for d in map(safe, s.diagnostics):
             m = d["message"]
             g = groups.setdefault(code_of(m), {"code": red.cut(code_of(m), KEY_CHARS), "levels": {}, "count": 0, "first": None, "ids": []})
             g["count"] += 1
@@ -340,7 +396,7 @@ def build_report(s: Stream, args, caps: dict, state: str, reason: str, red: Reda
         shown = picked[: caps["items"]]
         report["L2"] = {
             "selected": len(picked),
-            "diagnostics": [diagnostic_view(d, red, caps) for d in shown],
+            "diagnostics": [diagnostic_view(safe(d), red, caps) for d in shown],
             "omitted": len(picked) - len(shown),
         }
     if args.level >= 3:
@@ -349,7 +405,7 @@ def build_report(s: Stream, args, caps: dict, state: str, reason: str, red: Reda
         for ident in args.id[: caps["items"]]:
             d = by_id.get(ident)
             # Redact the parsed object first: JSON escaping must not hide a secret from the scan.
-            raw[red.cut(ident, KEY_CHARS)] = None if d is None else cut(json.dumps(red.walk(d["raw"]), sort_keys=True), caps["raw"])
+            raw[red.cut(ident, KEY_CHARS)] = None if d is None else cut(json.dumps(safe(d)["raw"], sort_keys=True), caps["raw"])
         report["L3"] = {"raw": raw, "unknown_ids": [red.cut(i, KEY_CHARS) for i in args.id if i not in by_id], "ids_omitted": max(0, len(args.id) - caps["items"])}
     return report
 
