@@ -207,6 +207,11 @@ class BoundsTest(unittest.TestCase):
         report = run(data)
         self.assertEqual((report["state"], report["packages"]["untracked"] > 0), ("NOT_VERIFIED", True))
 
+    def test_line_numbers_survive_a_long_run_of_blank_lines(self) -> None:
+        data = b"root v0.1.0\n" + b"\n" * 200000 + b"nonsense\n"
+        report = run(data)
+        self.assertEqual((report["lines"], report["malformed_lines"]["line_numbers"]), (2, [200002]))
+
     def test_a_line_over_the_length_cap_is_unrecognized_not_parsed(self) -> None:
         report = run("root v0.1.0\n└── ".encode() + b"a" * 5000 + b" v1.0.0\n")
         self.assertEqual(report["malformed_lines"]["count"], 1)

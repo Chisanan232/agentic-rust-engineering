@@ -216,6 +216,41 @@ class RedactionTest(unittest.TestCase):
         text = run_raw(graph([unit(pkg=pkg), unit(pkg=pkg, features=["x"])]), "--exit", "0").stdout.decode()
         self.assertNotIn("hunter", text)
 
+    LEAK = "https://" + "u" * 50 + ":hunter2pw@h"
+
+    def test_a_credential_in_a_mode_name_is_redacted_before_the_name_is_cut(self) -> None:
+        text = run_raw(graph([unit(mode=self.LEAK)]), "--exit", "0").stdout.decode()
+        self.assertNotIn("uuuuu", text)
+        self.assertNotIn("hunter", text)
+
+    def test_a_credential_in_a_profile_name_is_redacted_before_the_name_is_cut(self) -> None:
+        data = graph([unit(profile={"name": self.LEAK})])
+        self.assertNotIn("uuuuu", run_raw(data, "--exit", "0").stdout.decode())
+
+    def test_a_credential_in_a_platform_is_redacted_before_the_name_is_cut(self) -> None:
+        self.assertNotIn("uuuuu", run_raw(graph([unit(platform=self.LEAK)]), "--exit", "0").stdout.decode())
+
+    def test_a_credential_in_a_target_kind_is_redacted_before_the_name_is_cut(self) -> None:
+        data = graph([unit(target={"kind": [self.LEAK], "name": "p"})])
+        self.assertNotIn("uuuuu", run_raw(data, "--exit", "0").stdout.decode())
+
+    def test_a_long_plain_name_is_still_cut_for_display(self) -> None:
+        mode = "m" * 200
+        shown = run(graph([unit(mode=mode)]))["unit_graph"]["by_mode"]
+        self.assertEqual([len(k) < 120 for k in shown], [True])
+
+
+class DuplicateKeyTest(unittest.TestCase):
+    def test_a_repeated_key_is_error(self) -> None:
+        body = b'{"version":1,"version":2,"units":[],"roots":[]}'
+        report = run(body)
+        self.assertEqual(report["state"], "ERROR")
+        self.assertIn("repeats an object key", report["reason"])
+
+    def test_a_repeated_key_inside_a_unit_is_error(self) -> None:
+        body = b'{"version":1,"units":[{"pkg_id":"a","pkg_id":"b"}],"roots":[]}'
+        self.assertEqual(run(body)["state"], "ERROR")
+
 
 if __name__ == "__main__":
     unittest.main()
