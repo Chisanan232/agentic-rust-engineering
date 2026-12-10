@@ -314,5 +314,27 @@ class RedactBeforeCutTest(unittest.TestCase):
         self.assertNotIn("ghp_", text)
 
 
+class QuotedAndSplitSecretsTest(unittest.TestCase):
+    def text_for(self, message: str) -> str:
+        return json.dumps(run(diag("error", message, "E0001") + FINISHED_BAD, "--level", "3", "--id", "d1", exit_code=101))
+
+    def test_quoted_assignments_are_redacted_whole(self) -> None:
+        cases = [
+            'token="abc def ghi"',
+            "api_key='k1 k2 k3'",
+            '{"password": "pw one two"}',
+            'config: \\"secret\\": \\"s1 s2 s3\\"',
+            'Authorization: "Bearer zz yy xx"',
+            'secret="never closed here',
+            "db_password = spaced out",
+        ]
+        for case in cases:
+            with self.subTest(case):
+                out = self.text_for("before " + case + " after")
+                for word in ("abc", "k1", "pw one", "s1", "zz", "never", "spaced"):
+                    self.assertNotIn(word, out)
+                self.assertIn("before", out)
+
+
 if __name__ == "__main__":
     unittest.main()
