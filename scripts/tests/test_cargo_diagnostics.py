@@ -185,5 +185,46 @@ class LevelsTest(unittest.TestCase):
         self.assertEqual(proc.stdout, b"")
 
 
+class BoundsTest(unittest.TestCase):
+    def test_huge_message_is_cut_and_marked(self) -> None:
+        r = run(read("huge-message.jsonl"), "--level", "2", "--max-text", "200", exit_code=101)
+        d = r["L2"]["diagnostics"][0]
+        self.assertIn("...[truncated", d["message"])
+        self.assertIn("...[truncated", d["rendered"])
+        self.assertLess(len(d["message"]), 300)
+
+    def test_default_output_fits_the_byte_cap(self) -> None:
+        out = subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), "--input", str(FIXTURES / "huge-message.jsonl"), "--exit", "101",
+             "--level", "3", "--id", "d1", "--max-output-bytes", "3000"],
+            capture_output=True, check=True,
+        ).stdout
+        self.assertLessEqual(len(out), 3000)
+        self.assertTrue(json.loads(out)["truncation"]["scaled_to_fit"])
+
+    def test_cap_too_small_for_anything_keeps_l0_and_says_so(self) -> None:
+        out = subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), "--input", str(FIXTURES / "errors.jsonl"), "--exit", "101",
+             "--level", "2", "--max-output-bytes", "1"],
+            capture_output=True, check=True,
+        ).stdout
+        r = json.loads(out)
+        self.assertIn("L0", r)
+        self.assertNotIn("L2", r)
+        self.assertIn("omitted", r["truncation"]["note"])
+
+    def test_item_cap_counts_what_it_omits(self) -> None:
+        data = b"".join(diag("warning", f"w{i}", f"code{i}") for i in range(30)) + FINISHED_OK
+        r = run(data, "--level", "1", "--max-items", "5")
+        self.assertEqual(len(r["L1"]["groups"]), 5)
+        self.assertEqual(r["L1"]["groups_omitted"], 25)
+        self.assertEqual(r["L0"]["counts_by_level"], {"warning": 30})
+
+    def test_many_ids_in_one_group_are_counted(self) -> None:
+        data = b"".join(diag("warning", "w", "same") for _ in range(12)) + FINISHED_OK
+        g = run(data, "--level", "1", "--max-items", "4")["L1"]["groups"][0]
+        self.assertEqual((g["count"], len(g["ids"]), g["ids_omitted"]), (12, 4, 8))
+
+
 if __name__ == "__main__":
     unittest.main()
