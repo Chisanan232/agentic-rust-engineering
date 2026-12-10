@@ -23,6 +23,22 @@ TRACKER_KEY = "HO" + "RO-" + "123"
 SESSION_URL = "https://claude." + "ai/code/session_x"
 
 
+A36 = "A1b2C3d4" * 5  # 40 alphanumeric characters
+# Secret-shaped strings, always assembled from parts so no such literal is committed.
+SECRET_SHAPES = {
+    "secret-shape-github-token": "gh" + "p_" + A36,
+    "secret-shape-github-token ": "github_" + "pat_" + A36[:30],
+    "secret-shape-anthropic-key": "sk" + "-ant-" + A36[:24],
+    "secret-shape-api-key": "sk" + "-" + A36[:34],
+    "secret-shape-aws-key-id": "AK" + "IA" + "ABCDEFGHIJKLMNOP",
+    "secret-shape-slack-token": "xo" + "xb-" + "1234567890-abcdefghij",
+    "secret-shape-google-key": "AI" + "za" + A36[:35],
+    "secret-shape-private-key-block": "-----BEGIN " + "RSA PRIVATE KEY-----",
+    "secret-shape-bearer": "Bea" + "rer " + A36[:30],
+    "secret-shape-assigned-literal": "pass" + "word = '" + A36[:20] + "'",
+}
+
+
 def git(cwd: Path, *args: str) -> str:
     return subprocess.run(["git", *GIT_ID, *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
 
@@ -138,6 +154,35 @@ class ExporterTest(unittest.TestCase):
         proc = self.export()
         self.assertEqual(proc.returncode, 1)
         self.assertIn("agent-session-url at docs/a.md:1", proc.stderr)
+
+    def test_secret_shapes_fail_closed_without_echoing_the_match(self) -> None:
+        for name, value in SECRET_SHAPES.items():
+            with self.subTest(name):
+                out = self.tmp / ("out-" + str(abs(hash(name))))
+                (self.repo / "docs" / "a.md").write_text(f"x {value} y\n", encoding="utf-8")
+                self.commit("shape " + name)
+                proc = self.export(out=out)
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertIn(name.strip() + " at docs/a.md:1", proc.stderr)
+                self.assertNotIn(A36[:20], proc.stderr + proc.stdout)
+
+    def test_long_lines_scan_in_bounded_time(self) -> None:
+        (self.repo / "docs" / "a.md").write_text("password = '" + "a" * 600_000 + "\n" + "ghp" + "_" * 600_000 + "\n", encoding="utf-8")
+        self.commit("long")
+        self.assertEqual(self.export().returncode, 0)
+
+    def test_reviewed_synthetic_fixture_is_exempt_only_while_unchanged(self) -> None:
+        rel = "scripts/tests/fixtures/cargo_diagnostics/secret-in-message.jsonl"
+        target = self.repo / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(REPO / rel, target)
+        self.commit("add reviewed fixture")
+        self.assertEqual(self.export().returncode, 0)
+        target.write_text(target.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        self.commit("edit reviewed fixture")
+        proc = self.export(out=self.tmp / "out3")
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("secret-shape", proc.stderr)
 
     def test_missing_license_fails_verification(self) -> None:
         git(self.repo, "rm", "-q", "LICENSE")

@@ -16,7 +16,7 @@ Steps, in order, each failing closed:
    outside the source repository.
 4. Verify the output: the hygiene rules of the exported tree plus publication
    markers (private agent-session URLs and trailers, names of operator-only
-   helper tools), and the LICENSE / NOTICE / community-file gates of the
+   helper tools, secret-shaped strings), and the LICENSE / NOTICE / community-file gates of the
    exported release_readiness.py.
 5. Print a manifest: source commit, tree id, file count, one sha256 line per
    file and a digest of those lines. Same commit and same script give the same
@@ -48,6 +48,15 @@ EXCLUDED_PATHS: tuple[str, ...] = (
     # Names the old repository's owner account; the new repository needs its own.
     ".github/CODEOWNERS",
 )
+
+# Reviewed synthetic fixtures that deliberately hold secret-shaped strings (they test
+# redaction). Exempt from the secret-shape rules only, and only while the file's sha256
+# is exactly the reviewed one, so any edit fails closed again. A dedicated scanner on
+# the new repository may still flag them; see docs/publication-tree.md.
+REVIEWED_SYNTHETIC_SECRET_SHAPES: dict[str, str] = {
+    "scripts/tests/fixtures/cargo_diagnostics/secret-in-message.jsonl":
+        "68b02624f167b223089263ea701c6b7a21c6a0de2be3dd06276d38dace38d91c",
+}
 
 # Brackets keep this file from matching its own rules.
 PUBLICATION_RULES: tuple[tuple[str, str], ...] = (
@@ -191,6 +200,8 @@ def verify(out: str, rows: list[tuple[str, str, str]]) -> list[str]:
             hits |= hygiene.scan_text(variant)
             for lineno, line in enumerate(variant.splitlines(), start=1):
                 hits |= {(n, lineno) for n, rx in extra if rx.search(line)}
+        if REVIEWED_SYNTHETIC_SECRET_SHAPES.get(path) == digest:
+            hits = {h for h in hits if not h[0].startswith("secret-shape-")}
         for name, lineno in sorted(hits, key=lambda h: (h[1], h[0])):
             findings.append(f"verify: {name} at {hygiene.show(path)}:{lineno}")
     actual = sorted(
@@ -255,12 +266,14 @@ def main(argv: list[str]) -> int:
             "file_count": len(rows), "manifest_sha256": digest,
             "files": [{"sha256": d, "mode": m, "path": p} for d, m, p in rows],
             "findings": findings, "excluded": list(EXCLUDED_PATHS),
+            "reviewed_secret_shape_exceptions": sorted(REVIEWED_SYNTHETIC_SECRET_SHAPES),
         }, indent=2))
     else:
         print(f"source_commit: {sha}")
         print(f"source_tree: {tree}")
         print(f"file_count: {len(rows)}")
         print(f"excluded: {', '.join(EXCLUDED_PATHS)}")
+        print(f"reviewed_secret_shape_exceptions: {', '.join(sorted(REVIEWED_SYNTHETIC_SECRET_SHAPES))}")
         print(f"manifest_sha256: {digest}")
         print(body, end="")
     if findings:

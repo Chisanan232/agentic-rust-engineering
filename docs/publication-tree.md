@@ -55,6 +55,29 @@ Public-safe by design: no matched text, account name, URL or identifier is repro
    names its evidence commit by id; that id exists only in the old repository. Reword or
    re-run the evidence in the new one before publication.
 
+Secret shapes: the verification also scans every exported file for common secret shapes
+(GitHub tokens, `sk-` and `sk-ant-` keys, AWS access key ids, Slack tokens, Google API keys,
+private-key blocks, `Bearer` values, and quoted `password`/`token`/`secret`/`api_key`
+assignments with a long literal). Each pattern is a literal prefix plus one flat character run,
+so scanning is linear in line length. A finding names the rule and location and never prints
+the matched text. One reviewed synthetic fixture that deliberately holds such strings (a
+redaction test) is exempt from these rules only while its sha256 is exactly the reviewed one;
+a dedicated scanner on the new repository may still flag it, so the owner must either keep a
+scanner allowlist entry for it or replace the fixture before publication.
+
+Limits:
+
+- The scan is a shape check, not a secret scanner. A dedicated scanner (for example
+  gitleaks) must still run on the new repository before it is published.
+- Base64, hex, URL-encoded or otherwise transformed forms of a secret or a private
+  identifier (for example an encoded tracker key) are not detected.
+- The verification runs the exported commit's own `check_hygiene.py` and
+  `release_readiness.py` (it imports them from the output). It is therefore a consistency
+  check of that commit against its own rules, not an independent trust anchor: a commit
+  whose checkers were weakened would verify against the weakened rules. Review the
+  checkers in the source commit, and run the same checkers from a trusted base in the new
+  repository.
+
 What the export proves: the exported files are exactly the listed blobs, free of the
 categories above by pattern. What it does not prove: absence of personal data or private
 facts that match no pattern, non-UTF-8 or compressed content, or anything about legal

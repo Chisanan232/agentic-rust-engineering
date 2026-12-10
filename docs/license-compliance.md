@@ -11,7 +11,7 @@ it grants or verifies no rights. It refreshes section 1 of
 
 | Check | Result | Evidence |
 |---|---|---|
-| Text equals the canonical Apache License 2.0 | PASS | The canonical text was fetched from the Apache Software Foundation's licence page and compared with `LICENSE` after trimming outer whitespace: 11,358 bytes each, identical, sha256 prefix `283ea6cc2997a1a7`. No carriage returns. It ends at the standard appendix. |
+| Text equals the canonical Apache License 2.0 | PASS | The canonical text was fetched from the Apache Software Foundation's licence page and compared with `LICENSE` after trimming outer whitespace: both files are 11,358 bytes as stored and 11,323 bytes trimmed, and the trimmed texts are identical (sha256 prefix `283ea6cc2997a1a7`). No carriage returns. It ends at the standard appendix. |
 | File is byte-pinned by the release gate | PASS | `scripts/release_readiness.py` compares the whole file's sha256 (`c95bae1d1ce0...`) with a constant (gate `license`). The pin protects against later edits; the comparison above ties it to the standard text. |
 | Declared licence agrees across the repository | PASS | `Apache-2.0` in `plugin.json`, `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`; the licence is named in `README.md`, `CONTRIBUTING.md` and `CHANGELOG.md`. |
 
