@@ -29,6 +29,7 @@ UTILITIES = (
     "evaluation/harness/score_cohort.py",
     "evaluation/harness/score_wiring.py",
     "evaluation/harness/score_signals.py",
+    "scripts/build_publication_tree.py",
     "scripts/check_schemas.py",
     "scripts/check_hygiene.py",
     "scripts/check_patterns.py",
