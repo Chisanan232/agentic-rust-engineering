@@ -262,7 +262,7 @@ def info_total(definition: "TokenDefinition", per_call: list[dict], components: 
 
 
 PRICE_COMPONENTS = ("input", "cache_creation", "cache_read", "output")
-COST_MEASURED, COST_ESTIMATE, COST_NOT_COMPUTED = "measured", "estimate", "not_computed"
+COST_MEASURED, COST_ESTIMATE, COST_NOT_COMPUTED, COST_PARTIAL = "measured", "estimate", "not_computed", "partial"
 
 
 def estimate_usd(price_table: dict | None, calls: list[dict]) -> float | None:
@@ -725,14 +725,17 @@ class Cohort:
         return (est, COST_ESTIMATE) if est is not None else (None, COST_NOT_COMPUTED)
 
     def effective_cost(self) -> tuple[float | None, bool, str]:
-        """(sum over agents, a result carried no valid cost, basis): `measured` when every counted agent is measured, `estimate` when any is an estimate, `not_computed`
-        when none could be computed. Call with the lock held."""
+        """(sum over agents, a result carried no valid cost, basis): `measured` when every agent is measured, `mixed` when measured and estimated figures are both present, `estimate` when all figures are estimates,
+        `partial` when some agent has none (the sum covers the known part only), `not_computed` when none could be computed. Call with the lock held."""
         parts = [self.agent_cost(s) for s in self.states]
         known = [v for v, _ in parts if v is not None]
         unknown = any(self.result_seen(s) and s.cost_usd is None for s in self.states)
         if not known:
             return None, unknown, COST_NOT_COMPUTED
-        return math.fsum(known), unknown, (COST_ESTIMATE if any(b == COST_ESTIMATE for _, b in parts) else COST_MEASURED)
+        if any(b == COST_NOT_COMPUTED for _, b in parts):  # an agent's spend is missing: the figure covers the known part only and is never called measured or estimate
+            return math.fsum(known), unknown, COST_PARTIAL
+        bases = {b for _, b in parts}
+        return math.fsum(known), unknown, ("mixed" if bases == {COST_MEASURED, COST_ESTIMATE} else COST_ESTIMATE if COST_ESTIMATE in bases else COST_MEASURED)
 
     def cost_reached(self) -> bool:
         """The USD stop: the best available total (measured, else estimated) is at or past the stop, or a result carried no cost (spend can then not be shown to respect the

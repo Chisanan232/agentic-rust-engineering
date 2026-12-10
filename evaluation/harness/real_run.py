@@ -1278,6 +1278,8 @@ def _cost_accounting(cohort, ctx: dict) -> dict:
     known = [v for v, _ in parts if v is not None]
     if not known:
         basis = launcher.COST_NOT_COMPUTED
+    elif len(known) < len(parts):
+        basis = launcher.COST_PARTIAL  # some agent has no figure: the combined figure is the known part only
     elif not estimated:
         basis = launcher.COST_MEASURED
     else:
