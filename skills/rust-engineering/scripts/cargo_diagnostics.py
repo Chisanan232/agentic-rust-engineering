@@ -95,35 +95,44 @@ HOME_SHAPES = (
     re.compile(r"/(?:Use[r]s|hom[e])/[^/\s\"'\\]{1,128}"),
     re.compile(r"[A-Za-z]:\\{1,2}Use[r]s\\{1,2}[^\\\s\"']{1,128}"),
 )
-# Every quantifier is bounded (the private-key rule alone is lazy to the end of
-# the string, and a match consumes what it scans), so one adversarial line cannot
-# make the scan superlinear.
-_QUOTED_OR_BARE = (
-    r'(?:\\"[^"\\]{0,512}\\"'  # value wrapped in backslash-escaped quotes
-    r'|"(?:[^"\\]|\\.){0,512}"'  # double-quoted value
-    r"|'[^']{0,512}'"  # single-quoted value
-    r"""|\\?["']?[^\s"',;]{1,512})"""  # bare value, or a quoted one that never closes
+# Scan cost: a match consumes what it scans, so terminal value classes are
+# greedy and unbounded (linear). A class that a delimiter must follow (URL
+# credentials, JWT parts) is bounded at 8192, with a second rule that redacts the
+# whole non-space run when that bound is exceeded.
+_VALUE = (
+    r'(?:\\"[^"\\\n]{0,512}\\"'  # value wrapped in backslash-escaped quotes
+    r'|"(?:[^"\\\n]|\\.){0,512}"'  # double-quoted value
+    r"|'[^'\n]{0,512}'"  # single-quoted value
+    r'|\\?"[^"\n]*'  # double quote that never closes: to the end of the line
+    r"|'[^'\n]*"  # single quote that never closes
+    r"""|[^\s"',;]+)"""  # bare value
 )
+# Rust: `Some("..")`, `String::from("..")` around the value.
+_WRAPPED_VALUE = r"(?:[A-Za-z_][A-Za-z0-9_:]{0,40}\(\s{0,8})?" + _VALUE
+# After a key name: a closing quote, then `: Type =`, `==`, `!=`, `=` or `:`.
+_ASSIGN = r"""\\?["']?\s{0,8}(?:(?::[^="\n;]{1,80})?\s{0,8}(?:!=|={1,2})|[:=])\s{0,8}"""
 # (cheap lowercase literals, at least one of which must occur; pattern). The
 # literals keep a long line with no secret-like text off the regex engine.
 SECRET_RULES = (
     (("private key",), r"(?s)-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----.*?(?:-----END [A-Z ]{0,30}PRIVATE KEY-----|\Z)"),
-    (("authorization",), r"(?i)authorization\\?[\"']?\s{0,8}[:=]\s{0,8}(?:bearer|basic|token)?\s{0,8}" + _QUOTED_OR_BARE),
-    (("bearer",), r"(?i)\bbearer\s{1,8}[A-Za-z0-9._~+/=-]{8,512}"),
-    (("://",), r"(?i)([a-z][a-z0-9+.-]{0,20}://)[^/\s:@\"']{1,128}:[^/\s@\"']{1,256}@"),
-    (("ghp_", "gho_", "ghu_", "ghs_", "ghr_"), r"gh[pousr]_[A-Za-z0-9]{20,256}"),
-    (("github_pat_",), r"github_pat_[A-Za-z0-9_]{20,256}"),
+    (("bearer",), r"(?i)\bbearer\s{1,8}[A-Za-z0-9._~+/=-]{8,}"),
+    (("authorization",), r"(?i)authorization" + _ASSIGN + r"(?:(?:bearer|basic|token)\s{0,8})?" + _VALUE),
+    (("://",), r"(?i)([a-z][a-z0-9+.-]{0,20}://)[^/\s:@\"']{1,8192}:[^/\s@\"']{1,8192}@"),
+    (("://",), r"(?i)[a-z][a-z0-9+.-]{0,20}://[^/\s\"']{8192}[^\s\"']*"),
+    (("ghp_", "gho_", "ghu_", "ghs_", "ghr_"), r"gh[pousr]_[A-Za-z0-9]{20,}"),
+    (("github_pat_",), r"github_pat_[A-Za-z0-9_]{20,}"),
     (("akia", "asia"), r"(?:AKIA|ASIA)[0-9A-Z]{16}"),
-    (("xox",), r"xox[abprs]-[A-Za-z0-9-]{10,256}"),
-    (("sk-",), r"\bsk-[A-Za-z0-9_-]{20,256}"),
-    (("eyj",), r"eyJ[A-Za-z0-9_-]{8,1024}\.[A-Za-z0-9_-]{8,1024}\.[A-Za-z0-9_-]{8,1024}"),
+    (("xox",), r"xox[abprs]-[A-Za-z0-9-]{10,}"),
+    (("sk-",), r"\bsk-[A-Za-z0-9_-]{20,}"),
+    (("eyj",), r"eyJ[A-Za-z0-9_-]{8,8192}\.[A-Za-z0-9_-]{8,8192}\.[A-Za-z0-9_-]{8,8192}"),
+    (("eyj",), r"eyJ[A-Za-z0-9_.-]{8192}[A-Za-z0-9_.-]*"),
     (
         ("password", "passwd", "secret", "token", "api_key", "api-key", "apikey", "access_key", "access-key", "accesskey", "private_key", "private-key", "privatekey"),
-        r"(?i)(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[a-z0-9_.-]{0,40}\\?[\"']?\s{0,8}[=:]\s{0,8}" + _QUOTED_OR_BARE,
+        r"(?i)(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|private[_-]?key)[a-z0-9_.-]{0,40}" + _ASSIGN + _WRAPPED_VALUE,
     ),
 )
 SECRET_SHAPES = tuple((needles, re.compile(rx)) for needles, rx in SECRET_RULES)
-URL_CREDENTIALS = SECRET_SHAPES[3][1]
+URL_CREDENTIALS = SECRET_SHAPES[3][1]  # the one rule that keeps its scheme
 
 
 KEY_BEGIN = re.compile(r"-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----")
@@ -200,6 +209,15 @@ class Redactor:
 KEY_CHARS = 64
 
 
+def shown_counts(counter: dict, red: "Redactor") -> dict:
+    """Names redacted then cut for display; counts of names that collide add up."""
+    out: dict[str, int] = {}
+    for key, n in sorted(counter.items()):
+        shown = red.cut(key, KEY_CHARS)
+        out[shown] = out.get(shown, 0) + n
+    return dict(sorted(out.items()))
+
+
 def bump(counter: dict, key: str, limit: int = 20) -> None:
     """Count key; past `limit` distinct keys, new ones share the "(other)" bucket."""
     if key not in counter and len(counter) >= limit:
@@ -260,7 +278,7 @@ class Stream:
             self._bad(number)
             return
         reason = obj.get("reason")
-        reason = cut(reason, KEY_CHARS) if isinstance(reason, str) else "(missing)"
+        reason = reason if isinstance(reason, str) else "(missing)"
         bump(self.reasons, reason)
         if reason == "build-finished":
             self.finished.append(obj.get("success") is True)
@@ -275,7 +293,7 @@ class Stream:
                 self.error_count += 1
             elif level == "warning":
                 self.warning_count += 1
-            bump(self.levels, cut(level, KEY_CHARS))
+            bump(self.levels, level)
             self.diagnostics.append({"id": f"d{len(self.diagnostics) + 1}", "message": message, "raw": obj})
 
     @property
@@ -368,11 +386,11 @@ def build_report(s: Stream, args, caps: dict, state: str, reason: str, red: Reda
             "exit": args.exit,
             "interrupted": args.interrupted or s.interrupt,
             "build_finished": {"seen": len(s.finished), "success": bool(s.finished) and all(s.finished)},
-            "counts_by_level": dict(sorted(s.levels.items())),
+            "counts_by_level": shown_counts(s.levels, red),
             "errors": s.errors,
             "warnings": s.warning_count,
-            "other_levels": sorted(k for k in s.levels if k not in levels and not k.startswith("error:")),
-            "messages_by_reason": dict(sorted(s.reasons.items())),
+            "other_levels": sorted(shown_counts({k: 1 for k in s.levels if k not in levels and not k.startswith("error:")}, red)),
+            "messages_by_reason": shown_counts(s.reasons, red),
             "lines": s.lines,
             "malformed_lines": s.malformed_count,
             "malformed_line_numbers": s.malformed,
