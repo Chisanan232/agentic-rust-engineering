@@ -95,5 +95,48 @@ class UnitTest(unittest.TestCase):
         self.assertEqual([d["id"] for d in a.diagnostics], [d["id"] for d in b.diagnostics])
 
 
+class StreamIntegrityTest(unittest.TestCase):
+    def test_malformed_lines_are_counted_and_located(self) -> None:
+        r = run(read("malformed-lines.jsonl"))
+        self.assertEqual(r["L0"]["malformed_lines"], 2)
+        self.assertEqual(r["L0"]["malformed_line_numbers"], [2, 3])
+        self.assertEqual(r["L0"]["counts_by_level"], {"warning": 1})
+
+    def test_non_object_json_is_malformed(self) -> None:
+        r = run(b"42\n[]\n" + FINISHED_OK)
+        self.assertEqual(r["L0"]["malformed_lines"], 2)
+        self.assertEqual(r["state"], "NOT_VERIFIED")
+
+    def test_invalid_utf8_line_is_malformed(self) -> None:
+        r = run(b"\xff\xfe\n" + FINISHED_OK)
+        self.assertEqual(r["L0"]["malformed_lines"], 1)
+
+    def test_truncated_stream_is_error_even_if_cut_line_parses(self) -> None:
+        r = run(FINISHED_OK.rstrip(b"\n"))
+        self.assertEqual(r["state"], "ERROR")
+        self.assertTrue(r["L0"]["truncated_stream"])
+
+    def test_empty_and_blank_input_is_error(self) -> None:
+        for data in (b"", b"\n\n  \n"):
+            self.assertEqual(run(data)["state"], "ERROR")
+
+    def test_in_stream_and_flag_interruption_are_error_even_with_clean_stream(self) -> None:
+        clean = read("clean-build.jsonl")
+        self.assertEqual(run(clean, "--interrupted", "timeout")["state"], "ERROR")
+        marker = b'{"reason":"are-interrupted","kind":"cancelled"}\n'
+        r = run(clean + marker)
+        self.assertEqual(r["state"], "ERROR")
+        self.assertEqual(r["L0"]["interrupted"], "cancelled")
+
+    def test_input_over_cap_is_error(self) -> None:
+        r = run(read("clean-build.jsonl"), "--max-input-bytes", "50")
+        self.assertEqual(r["state"], "ERROR")
+        self.assertIn("exceeds", r["reason"])
+
+    def test_crlf_lines_parse(self) -> None:
+        r = run(read("clean-build.jsonl").replace(b"\n", b"\r\n"))
+        self.assertEqual(r["state"], "PASS")
+
+
 if __name__ == "__main__":
     unittest.main()
