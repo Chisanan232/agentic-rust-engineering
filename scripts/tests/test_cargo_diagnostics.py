@@ -279,5 +279,40 @@ class RedactionTest(unittest.TestCase):
         self.assertEqual(r["redactions"], 0)
 
 
+class RedactBeforeCutTest(unittest.TestCase):
+    TOKEN = "ghp_" + "Q1w2E3r4T5y6U7i8O9p0"  # secret-shaped, synthetic
+
+    def straddling(self, cap_text: int) -> bytes:
+        # The token starts a few characters before the cap, so a cut-then-scan order leaves "ghp_Q1w".
+        pad = "x" * (cap_text - 7)
+        return diag("error", pad + self.TOKEN + " tail", "E0001") + FINISHED_BAD
+
+    def test_secret_straddling_the_text_cap_leaks_no_prefix(self) -> None:
+        for cap in (100, 200, 413):
+            with self.subTest(cap=cap):
+                text = json.dumps(run(self.straddling(cap), "--level", "2", "--max-text", str(cap), exit_code=101))
+                self.assertNotIn("ghp_", text)
+                self.assertNotIn("Q1w2", text)
+
+    def test_secret_straddling_the_l1_first_message_cap(self) -> None:
+        text = json.dumps(run(self.straddling(100), "--level", "1", "--max-text", "100", exit_code=101))
+        self.assertNotIn("ghp_", text)
+
+    def test_secret_straddling_the_l3_raw_cap_leaks_no_prefix(self) -> None:
+        for cap in range(20, 60, 7):
+            with self.subTest(cap=cap):
+                data = diag("error", "y" * 40 + self.TOKEN, "E0001") + FINISHED_BAD
+                text = json.dumps(run(data, "--level", "3", "--id", "d1", "--max-text", str(cap), exit_code=101))
+                self.assertNotIn("ghp_", text)
+
+    def test_l3_raw_is_redacted_for_nested_and_escaped_values(self) -> None:
+        msg = {"level": "error", "message": "m", "spans": [{"label": "see " + self.TOKEN, "file_name": "a.rs"}],
+               "children": [{"message": "k " + self.TOKEN}], "rendered": "r\n" + self.TOKEN}
+        data = json.dumps({"reason": "compiler-message", "message": msg}).encode() + b"\n" + FINISHED_BAD
+        text = json.dumps(run(data, "--level", "3", "--id", "d1", exit_code=101))
+        self.assertNotIn("Q1w2", text)
+        self.assertNotIn("ghp_", text)
+
+
 if __name__ == "__main__":
     unittest.main()
