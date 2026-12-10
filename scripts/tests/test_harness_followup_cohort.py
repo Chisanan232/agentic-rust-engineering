@@ -38,6 +38,28 @@ class EstimateTest(unittest.TestCase):
         self.assertIsNone(launcher.estimate_usd(RATES, [call(input=5, cache_read=None)]))
 
 
+class EffectiveCostBasisTest(unittest.TestCase):
+    def basis(self, *agents: tuple) -> tuple:
+        """Each agent is (reported cost or None, calls); a table makes calls estimable."""
+        states = [types.SimpleNamespace(cost_usd=c, calls={i: v for i, v in enumerate(calls)}, flags=set()) for c, calls in agents]
+        cohort = types.SimpleNamespace(states=states, cfg=types.SimpleNamespace(price_table=RATES), result_seen=launcher.Cohort.result_seen)
+        cohort.agent_cost = lambda st: launcher.Cohort.agent_cost(cohort, st)
+        total, unknown, basis = launcher.Cohort.effective_cost(cohort)
+        return (None if total is None else round(total, 6)), basis
+
+    def test_a_measured_agent_beside_a_not_computed_one_is_partial_never_measured(self) -> None:
+        self.assertEqual(self.basis((3.0, []), (None, [])), (3.0, "partial"))
+
+    def test_an_estimate_beside_a_not_computed_agent_is_partial_and_nothing_known_is_not_computed(self) -> None:
+        self.assertEqual(self.basis((None, [call(input=1_000_000)]), (None, [])), (1.0, "partial"))
+        self.assertEqual(self.basis((None, []), (None, [])), (None, "not_computed"))
+
+    def test_complete_figures_keep_their_basis(self) -> None:
+        self.assertEqual(self.basis((3.0, []), (2.0, [])), (5.0, "measured"))
+        self.assertEqual(self.basis((None, [call(input=1_000_000)]), (None, [call(output=1_000_000)])), (4.0, "estimate"))
+        self.assertEqual(self.basis((3.0, []), (None, [call(input=1_000_000)])), (4.0, "mixed"))
+
+
 class LauncherLimitsTest(base.GateCase):
     def cohort(self, **over):
         cfg = dict(token_definition=launcher.TokenDefinition(list(rr.OPTION_C_PRIMARY["components"])), token_cap=100_000, primary_stop=85_000,
@@ -230,10 +252,10 @@ class CostAccountingTest(FollowupCase):
         res = self.run_c([usage(0, cache_read=900_000)])  # 900,000 reads x 5.0 per million = 4.50, past the 4.25 stop; the backstop (1,800,000) is not reached
         acct = res["cost_accounting"]
         self.assertEqual(res["stopped_by_limits"], ["cost"])
-        self.assertEqual((acct["combined_basis"], acct["measured_usd"]), ("estimate", col.NOT_MEASURED))
+        self.assertEqual((acct["combined_basis"], acct["measured_usd"], acct["combined_complete"]), ("partial", col.NOT_MEASURED, False))  # the idle second agent has no figure
         self.assertAlmostEqual(acct["estimated_usd"], 4.5)
         self.assertEqual({a["basis"] for a in acct["per_agent"]}, {"estimate", "not_computed"})
-        self.assertEqual(acct["at_stop_decision"]["basis"], "estimate")
+        self.assertEqual(acct["at_stop_decision"]["basis"], "partial")
         self.assertEqual(acct["price_table"], PRICE)
         self.assertEqual(res["api_cost_usd"], col.NOT_MEASURED)  # the measured figure is never filled from an estimate
         self.assertTrue(acct["usd_stop_is_best_effort"])
@@ -249,7 +271,9 @@ class CostAccountingTest(FollowupCase):
         res = self.run_c([usage(0, input=1000), {"event": "cost", "usd": 4.3}])
         acct = res["cost_accounting"]
         self.assertEqual(res["stopped_by_limits"], ["cost"])
-        self.assertEqual((acct["combined_basis"], acct["measured_usd"], acct["estimated_usd"]), ("measured", 4.3, col.NOT_MEASURED))
+        self.assertEqual((acct["combined_basis"], acct["measured_usd"], acct["estimated_usd"]), ("partial", 4.3, col.NOT_MEASURED))
+        self.assertFalse(acct["combined_complete"])
+        self.assertEqual(acct["at_stop_decision"], {"usd": 4.3, "basis": "partial"})  # never `measured` while another agent's spend is missing
         self.assertIn("measured", {a["basis"] for a in acct["per_agent"]})
         self.assertEqual(res["api_cost_usd"], 4.3)
 
