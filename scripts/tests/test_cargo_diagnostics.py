@@ -138,5 +138,52 @@ class StreamIntegrityTest(unittest.TestCase):
         self.assertEqual(r["state"], "PASS")
 
 
+class LevelsTest(unittest.TestCase):
+    ERR = read("errors.jsonl")
+
+    def test_default_is_l0_only(self) -> None:
+        r = run(self.ERR, exit_code=101)
+        self.assertEqual(r["level_reached"], 0)
+        self.assertNotIn("L1", r)
+        self.assertEqual(r["L0"]["counts_by_level"], {"error": 3, "warning": 1})
+        self.assertFalse(r["L0"]["build_finished"]["success"])
+
+    def test_l1_groups_by_code_with_ids(self) -> None:
+        r = run(self.ERR, "--level", "1", exit_code=101)
+        groups = {g["code"]: g for g in r["L1"]["groups"]}
+        self.assertEqual(set(groups), {"E0308", "E0425", "unused_variables", "-"})
+        self.assertEqual(groups["E0308"]["ids"], ["d2"])
+        self.assertEqual(groups["-"]["first"], "aborting due to 2 previous errors")
+        self.assertNotIn("L2", r)
+
+    def test_l2_defaults_to_errors_with_primary_spans_only(self) -> None:
+        r = run(self.ERR, "--level", "2", exit_code=101)
+        shown = r["L2"]["diagnostics"]
+        self.assertEqual([d["id"] for d in shown], ["d2", "d3", "d4"])
+        spans = shown[0]["primary_spans"]
+        self.assertEqual(len(spans), 1)
+        self.assertEqual((spans[0]["file"], spans[0]["line"], spans[0]["column"]), ("src/lib.rs", 7, 18))
+        self.assertIn("error[E0308]", shown[0]["rendered"])
+
+    def test_l2_selects_by_code_and_by_id(self) -> None:
+        r = run(self.ERR, "--level", "2", "--code", "unused_variables", "--id", "d3", exit_code=101)
+        self.assertEqual([d["id"] for d in r["L2"]["diagnostics"]], ["d1", "d3"])
+
+    def test_l3_returns_raw_only_for_named_ids(self) -> None:
+        r = run(self.ERR, "--level", "3", "--id", "d3", "--id", "d99", exit_code=101)
+        self.assertEqual(set(r["L3"]["raw"]), {"d3", "d99"})
+        self.assertIsNone(r["L3"]["raw"]["d99"])
+        self.assertEqual(r["L3"]["unknown_ids"], ["d99"])
+        self.assertEqual(json.loads(r["L3"]["raw"]["d3"])["message"]["code"]["code"], "E0425")
+
+    def test_l3_without_id_is_a_usage_error(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), "--input", "-", "--level", "3"],
+            input=self.ERR, capture_output=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stdout, b"")
+
+
 if __name__ == "__main__":
     unittest.main()
