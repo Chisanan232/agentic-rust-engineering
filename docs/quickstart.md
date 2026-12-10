@@ -52,8 +52,8 @@ Standard library only, local, no network (Python 3). From a clone:
         --metadata metadata.json --changed src/lib.rs
 
 `metadata.json` is the output of `cargo metadata --offline --locked
---format-version 1`. Also present: `test_receipt.py`, `evidence_applicability.py`
-and `compare_benchmarks.py`; each prints its usage in its header.
+--format-version 1`. Also present: `test_receipt.py`, `cargo_diagnostics.py`,
+`evidence_applicability.py` and `compare_benchmarks.py`; each prints its usage in its header.
 
 ## Checkers
 
