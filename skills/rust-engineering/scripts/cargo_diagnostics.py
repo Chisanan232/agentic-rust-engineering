@@ -38,7 +38,8 @@ States (the vocabulary of the verification patterns):
 Exit status of this tool: 0 a report was written (read `state`), 2 usage or
 environment error with no report.
 
-Bounds: lists show at most --max-items entries (default 20), every text value at
+Bounds: distinct reason and level names are capped at 20 (the rest count under
+"(other)") and each name at 64 characters; lists show at most --max-items entries (default 20), every text value at
 most --max-text characters (default 2000), the whole report at most
 --max-output-bytes (default 65536); when it does not fit, caps are scaled down and
 `truncation` says so. Input over --max-input-bytes (default 33554432) is ERROR.
@@ -81,6 +82,7 @@ DEFAULT_MAX_ITEMS = 20
 DEFAULT_MAX_TEXT = 2000
 DEFAULT_MAX_OUTPUT = 65536
 DEFAULT_MAX_INPUT = 32 * 1024 * 1024
+MIN_OUTPUT_BYTES = 32  # room for the bare {"state": ...} fallback
 MAX_MALFORMED_LISTED = 5
 INTERRUPT_KINDS = ("timeout", "cancelled")
 NO_CODE = "-"
@@ -224,6 +226,8 @@ class Stream:
         self.malformed_count = 0
         self.reasons: dict[str, int] = {}
         self.levels: dict[str, int] = {}
+        self.error_count = 0
+        self.warning_count = 0
         self.diagnostics: list[dict] = []  # {id, message, raw}
         self.finished: list[bool] = []
         self.interrupt: str | None = None
@@ -256,8 +260,8 @@ class Stream:
             self._bad(number)
             return
         reason = obj.get("reason")
-        reason = reason if isinstance(reason, str) else "(missing)"
-        self.reasons[reason] = self.reasons.get(reason, 0) + 1
+        reason = cut(reason, KEY_CHARS) if isinstance(reason, str) else "(missing)"
+        bump(self.reasons, reason)
         if reason == "build-finished":
             self.finished.append(obj.get("success") is True)
         elif reason == "are-interrupted":
@@ -267,12 +271,16 @@ class Stream:
             message = obj["message"]
             level = message.get("level")
             level = level if isinstance(level, str) else "(missing)"
-            self.levels[level] = self.levels.get(level, 0) + 1
+            if level == "error" or level.startswith("error:"):
+                self.error_count += 1
+            elif level == "warning":
+                self.warning_count += 1
+            bump(self.levels, cut(level, KEY_CHARS))
             self.diagnostics.append({"id": f"d{len(self.diagnostics) + 1}", "message": message, "raw": obj})
 
     @property
     def errors(self) -> int:
-        return sum(n for lvl, n in self.levels.items() if lvl == "error" or lvl.startswith("error:"))
+        return self.error_count
 
 
 def classify(s: Stream, exit_code: int | None, interrupted: str | None) -> tuple[str, str]:
@@ -362,8 +370,8 @@ def build_report(s: Stream, args, caps: dict, state: str, reason: str, red: Reda
             "build_finished": {"seen": len(s.finished), "success": bool(s.finished) and all(s.finished)},
             "counts_by_level": dict(sorted(s.levels.items())),
             "errors": s.errors,
-            "warnings": s.levels.get("warning", 0),
-            "other_levels": sorted(k for k in s.levels if k not in levels),
+            "warnings": s.warning_count,
+            "other_levels": sorted(k for k in s.levels if k not in levels and not k.startswith("error:")),
             "messages_by_reason": dict(sorted(s.reasons.items())),
             "lines": s.lines,
             "malformed_lines": s.malformed_count,
@@ -433,12 +441,23 @@ def render(s: Stream, args, state: str, reason: str, homes: list[str]) -> str:
         out = json.dumps(report, indent=2, sort_keys=True) + "\n"
         if len(out.encode("utf-8")) <= args.max_output_bytes:
             return out
-    report = redactor.walk({
-        "format": FORMAT, "state": state, "reason": reason, "L0": build_report(s, args, caps, state, reason, redactor)["L0"],
-        "truncation": {"scaled_to_fit": True, "note": "levels above L0 omitted: --max-output-bytes too small"},
-    })
-    report["redactions"] = redactor.count
-    return json.dumps(report, sort_keys=True) + "\n"
+    # Nothing above fit: L0 alone, then a fixed minimal report, then a bare state.
+    redactor = Redactor(homes)
+    l0_args = argparse.Namespace(**{**vars(args), "level": 0})
+    l0 = redactor.walk(build_report(s, l0_args, caps, state, reason, redactor))
+    l0["truncation"] = {"scaled_to_fit": True, "note": "levels above L0 omitted: --max-output-bytes too small"}
+    l0["redactions"] = redactor.count
+    out = json.dumps(l0, sort_keys=True) + "\n"
+    if len(out.encode("utf-8")) <= args.max_output_bytes:
+        return out
+    for minimal in (
+        {"format": FORMAT, "state": state, "reason": cut(reason, 120), "truncation": {"scaled_to_fit": True, "note": "levels above L0 omitted: --max-output-bytes too small"}},
+        {"state": state},
+    ):
+        out = json.dumps(minimal, sort_keys=True) + "\n"
+        if len(out.encode("utf-8")) <= args.max_output_bytes:
+            return out
+    return ""
 
 
 def parse_args(argv: list[str]):
@@ -455,9 +474,11 @@ def parse_args(argv: list[str]):
     p.add_argument("--max-input-bytes", type=int, default=DEFAULT_MAX_INPUT)
     p.add_argument("--home", action="append", default=[])
     args = p.parse_args(argv)
-    for name in ("max_items", "max_text", "max_output_bytes", "max_input_bytes"):
+    for name in ("max_items", "max_text", "max_input_bytes"):
         if getattr(args, name) < 1:
             p.error(f"--{name.replace('_', '-')} must be positive")
+    if args.max_output_bytes < MIN_OUTPUT_BYTES:
+        p.error(f"--max-output-bytes must be at least {MIN_OUTPUT_BYTES}")
     if args.exit is not None and not -255 <= args.exit <= 255:
         p.error("--exit must be within -255..255")
     if args.level == 3 and not args.id:

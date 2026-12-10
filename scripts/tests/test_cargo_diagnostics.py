@@ -202,16 +202,35 @@ class BoundsTest(unittest.TestCase):
         self.assertLessEqual(len(out), 3000)
         self.assertTrue(json.loads(out)["truncation"]["scaled_to_fit"])
 
-    def test_cap_too_small_for_anything_keeps_l0_and_says_so(self) -> None:
+    def test_cap_too_small_for_levels_keeps_l0_and_says_so(self) -> None:
         out = subprocess.run(
             [sys.executable, "-I", str(SCRIPT), "--input", str(FIXTURES / "errors.jsonl"), "--exit", "101",
-             "--level", "2", "--max-output-bytes", "1"],
+             "--level", "2", "--max-output-bytes", "1200"],
             capture_output=True, check=True,
         ).stdout
         r = json.loads(out)
+        self.assertLessEqual(len(out), 1200)
         self.assertIn("L0", r)
         self.assertNotIn("L2", r)
         self.assertIn("omitted", r["truncation"]["note"])
+
+    def test_tiny_cap_still_holds_and_keeps_the_state(self) -> None:
+        for cap in (32, 64, 300):
+            out = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT), "--input", str(FIXTURES / "errors.jsonl"), "--exit", "101",
+                 "--level", "2", "--max-output-bytes", str(cap)],
+                capture_output=True, check=True,
+            ).stdout
+            with self.subTest(cap=cap):
+                self.assertLessEqual(len(out), cap)
+                self.assertEqual(json.loads(out)["state"], "FAIL")
+
+    def test_cap_below_the_floor_is_a_usage_error(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, "-I", str(SCRIPT), "--input", "-", "--max-output-bytes", "8"],
+            input=b"", capture_output=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 2)
 
     def test_item_cap_counts_what_it_omits(self) -> None:
         data = b"".join(diag("warning", f"w{i}", f"code{i}") for i in range(30)) + FINISHED_OK
