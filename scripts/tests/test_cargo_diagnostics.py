@@ -513,5 +513,28 @@ class UnclassifiableMessageTest(unittest.TestCase):
         self.assertEqual((r["state"], r["L0"]["errors"]), ("FAIL", 1))
 
 
+class KnownSecretNamesTest(unittest.TestCase):
+    def out(self, message: str) -> str:
+        return json.dumps(run(diag("error", message, "E0001") + FINISHED_BAD, "--level", "3", "--id", "d1", exit_code=101))
+
+    def test_each_known_name_is_redacted(self) -> None:
+        cases = ["pwd=zqv1", 'passphrase: "zqv1 zqv2"', "credential = zqv1", 'credentials: "zqv1"', "auth=zqv1",
+                 "auth_token: zqv1", "authentication = zqv1", "let pwd: String = \"zqv1\";", "DB_PWD=zqv1"]
+        for case in cases:
+            with self.subTest(case):
+                self.assertNotIn("zqv", self.out("x " + case))
+
+    def test_cookie_header_form_redacts_the_rest_of_the_line(self) -> None:
+        out = self.out("Cookie: sid=zqv1; theme=zqv2\nnext line stays")
+        self.assertNotIn("zqv", out)
+        self.assertIn("next line stays", out)
+        self.assertNotIn("zqv", self.out("Set-Cookie: session=zqv3; Path=/"))
+
+    def test_names_that_merely_start_with_auth_are_left_alone(self) -> None:
+        out = self.out("author: zqv1 and authority=zqv2")
+        self.assertIn("zqv1", out)
+        self.assertIn("zqv2", out)
+
+
 if __name__ == "__main__":
     unittest.main()
