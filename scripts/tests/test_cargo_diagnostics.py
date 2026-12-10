@@ -388,5 +388,31 @@ class AdversarialInputTest(unittest.TestCase):
                 self.assertLess(time.monotonic() - started, 20)
 
 
+class DistinctNameCapTest(unittest.TestCase):
+    def test_many_reasons_and_levels_are_bucketed_not_listed(self) -> None:
+        lines = b"".join(json.dumps({"reason": f"r{i}-" + "z" * 500}).encode() + b"\n" for i in range(200))
+        lines += b"".join(diag(f"lvl{i}", "m") for i in range(200))
+        r = run(lines + diag("error", "e") + diag("warning", "w") + FINISHED_BAD, exit_code=101)
+        l0 = r["L0"]
+        self.assertLessEqual(len(l0["messages_by_reason"]), 21)
+        self.assertEqual(sum(l0["messages_by_reason"].values()), 200 + 402 + 1)
+        self.assertIn("(other)", l0["messages_by_reason"])
+        self.assertTrue(all(len(k) < 100 for k in l0["messages_by_reason"]))
+        self.assertLessEqual(len(l0["counts_by_level"]), 21)
+        self.assertEqual(sum(l0["counts_by_level"].values()), 202)
+
+    def test_error_and_warning_counts_survive_bucketing(self) -> None:
+        many = b"".join(diag(f"lvl{i}", "m") for i in range(50))
+        r = run(many + diag("error", "e") + diag("warning", "w") + FINISHED_BAD, exit_code=101)
+        self.assertEqual((r["L0"]["errors"], r["L0"]["warnings"]), (1, 1))
+        self.assertEqual(r["state"], "FAIL")
+
+    def test_group_level_names_are_capped_too(self) -> None:
+        data = b"".join(diag(f"lvl{i}", "m", "same") for i in range(60)) + FINISHED_OK
+        g = run(data, "--level", "1")["L1"]["groups"][0]
+        self.assertLessEqual(len(g["levels"]), 21)
+        self.assertEqual(sum(g["levels"].values()), 60)
+
+
 if __name__ == "__main__":
     unittest.main()
