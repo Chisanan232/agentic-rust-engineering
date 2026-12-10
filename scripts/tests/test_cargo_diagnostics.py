@@ -335,6 +335,25 @@ class QuotedAndSplitSecretsTest(unittest.TestCase):
                     self.assertNotIn(word, out)
                 self.assertIn("before", out)
 
+    def test_pem_block_split_over_sibling_strings_is_redacted(self) -> None:
+        begin = "-----BEGIN " + "RSA PRIVATE KEY-----"
+        end = "-----END " + "RSA PRIVATE KEY-----"
+        text = [{"text": "let a = 1;"}, {"text": begin}, {"text": "MIIEsplitbody1"}, {"text": "MIIEsplitbody2"}, {"text": end}, {"text": "let b = 2;"}]
+        msg = {"level": "error", "message": "m", "code": None, "rendered": "r",
+               "spans": [{"file_name": "a.rs", "is_primary": True, "text": text}]}
+        data = json.dumps({"reason": "compiler-message", "message": msg}).encode() + b"\n" + FINISHED_BAD
+        out = json.dumps(run(data, "--level", "3", "--id", "d1", exit_code=101))
+        self.assertNotIn("MIIEsplit", out)
+        self.assertIn("let a = 1;", out)
+        self.assertIn("let b = 2;", out)
+
+    def test_pem_block_split_over_a_plain_list_and_never_closed(self) -> None:
+        begin = "-----BEGIN " + "PRIVATE KEY-----"
+        msg = {"level": "error", "message": "m", "code": None, "rendered": "r", "children": [{"message": begin}, {"message": "MIIEopenbody"}]}
+        data = json.dumps({"reason": "compiler-message", "message": msg}).encode() + b"\n" + FINISHED_BAD
+        out = json.dumps(run(data, "--level", "3", "--id", "d1", exit_code=101))
+        self.assertNotIn("MIIEopen", out)
+
 
 if __name__ == "__main__":
     unittest.main()
