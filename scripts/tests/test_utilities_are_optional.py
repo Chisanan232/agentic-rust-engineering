@@ -18,6 +18,7 @@ UTILITIES = (
     "skills/rust-engineering/scripts/impact_scope.py",
     "skills/rust-engineering/scripts/discover_context.py",
     "skills/rust-engineering/scripts/test_receipt.py",
+    "skills/rust-engineering/scripts/cargo_diagnostics.py",
     "evaluation/runner/are_eval.py",
     "evaluation/harness/bundle.py",
     "evaluation/harness/checklist.py",
