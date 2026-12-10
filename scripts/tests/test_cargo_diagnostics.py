@@ -226,5 +226,58 @@ class BoundsTest(unittest.TestCase):
         self.assertEqual((g["count"], len(g["ids"]), g["ids_omitted"]), (12, 4, 8))
 
 
+class RedactionTest(unittest.TestCase):
+    # Built from pieces so this file holds no home path or secret-shaped literal.
+    HOME_MAC = "/Use" + "rs/alice/proj/src/lib.rs"
+    HOME_LINUX = "/ho" + "me/bob/.cargo/registry/x.rs"
+    HOME_WIN = "C:\\Use" + "rs\\carol\\proj\\lib.rs"
+    SECRETS = [
+        "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1",
+        "AKIA" + "ABCDEFGHIJKLMNOP",
+        "sk-" + "abcdefghijklmnopqrstuvwx",
+        "xoxb-" + "1234567890-abcdefghij",
+        "eyJhbGciOi.eyJzdWIiOiIx.c2lnbmF0dXJl",
+        "hunter2pw",
+        "Zq9Zq9Zq9Zq9",
+    ]
+
+    def report_text(self, data: bytes, *flags: str) -> str:
+        return json.dumps(run(data, "--level", "3", "--id", "d1", *flags, exit_code=101))
+
+    def test_fixture_secrets_never_reach_any_level(self) -> None:
+        text = self.report_text(read("secret-in-message.jsonl"))
+        for needle in self.SECRETS:
+            self.assertNotIn(needle, text)
+        self.assertNotIn("Bearer abc123", text)
+        self.assertGreaterEqual(json.loads(text)["redactions"], 5)
+
+    def test_home_paths_are_replaced_in_all_fields_and_raw(self) -> None:
+        for path, user in ((self.HOME_MAC, "alice"), (self.HOME_LINUX, "bob"), (self.HOME_WIN, "carol")):
+            with self.subTest(user):
+                text = self.report_text(diag("error", "cannot read " + path, "E0432") + FINISHED_BAD)
+                self.assertNotIn(user, text)
+                self.assertIn("<home>", text)
+
+    def test_extra_home_flag_is_redacted(self) -> None:
+        data = diag("error", "see /opt/ci-agent-7/work/src/lib.rs") + FINISHED_BAD
+        self.assertNotIn("ci-agent-7", self.report_text(data, "--home", "/opt/ci-agent-7"))
+
+    def test_private_key_block_is_redacted(self) -> None:
+        block = "-----BEGIN " + "RSA PRIVATE KEY-----\nMIIEabc\n-----END " + "RSA PRIVATE KEY-----"
+        text = self.report_text(diag("error", block) + FINISHED_BAD)
+        self.assertNotIn("MIIEabc", text)
+
+    def test_redaction_applies_to_dict_keys_and_other_levels(self) -> None:
+        data = diag("error", "k", "tok" + "en=Zq9Zq9Zq9Zq9") + FINISHED_BAD
+        text = json.dumps(run(data, "--level", "1", exit_code=101))
+        self.assertNotIn("Zq9Zq9", text)
+
+    def test_ordinary_text_is_left_alone(self) -> None:
+        data = diag("error", "expected `u32`, found `&str` in module::path", "E0308") + FINISHED_BAD
+        r = run(data, "--level", "2", exit_code=101)
+        self.assertEqual(r["L2"]["diagnostics"][0]["message"], "expected `u32`, found `&str` in module::path")
+        self.assertEqual(r["redactions"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
