@@ -120,6 +120,13 @@ receipt. Without it, apply the cross-agent evidence pattern by hand.
 `scripts/test_receipt.py` turns a test exit status and saved output into a
 verification receipt and fails closed to ERROR on output it cannot read.
 
+`scripts/cargo_diagnostics.py` reads saved `cargo --message-format=json` output
+(it never runs cargo) at progressive levels: L0 counts and state, L1 messages by
+code, L2 primary spans and rendered text, L3 the raw message for named ids. Output
+is bounded and redacted, malformed lines are counted, and a truncated, empty,
+interrupted or build-finished-less stream is ERROR, never PASS; see the
+read-diagnostics-by-level and separate-tool-failure-from-pass patterns.
+
 ## Without optional tools
 
 Nothing here needs a script. Run the commands yourself, read their output and
