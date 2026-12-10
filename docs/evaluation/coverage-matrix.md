@@ -50,3 +50,8 @@ single-agent evidence-state cases and are not counted in this matrix.
   sense of an agent result: only `grade-team` grades an agent against a workspace case (a two-agent cohort, family 5 cases only), and every cohort in this repository is a `simulated` run of scripted stub agents (`evaluation/team-stubs/`), which exercises the grader and supports no claim about any agent.
 - Several families can share one workspace fixture; coverage is counted per family,
   not per fixture.
+- The optional readers `cargo_tree_reader.py` and `cargo_timings_reader.py` are not
+  cases and change no row. Their tests use synthetic and documentation-shaped input
+  (`static` and `synthetic` evidence only). No real `cargo tree`, `--unit-graph` or
+  `--timings` capture was used, so behavior on real output is NOT_VERIFIED, and build
+  durations are NOT_VERIFIED because Cargo documents no machine-readable timing format.
