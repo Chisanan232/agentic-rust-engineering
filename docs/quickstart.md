@@ -29,7 +29,8 @@ roots, and the Codex docs list `.claude-plugin/marketplace.json` as a
 legacy-compatible marketplace path. Whether Codex accepts this repository's marketplace entry
 (its documented entry also has `policy`, which the repository's manifest
 allowlist does not permit yet) is UNVERIFIED and NOT_RUN. ADR 0002 lists the open
-probes.
+probes. A static file-shape check is in
+[codex-install-check.md](codex-install-check.md).
 
 Manual copy works on any agent that reads Agent Skills. Copy or symlink
 `skills/rust-engineering` into the host's skill directory yourself: Codex
@@ -61,6 +62,7 @@ Run-through examples are in [examples/README.md](examples/README.md); failure mo
 ## Checkers
 
     python3 -B -I scripts/check_hygiene.py
+    python3 -B -I scripts/check_codex_install.py
     python3 -B -I scripts/check_skills.py
     python3 -B -I scripts/check_patterns.py
     python3 -B -I scripts/check_schemas.py

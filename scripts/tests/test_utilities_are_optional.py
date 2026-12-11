@@ -34,6 +34,7 @@ UTILITIES = (
     "evaluation/harness/score_signals.py",
     "scripts/build_publication_tree.py",
     "scripts/check_schemas.py",
+    "scripts/check_codex_install.py",
     "scripts/check_hygiene.py",
     "scripts/check_patterns.py",
     "scripts/check_policy.py",
