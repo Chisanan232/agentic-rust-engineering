@@ -55,8 +55,12 @@ What it checks (PASS means only that the stated property of the files holds):
   directory and a non-empty `description`;
 - no `.agents`, `.codex` or `.claude` directory is committed;
 - a manual copy of each skill, made into a throwaway directory laid out as
-  `.agents/skills/<name>`, is self-contained: no symlinks, no broken or
-  skill-escaping relative links, under a size cap.
+  `.agents/skills/<name>`, is self-contained: no symlink anywhere (the skill
+  directory and `skills/` included), no FIFO or device file, no broken or
+  skill-escaping relative links, and every parsed file (manifests, Markdown)
+  within a 1 MiB read cap and the skill within a total size cap. A dangling
+  `.agents`, `.codex` or `.claude` symlink also counts as a committed host
+  directory.
 
 What it does NOT verify, always reported NOT_VERIFIED (never PASS) because it
 needs a real Codex run: whether Codex accepts this marketplace entry
