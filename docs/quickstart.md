@@ -29,47 +29,14 @@ roots, and the Codex docs list `.claude-plugin/marketplace.json` as a
 legacy-compatible marketplace path. Whether Codex accepts this repository's marketplace entry
 (its documented entry also has `policy`, which the repository's manifest
 allowlist does not permit yet) is UNVERIFIED and NOT_RUN. ADR 0002 lists the open
-probes.
+probes. A static file-shape check is in
+[codex-install-check.md](codex-install-check.md).
 
 Manual copy works on any agent that reads Agent Skills. Copy or symlink
 `skills/rust-engineering` into the host's skill directory yourself: Codex
 documents `.agents/skills` (repository) and `$HOME/.agents/skills` (user).
 For Claude Code, `.claude/skills` is documented on the skills page (ADR 0002).
 Nothing in this repository edits your configuration.
-
-## Static check of the Codex install inputs
-
-    python3 -B -I scripts/check_codex_install.py [--json]
-
-Reads files only: no Codex, no agent, no network, no model call, and no edit to
-any host configuration. It reports PASS, FAIL or NOT_VERIFIED per check and
-exits 0 unless a check FAILs (1) or the run cannot complete (2).
-
-What it checks (PASS means only that the stated property of the files holds):
-
-- the root and `.claude-plugin` plugin manifests parse, are equal, name a valid
-  plugin and carry no component-loading key;
-- the marketplace entry names the same plugin and its `source` resolves to the
-  plugin root inside the checkout;
-- each `skills/<name>/SKILL.md` has front matter whose `name` matches its
-  directory and a non-empty `description`;
-- no `.agents`, `.codex` or `.claude` directory is committed;
-- a manual copy of each skill, made into a throwaway directory laid out as
-  `.agents/skills/<name>`, is self-contained: no symlink anywhere (the skill
-  directory and `skills/` included), no FIFO or device file, no broken or
-  skill-escaping relative links, and every parsed file (manifests, Markdown)
-  within a 1 MiB read cap and the skill within a total size cap. A dangling
-  `.agents`, `.codex` or `.claude` symlink also counts as a committed host
-  directory.
-
-What it does NOT verify, always reported NOT_VERIFIED (never PASS) because it
-needs a real Codex run: whether Codex accepts this marketplace entry
-(`codex plugin marketplace add`), whether a fresh Codex session discovers and
-triggers the skill from the plugin or from `.agents/skills`, how Codex treats
-optional front matter keys, and any install, update or uninstall behavior. The
-no-skill fallback and policy-overlay behavior under Codex are likewise not
-exercised. These are the open probes of ADR 0002; this check does not settle
-them. A passing run is evidence of file shape, not of Codex behavior.
 
 ## First use
 
