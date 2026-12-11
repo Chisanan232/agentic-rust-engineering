@@ -171,18 +171,16 @@ class ExporterTest(unittest.TestCase):
         self.commit("long")
         self.assertEqual(self.export().returncode, 0)
 
-    def test_reviewed_synthetic_fixture_is_exempt_only_while_unchanged(self) -> None:
+    def test_secret_shape_is_refused_with_no_exemption_path(self) -> None:
         rel = "scripts/tests/fixtures/cargo_diagnostics/secret-in-message.jsonl"
         target = self.repo / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(REPO / rel, target)
-        self.commit("add reviewed fixture")
-        self.assertEqual(self.export().returncode, 0)
-        target.write_text(target.read_text(encoding="utf-8") + "\n", encoding="utf-8")
-        self.commit("edit reviewed fixture")
-        proc = self.export(out=self.tmp / "out3")
+        target.write_text('{"k": "' + "gh" + "p_" + A36 + '"}\n', encoding="utf-8")
+        self.commit("add a file with a secret shape")
+        proc = self.export()
         self.assertEqual(proc.returncode, 1)
         self.assertIn("secret-shape", proc.stderr)
+        self.assertNotIn(A36[:20], proc.stderr + proc.stdout)
 
     def test_missing_license_fails_verification(self) -> None:
         git(self.repo, "rm", "-q", "LICENSE")
