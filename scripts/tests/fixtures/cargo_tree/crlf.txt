@@ -1,0 +1,5 @@
+demo v0.1.0 (/work/demo)
+├── serde v1.0.200
+│   └── serde_derive v1.0.200 (proc-macro)
+└── rand v0.8.5
+    └── rand_core v0.6.4

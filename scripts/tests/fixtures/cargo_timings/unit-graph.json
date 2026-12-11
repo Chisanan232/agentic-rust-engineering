@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "units": [
+    {"pkg_id": "my-package 0.1.0 (path+file:///work/my-package)",
+     "target": {"kind": ["lib"], "crate_types": ["lib"], "name": "my_package", "src_path": "/work/my-package/src/lib.rs", "edition": "2018", "test": true, "doctest": true},
+     "profile": {"name": "dev", "opt_level": "0", "lto": "false", "codegen_units": null, "debuginfo": 2, "debug_assertions": true, "overflow_checks": true, "rpath": false, "incremental": true, "panic": "unwind"},
+     "platform": null, "mode": "build", "features": ["somefeat"], "is_std": false,
+     "dependencies": [{"index": 1, "extern_crate_name": "dep", "public": false, "noprelude": false}]},
+    {"pkg_id": "dep 1.0.0 (registry+https://example.invalid/index)",
+     "target": {"kind": ["lib"], "crate_types": ["lib"], "name": "dep", "src_path": "/work/dep/src/lib.rs", "edition": "2021", "test": true, "doctest": true},
+     "profile": {"name": "dev", "opt_level": "0"},
+     "platform": null, "mode": "build", "features": [], "dependencies": []},
+    {"pkg_id": "dep 1.0.0 (registry+https://example.invalid/index)",
+     "target": {"kind": ["lib"], "crate_types": ["lib"], "name": "dep", "src_path": "/work/dep/src/lib.rs", "edition": "2021"},
+     "profile": {"name": "dev", "opt_level": "0"},
+     "platform": "x86_64-unknown-linux-gnu", "mode": "build", "features": ["extra"], "dependencies": []}
+  ],
+  "roots": [0]
+}

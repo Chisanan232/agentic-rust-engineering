@@ -1,0 +1,4 @@
+demo v0.1.0 (C:\work\demo)
+├── local v0.1.0 (C:\work\local)
+│   └── serde v1.0.200
+└── unc v0.1.0 (\\share\crates\unc)

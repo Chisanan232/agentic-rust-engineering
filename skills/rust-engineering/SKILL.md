@@ -127,6 +127,14 @@ is bounded and redacted, malformed lines are counted, and a truncated, empty,
 interrupted or build-finished-less stream is ERROR, never PASS; see the
 read-diagnostics-by-level and separate-tool-failure-from-pass patterns.
 
+`scripts/cargo_tree_reader.py` reads saved `cargo tree` output (it never runs cargo;
+generate the input with `--offline --locked`): duplicate versions, depth, feature
+edges and dependency kinds, bounded and redacted, with unrecognized lines counted
+by number. It reports PARSED, NOT_VERIFIED, NOT_RUN or ERROR, never PASS.
+`scripts/cargo_timings_reader.py` reads a saved Cargo unit graph (`--unit-graph`,
+nightly). Build durations are NOT_VERIFIED: Cargo documents no machine-readable
+timing format, so the `--timings` HTML is not parsed.
+
 ## Without optional tools
 
 Nothing here needs a script. Run the commands yourself, read their output and

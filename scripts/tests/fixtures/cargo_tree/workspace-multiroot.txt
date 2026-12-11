@@ -1,0 +1,9 @@
+app v0.2.0 (/work/ws/app)
+├── core v0.2.0 (/work/ws/core)
+│   └── serde v1.0.200
+└── serde v1.0.200 (*)
+
+core v0.2.0 (/work/ws/core) (*)
+
+tool v0.1.0 (/work/ws/tool)
+└── serde v0.9.15
