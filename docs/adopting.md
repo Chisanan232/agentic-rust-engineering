@@ -24,6 +24,9 @@ a pull request here:
 `scripts/check_hygiene.py` blocks the common accidental cases in this
 repository. It is a backstop, not a substitute for review.
 
+If you are replacing an earlier internal Rust skill, see
+`docs/migration-from-earlier-work.md` for a capability map.
+
 ## Policy overlay
 
 An overlay can only tighten ARE's rules (ADR 0003): promote a pattern's
