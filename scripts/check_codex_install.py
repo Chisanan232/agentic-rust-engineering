@@ -20,16 +20,19 @@ Usage: check_codex_install.py [--json] [repo-root]
 Exit:  0 no FAIL (NOT_VERIFIED entries are expected and do not mean success),
        1 at least one FAIL, 2 usage or environment error.
 
-Limits: link checking covers inline Markdown links only; the front matter
+Every file the checker parses is read through a size cap and only if it is a
+regular, non-symlink file. Limits: link checking covers inline Markdown links only; the front matter
 reader is a flat key reader, not a YAML parser (scripts/check_skills.py is the
 strict checker). Host behavior is documented in docs/quickstart.md and ADR 0002.
 """
 from __future__ import annotations
 
 import json
+import os
 import posixpath
 import re
 import shutil
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -48,6 +51,7 @@ CODE_SPAN_RE = re.compile(r"(`+)(?:(?!\1)[\s\S])+?\1")
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 MAX_COPY_BYTES = 8 * 1024 * 1024  # fixtures ship to users (ADR 0002)
+MAX_READ_BYTES = 1024 * 1024  # per file the checker parses (manifests, Markdown)
 
 Result = tuple[str, str, str, str]  # (check, state, code, location)
 
@@ -56,18 +60,62 @@ def show(path: str) -> str:
     return path if SAFE_PATH.match(path) else json.dumps(path)
 
 
-def read_json_object(path: Path) -> dict | None:
+class ReadError(Exception):
+    """A file could not be read safely; the message is a fixed rule code."""
+
+
+def read_capped(path: Path) -> str:
+    """Read one regular, non-symlink file of at most MAX_READ_BYTES as UTF-8.
+
+    Never opens a FIFO or device (non-blocking, no-follow open, then fstat) and
+    never reads more than the cap plus one byte.
+    """
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0))
+    except OSError as exc:
+        raise ReadError("unreadable-or-symlink") from exc
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ReadError("not-a-regular-file")
+        if info.st_size > MAX_READ_BYTES:
+            raise ReadError("file-over-size-cap")
+        with os.fdopen(fd, "rb", closefd=False) as fh:
+            data = fh.read(MAX_READ_BYTES + 1)
+    except OSError as exc:
+        raise ReadError("unreadable-or-symlink") from exc
+    finally:
+        os.close(fd)
+    if len(data) > MAX_READ_BYTES:
+        raise ReadError("file-over-size-cap")
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ReadError("not-utf-8") from exc
+
+
+def read_json_object(path: Path) -> dict:
+    text = read_capped(path)
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError) as exc:
+        raise ReadError("invalid-json") from exc
+    if not isinstance(data, dict):
+        raise ReadError("invalid-json")
+    return data
+
+
+def try_json(path: Path) -> tuple[dict | None, str]:
+    try:
+        return read_json_object(path), ""
+    except ReadError as exc:
+        return None, str(exc)
 
 
 def front_matter(path: Path) -> dict[str, str] | None:
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
+        lines = read_capped(path).splitlines()
+    except ReadError:
         return None
     if not lines or lines[0] != "---":
         return None
@@ -80,6 +128,32 @@ def front_matter(path: Path) -> dict[str, str] | None:
         if sep and not line.startswith(" ") and key.strip():
             out[key.strip()] = value.strip().strip("\"'")
     return out
+
+
+def walk_files(base: Path) -> tuple[list[Path], list[tuple[str, str]]]:
+    """Files under base, and (code, relative path) problems. Never follows links.
+
+    A symlink, FIFO, device or socket anywhere is a problem and is not entered.
+    """
+    files: list[Path] = []
+    problems: list[tuple[str, str]] = []
+    stack = [base]
+    while stack:
+        cur = stack.pop()
+        with os.scandir(cur) as it:
+            entries = sorted(it, key=lambda e: e.name)
+        for e in entries:
+            rel = Path(e.path).relative_to(base).as_posix()
+            mode = e.stat(follow_symlinks=False).st_mode
+            if stat.S_ISLNK(mode):
+                problems.append(("symlink-inside-skill", rel))
+            elif stat.S_ISDIR(mode):
+                stack.append(Path(e.path))
+            elif stat.S_ISREG(mode):
+                files.append(Path(e.path))
+            else:
+                problems.append(("non-regular-file-inside-skill", rel))
+    return sorted(files), problems
 
 
 def link_targets(text: str) -> list[str]:
@@ -102,10 +176,11 @@ def broken_links(skill_dir: Path) -> list[str]:
     """Relative links that do not resolve to a file inside skill_dir."""
     bad: list[str] = []
     root = skill_dir.resolve()
-    for md in sorted(skill_dir.rglob("*.md")):
+    files, _ = walk_files(skill_dir)
+    for md in (f for f in files if f.suffix == ".md"):
         try:
-            text = md.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
+            text = read_capped(md)
+        except ReadError:
             bad.append(md.relative_to(skill_dir).as_posix())
             continue
         for target in link_targets(text):
@@ -123,16 +198,14 @@ def broken_links(skill_dir: Path) -> list[str]:
     return sorted(set(bad))
 
 
-def symlinks_in(path: Path) -> list[str]:
-    return sorted(p.relative_to(path).as_posix() for p in path.rglob("*") if p.is_symlink())
-
-
 def check_manifest(root: Path) -> list[Result]:
     out: list[Result] = []
-    docs = {rel: read_json_object(root / rel) for rel in ("plugin.json", ".claude-plugin/plugin.json")}
-    for rel, doc in docs.items():
+    docs: dict[str, dict | None] = {}
+    for rel in ("plugin.json", ".claude-plugin/plugin.json"):
+        doc, code = try_json(root / rel)
+        docs[rel] = doc
         if doc is None:
-            out.append(("manifest", FAIL, "missing-or-invalid-json-object", show(rel)))
+            out.append(("manifest", FAIL, code, show(rel)))
         elif not isinstance(doc.get("name"), str) or not NAME_RE.match(doc["name"]):
             out.append(("manifest", FAIL, "invalid-name", show(rel)))
         elif LOADER_KEYS & set(doc):
@@ -147,10 +220,12 @@ def check_manifest(root: Path) -> list[Result]:
 
 def check_marketplace(root: Path) -> list[Result]:
     rel = ".claude-plugin/marketplace.json"
-    doc = read_json_object(root / rel)
-    plugin = read_json_object(root / "plugin.json")
-    if doc is None or plugin is None:
-        return [("marketplace", FAIL, "missing-or-invalid-json-object", show(rel))]
+    doc, code = try_json(root / rel)
+    plugin, _ = try_json(root / "plugin.json")
+    if doc is None:
+        return [("marketplace", FAIL, code, show(rel))]
+    if plugin is None:
+        return [("marketplace", FAIL, "plugin-manifest-unreadable", show(rel))]
     entries = doc.get("plugins")
     if not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict):
         return [("marketplace", FAIL, "expected-exactly-one-entry", show(rel))]
@@ -167,17 +242,25 @@ def check_marketplace(root: Path) -> list[Result]:
 
 
 def skill_dirs(root: Path) -> list[Path]:
+    """Directory-like entries of skills/, including symlinks (rejected by the checks)."""
     base = root / "skills"
-    return sorted(p for p in base.iterdir() if p.is_dir()) if base.is_dir() else []
+    if base.is_symlink() or not base.is_dir():
+        return []
+    return sorted(p for p in base.iterdir() if p.is_symlink() or p.is_dir())
 
 
 def check_skill_layout(root: Path) -> list[Result]:
+    if (root / "skills").is_symlink():
+        return [("skill-layout", FAIL, "skills-directory-is-symlink", "skills/")]
     dirs = skill_dirs(root)
     if not dirs:
         return [("skill-layout", FAIL, "no-skill-found", "skills/")]
     out: list[Result] = []
     for d in dirs:
         loc = show(f"skills/{d.name}/SKILL.md")
+        if d.is_symlink():
+            out.append(("skill-layout", FAIL, "skill-directory-is-symlink", show(f"skills/{d.name}")))
+            continue
         fm = front_matter(d / "SKILL.md")
         if fm is None:
             out.append(("skill-layout", FAIL, "front-matter-missing-or-unterminated", loc))
@@ -191,22 +274,31 @@ def check_skill_layout(root: Path) -> list[Result]:
 
 
 def check_no_host_dirs(root: Path) -> list[Result]:
-    found = [d for d in HOST_DIRS if (root / d).exists()]
+    found = [d for d in HOST_DIRS if os.path.lexists(root / d)]
     if found:
         return [("no-host-dirs", FAIL, "host-config-directory-present", show(found[0]))]
     return [("no-host-dirs", PASS, "no-committed-host-directories", ".")]
 
 
 def check_manual_copy(root: Path) -> list[Result]:
+    if (root / "skills").is_symlink():
+        return [("manual-copy", FAIL, "skills-directory-is-symlink", "skills/")]
     out: list[Result] = []
     for d in skill_dirs(root):
         loc = show(f"skills/{d.name}")
-        links = symlinks_in(d)
-        if links:
-            out.append(("manual-copy", FAIL, "symlink-inside-skill", show(f"skills/{d.name}/{links[0]}")))
+        if d.is_symlink():
+            out.append(("manual-copy", FAIL, "skill-directory-is-symlink", loc))
             continue
-        size = sum(p.stat().st_size for p in d.rglob("*") if p.is_file())
-        if size > MAX_COPY_BYTES:
+        files, problems = walk_files(d)
+        if problems:
+            code, rel = problems[0]
+            out.append(("manual-copy", FAIL, code, show(f"skills/{d.name}/{rel}")))
+            continue
+        big = next((f for f in files if f.suffix == ".md" and f.lstat().st_size > MAX_READ_BYTES), None)
+        if big is not None:
+            out.append(("manual-copy", FAIL, "file-over-size-cap", show(f"skills/{d.name}/{big.relative_to(d).as_posix()}")))
+            continue
+        if sum(f.lstat().st_size for f in files) > MAX_COPY_BYTES:
             out.append(("manual-copy", FAIL, "skill-over-size-cap", loc))
             continue
         with tempfile.TemporaryDirectory() as tmp:
@@ -258,6 +350,9 @@ def main(argv: list[str]) -> int:
         results = run_checks(root)
     except OSError as exc:
         print(f"error: cannot read repository ({type(exc).__name__})", file=sys.stderr)
+        return 2
+    except Exception:  # noqa: BLE001 - fail closed on anything, incl. MemoryError/RecursionError
+        print("error: unexpected failure; no result was produced", file=sys.stderr)
         return 2
     verdict = summarize(results)
     if as_json:

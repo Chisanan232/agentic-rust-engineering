@@ -81,11 +81,11 @@ class CodexInstallTest(unittest.TestCase):
 
     def test_missing_manifest_fails(self) -> None:
         (self.root / "plugin.json").unlink()
-        self.assert_fail("manifest", "missing-or-invalid-json-object")
+        self.assert_fail("manifest", "unreadable-or-symlink")
 
     def test_invalid_json_manifest_fails_closed(self) -> None:
         write(self.root / "plugin.json", "{not json")
-        self.assert_fail("manifest", "missing-or-invalid-json-object")
+        self.assert_fail("manifest", "invalid-json")
 
     def test_manifests_that_differ_fail(self) -> None:
         write(self.root / "plugin.json", json.dumps({**PLUGIN, "description": "other"}))
@@ -142,6 +142,80 @@ class CodexInstallTest(unittest.TestCase):
     def test_symlink_inside_skill_fails(self) -> None:
         os.symlink(self.root / "plugin.json", self.root / "skills" / NAME / "link.md")
         self.assert_fail("manual-copy", "symlink-inside-skill")
+
+    @unittest.skipIf(os.name == "nt", "symlinks")
+    def test_symlinked_skill_directory_fails_and_outside_content_is_not_copied(self) -> None:
+        with tempfile.TemporaryDirectory() as outside:
+            write(Path(outside) / "SKILL.md", SKILL)
+            write(Path(outside) / "references" / "a.md", "# A\n")
+            for p in sorted((self.root / "skills" / NAME).rglob("*"), reverse=True):
+                p.unlink() if p.is_file() else p.rmdir()
+            (self.root / "skills" / NAME).rmdir()
+            os.symlink(outside, self.root / "skills" / NAME)
+            proc = run(self.root)
+            self.assertEqual(proc.returncode, 1, proc.stdout)
+            got = states(proc)
+            self.assertIn(("FAIL", "skill-directory-is-symlink"), got["skill-layout"])
+            self.assertIn(("FAIL", "skill-directory-is-symlink"), got["manual-copy"])
+            self.assertNotIn("PASS", [s for s, _ in got["manual-copy"]])
+
+    @unittest.skipIf(os.name == "nt", "symlinks")
+    def test_symlinked_skills_directory_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as outside:
+            os.rename(self.root / "skills", Path(outside) / "skills")
+            os.symlink(Path(outside) / "skills", self.root / "skills")
+            self.assert_fail("skill-layout", "skills-directory-is-symlink")
+
+    def test_oversized_markdown_fails_instead_of_being_read(self) -> None:
+        write(self.root / "skills" / NAME / "references" / "a.md", "x" * (1024 * 1024 + 1))
+        self.assert_fail("manual-copy", "file-over-size-cap")
+
+    def test_oversized_manifest_fails(self) -> None:
+        write(self.root / "plugin.json", json.dumps({**PLUGIN, "pad": "x" * (1024 * 1024 + 1)}))
+        self.assert_fail("manifest", "file-over-size-cap")
+
+    def test_oversized_skill_md_fails_layout(self) -> None:
+        write(self.root / "skills" / NAME / "SKILL.md", SKILL + "x" * (1024 * 1024 + 1))
+        self.assert_fail("skill-layout", "front-matter-missing-or-unterminated")
+
+    @unittest.skipIf(not hasattr(os, "mkfifo"), "fifo")
+    def test_fifo_is_rejected_without_blocking(self) -> None:
+        os.mkfifo(self.root / "skills" / NAME / "references" / "pipe.md")
+        os.remove(self.root / "plugin.json")
+        os.mkfifo(self.root / "plugin.json")
+        proc = subprocess.run([sys.executable, "-B", "-I", str(SCRIPT), str(self.root)],
+                              capture_output=True, text=True, check=False, timeout=30)
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        got = states(proc)
+        self.assertIn(("FAIL", "not-a-regular-file"), got["manifest"])
+        self.assertIn(("FAIL", "non-regular-file-inside-skill"), got["manual-copy"])
+
+    @unittest.skipIf(os.name == "nt", "symlinks")
+    def test_dangling_host_directory_symlink_fails(self) -> None:
+        os.symlink(self.root / "does-not-exist", self.root / ".codex")
+        self.assert_fail("no-host-dirs", "host-config-directory-present")
+
+    def test_unexpected_exception_exits_2_without_traceback_or_pass(self) -> None:
+        code = (
+            "import sys, runpy\n"
+            f"sys.argv = [{str(SCRIPT)!r}, {str(self.root)!r}]\n"
+            f"mod = runpy.run_path({str(SCRIPT)!r}, run_name='not_main')\n"
+            "def boom(root): raise RecursionError()\n"
+            "mod['main'].__globals__['run_checks'] = boom\n"
+            f"sys.exit(mod['main']([{str(self.root)!r}]))\n"
+        )
+        proc = subprocess.run([sys.executable, "-B", "-I", "-c", code],
+                              capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
+        self.assertNotIn("PASS", proc.stdout)
+        self.assertIn("unexpected failure", proc.stderr)
+
+    def test_deeply_nested_json_fails_cleanly(self) -> None:
+        write(self.root / "plugin.json", "[" * 50000 + "]" * 50000)
+        proc = run(self.root)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertNotIn("Traceback", proc.stderr)
 
     def test_output_never_echoes_file_content(self) -> None:
         marker = "secret-marker-content"
