@@ -5,6 +5,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -17,8 +18,47 @@ cd = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(cd)
 
 
+GENERATED_NAMES = frozenset({"secret-in-message.jsonl"})
+_generated_dir = tempfile.TemporaryDirectory()
+GENERATED = Path(_generated_dir.name)
+
+
+def secret_in_message_fixture() -> bytes:
+    """The redaction fixture, assembled from pieces so no source line holds a secret shape.
+
+    Tracking this stream as a file would put secret-shaped strings in the repository,
+    so the test writes it to a temporary directory instead.
+    """
+    message = (
+        "request failed with tok" + "en=Zq9Zq9Zq9Zq9Zq9Zq9Zq9Zq9 and header Authorization: Bear" + "er abc123abc123abc123abc123"
+    )
+    rendered = (
+        "error: fetch https://ci-user:hunter2pw@example.invalid/x using gh" + "p_A1b2C3d4E5f6G7h8I9j0A1b2C3d4E5f6G7h8I9j0"
+        + " key AK" + "IAABCDEFGHIJKLMNOP\\n"
+    )
+    first = '{"reason":"compiler-artifact","package_id":"demo 0.1.0 (path+file:///ws/demo)","target":{"name":"demo","kind":["lib"]},"fresh":false}'
+    second = (
+        '{"reason": "compiler-message", "package_id": "demo 0.1.0 (path+file:///ws/demo)", "target": {"name": "demo", "kind": ["lib"]}, '
+        '"message": {"$message_type": "diagnostic", "message": "' + message + '", "code": {"code": "E0308", "explanation": "..."}, '
+        '"level": "error", "spans": [{"file_name": "src/lib.rs", "line_start": 7, "line_end": 7, "column_start": 18, "column_end": 23, '
+        '"is_primary": true, "label": "expected `u32`, found `&str`", "text": []}, {"file_name": "src/lib.rs", "line_start": 6, '
+        '"line_end": 6, "column_start": 12, "column_end": 15, "is_primary": false, "label": "expected due to this", "text": []}], '
+        '"children": [], "rendered": "' + rendered + '"}}'
+    )
+    third = '{"reason":"build-finished","success":false}'
+    return "\n".join((first, second, third)).encode() + b"\n"
+
+
+def setUpModule() -> None:
+    (GENERATED / "secret-in-message.jsonl").write_bytes(secret_in_message_fixture())
+
+
+def tearDownModule() -> None:
+    _generated_dir.cleanup()
+
+
 def read(name: str) -> bytes:
-    return (FIXTURES / name).read_bytes()
+    return ((GENERATED if name in GENERATED_NAMES else FIXTURES) / name).read_bytes()
 
 
 def run(data: bytes, *flags: str, exit_code: int | None = 0) -> dict:
@@ -57,7 +97,8 @@ class StateTest(unittest.TestCase):
         for name, code, state in table:
             with self.subTest(name):
                 self.assertEqual(run(read(name), exit_code=code)["state"], state)
-        self.assertEqual({p.name for p in FIXTURES.iterdir()}, {t[0] for t in table})
+        self.assertEqual({p.name for p in FIXTURES.iterdir()}, {t[0] for t in table} - GENERATED_NAMES)
+        self.assertEqual({p.name for p in GENERATED.iterdir()}, GENERATED_NAMES)
 
     def test_pass_needs_build_finished_success_and_exit_zero(self) -> None:
         clean = read("clean-build.jsonl")

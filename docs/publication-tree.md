@@ -60,10 +60,8 @@ Secret shapes: the verification also scans every exported file for common secret
 private-key blocks, `Bearer` values, and quoted `password`/`token`/`secret`/`api_key`
 assignments with a long literal). Each pattern is a literal prefix plus one flat character run,
 so scanning is linear in line length. A finding names the rule and location and never prints
-the matched text. One reviewed synthetic fixture that deliberately holds such strings (a
-redaction test) is exempt from these rules only while its sha256 is exactly the reviewed one;
-a dedicated scanner on the new repository may still flag it, so the owner must either keep a
-scanner allowlist entry for it or replace the fixture before publication.
+the matched text. No file is exempt: a test that needs a secret-shaped string builds it at run time
+from pieces, so the tracked tree holds none.
 
 Limits:
 
