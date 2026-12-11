@@ -76,7 +76,7 @@ Always capture `2>&1`, and pass the real exit status.
 |---|---|---|
 | libtest, exit 0, `running 0 tests` | `EMPTY_SELECTION` | `no test ran (0 ignored); exit 0 with zero tests run is not a pass` |
 | libtest, exit 0, only ignored tests | `EMPTY_SELECTION` | `no test ran (2 ignored); exit 0 with zero tests run is not a pass` |
-| nextest, exit 4 | `EMPTY_SELECTION` | `nextest exited 4, its documented code for no tests to run` |
+| nextest (`--runner nextest`), exit 4 | `EMPTY_SELECTION` | `nextest exited 4, its documented code for no tests to run` |
 | compile error, exit 101 | `ERROR` | `no 'test result:' line found` |
 | log cut mid-line | `ERROR` | `log does not end with a newline: empty or cut mid-line` |
 | exit 0 but a failed result line | `ERROR` | `exit status 0 contradicts a reported failure` |
