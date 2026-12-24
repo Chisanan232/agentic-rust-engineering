@@ -184,10 +184,10 @@ transcript hashes.
 | Fact | Result |
 |---|---|
 | 1. Claude Code reads `.agents/skills` | No. The decision already bans that directory, so nothing changes. |
-| 2. Claude Code follows symlinks in a plugin | Yes. |
+| 2. Claude Code follows symlinks in a plugin | Yes, from the marketplace source and from a copy of the plugin-cache directory loaded with `--plugin-dir`; the install loader itself was not exercised (a directory-source marketplace loads from its source path). |
 | 3. Codex CLI reads `.claude-plugin/marketplace.json` | Yes: it installs and lists the skill. |
-| 4. Codex CLI accepts `.claude-plugin/plugin.json` alone | Partly: not installable through `marketplace add`; a session started inside such a directory did list the skill. The marketplace file stays the supported install path. |
-| 5. Codex optional front matter keys | Loaded without error; a long description is shown cut off. The 600-character budget stays well under it. |
+| 4. Codex CLI accepts `.claude-plugin/plugin.json` alone | No: `marketplace add` refuses it and a session in such a directory did not list the skill. The marketplace file is the supported install path, as decided. |
+| 5. Codex optional front matter keys | Loaded without error; a long description is shown cut off after about 640 characters. The 600-character budget stays under it. |
 
 The first falsification condition did not occur: both hosts listed the skill from the plugin
 layout, for the probe plugins and for the real plugin. The second condition (manifest consistency
