@@ -61,6 +61,33 @@ class RustExamples(unittest.TestCase):
         self.assertIn("NOT_RUN", done.stdout)
         self.assertNotIn("PASS ", done.stdout)
 
+    @unittest.skipUnless(shutil.which("rustc"), "rustc not installed")
+    def test_indented_tilde_longer_and_uppercase_fences_are_all_compiled(self) -> None:
+        self.write("- item\n\n  ```rust\n  pub fn a() {}\n  ```\n\n~~~rust\npub fn b() {}\n~~~\n\n````Rust\npub fn c() {}\n````\n")
+        done = run(self.root)
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertIn("PASS=3 FAIL=0 NOT_RUN=0", done.stdout)
+
+    def test_unterminated_fence_fails_instead_of_vanishing(self) -> None:
+        self.write("```rust\npub fn a() {}\n")
+        done = run(self.root)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("never closed", done.stdout)
+
+    def test_unrunnable_rustc_is_a_fail_row_not_a_traceback(self) -> None:
+        self.write(GOOD)
+        done = subprocess.run([sys.executable, "-B", "-I", str(SCRIPT), "--rustc", str(self.root / "no-such-rustc"), str(self.root)], capture_output=True, text=True, check=False)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("did not run to completion", done.stdout)
+        self.assertNotIn("Traceback", done.stderr)
+
+    @unittest.skipUnless(shutil.which("rustc"), "rustc not installed")
+    def test_edition_tag_selects_the_edition(self) -> None:
+        self.write("```rust,edition2015\npub fn a() { let async = 1; let _ = async; }\n```\n")
+        self.assertEqual(run(self.root).returncode, 0)
+        self.write("```rust\npub fn a() { let async = 1; let _ = async; }\n```\n")
+        self.assertEqual(run(self.root).returncode, 1)
+
     def test_missing_root_is_usage_error(self) -> None:
         self.assertEqual(run(self.root / "nope").returncode, 2)
 
