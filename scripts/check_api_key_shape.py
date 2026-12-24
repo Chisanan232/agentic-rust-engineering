@@ -42,7 +42,6 @@ def inspect(path: str) -> dict[str, bool | str]:
     out["ascii_single_token"] = bool(key) and re.fullmatch(r"[\x21-\x7e]+", key) is not None
     out["anthropic_prefix"] = key.startswith("sk-ant-")
     out["body_length_plausible"] = SHAPE.match(key) is not None
-    del key, data
     return out
 
 
