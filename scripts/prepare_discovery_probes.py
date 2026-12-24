@@ -31,7 +31,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def skill_text(name: str, nonce: str, extra: str = "", long_description: bool = False) -> str:
-    description = f"Probe {nonce}: reply with this nonce when asked which skills are loaded."
+    # No ": " or " #" in the scalar: an unquoted YAML description with either is a parse error, and a malformed
+    # probe would test the parser, not host discovery. tests/test_prepare_discovery_probes.py parses every probe.
+    description = f"Probe {nonce} - reply with this nonce when asked which skills are loaded."
     if long_description:
         description += " Padding sentence for the length test." * 40
     return f"---\nname: {name}\ndescription: {description}\n{extra}---\n\n# {name}\n\nInert probe. Nothing to do.\n"
@@ -70,7 +72,11 @@ def probes_md(nonces: dict[str, str]) -> str:
              "with the folder as the working directory (or installed as a plugin where the fact says so), ask it",
              "to list the skills it has, then give a trigger prompt that mentions the nonce. Record the CLI version,",
              "the OS, the exact command and the SHA-256 of the transcript in record.json. A fact stays NOT_RUN",
-             "until that is done; this file is not evidence.", ""]
+             "until that is done; this file is not evidence.", "",
+             "These folders are prepared files only. They are plain directories: not git repositories, not",
+             "initialized projects and not installed plugins. Where a host needs a repository, initialize one",
+             "yourself; for facts 2 to 4, install through the host's own plugin flow so the plugin cache layout is",
+             "the one under test, and record exactly what you did. No discovery result exists until a transcript does.", ""]
     for number, slug, title in FACTS:
         lines += [f"## Fact {number}: {title}", f"- folder: fact-{number}", f"- skill name and nonce: probe-{nonces[number]}", f"- slug: {slug}", ""]
     return "\n".join(lines)
