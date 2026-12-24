@@ -1668,6 +1668,34 @@ class RoundFourGateTest(GateCase):
         self.assertEqual(prep.cfg.init_check(st, {**good, "agents": [], "slash_commands": [], "output_style": "default", "additional_directories": [],
                                                   "memory_paths": [str(self.tmp / "home" / ".claude" / "projects" / "x")]}), [])
 
+    def test_nonempty_pinned_sets_are_compared_as_sets_and_a_missing_command_is_named(self) -> None:
+        # Regression for an aborted launch: pins derived without an API key listed two slash commands that the
+        # CLI does not report when a key is present. Synthetic names only; no CLI, key or model is involved.
+        pinned = ["cmd-a", "cmd-b", "cmd-c", "cmd-d"]
+        doc = self.auth_doc(slash_commands=pinned, agents=["agent-x", "agent-y"], skills=["skill-1", "skill-2"], plugins=["plug-1", "plug-2"])
+        self.stub_with(lambda c: None)
+        prep = rr.prepare(*self.write_auth(doc), self.config(), str(self.canary), str(self.tmp / "o3"), usage_before=1.0, probes=self.probes())
+        st = type("S", (), {"clone": str(self.tmp)})()
+        good = {"model_id": MODEL, "tools": ["Edit", "Bash", "StructuredOutput"], "skills": ["skill-2", "skill-1"], "mcp_servers": [], "plugins": ["plug-2", "plug-1"],
+                "permission_mode": "default", "cwd": str(self.tmp), "api_key_source": "none", "agents": ["agent-y", "agent-x"], "slash_commands": list(reversed(pinned))}
+        self.assertEqual(prep.cfg.init_check(st, good), [])  # order never matters
+        self.assertEqual(prep.cfg.init_check(st, {**good, "slash_commands": pinned[:2]}), ["slash_commands"])  # two fewer than pinned
+        self.assertEqual(prep.cfg.init_check(st, {**good, "slash_commands": pinned + ["cmd-e"]}), ["slash_commands"])  # one more than pinned
+        self.assertEqual(prep.cfg.init_check(st, {**good, "slash_commands": pinned[:3] + ["cmd-z"]}), ["slash_commands"])  # same size, different member
+        self.assertEqual(prep.cfg.init_check(st, {**good, "slash_commands": "cmd-a"}), ["slash_commands"])  # malformed counts as different
+        self.assertEqual(prep.cfg.init_check(st, {**good, "skills": ["skill-1"], "plugins": ["plug-1", "rogue"]}), ["skills", "plugins"])
+
+    def test_a_consumed_followup_marker_refuses_a_correct_authorization_without_spending_anything(self) -> None:
+        # Preflight ordering: the marker gate refuses before any run directory, output or second marker exists,
+        # so a fixed authorization is never silently started over a consumed one-shot guard.
+        auth = self.write_auth()
+        self.run_gate(auth=auth)  # consumes the single-cohort marker for this authorization
+        before = sorted(os.listdir(self.markers))
+        with self.assertRaises(rr.MarkerExists):
+            self.run_gate(auth=self.write_auth(self.auth_doc(slash_commands=[])), out="out2")
+        self.assertEqual(sorted(os.listdir(self.markers)), before)
+        self.assertFalse((self.tmp / "out2").exists())
+
     def test_model_ids_may_carry_a_context_suffix_but_never_be_an_alias(self) -> None:
         for good in ("claude-opus-4-8[1m]", "claude-sonnet-4-5-20250929", "claude-test-model-1"):
             self.assertTrue(rr.MODEL_ID_RE.match(good), good)
