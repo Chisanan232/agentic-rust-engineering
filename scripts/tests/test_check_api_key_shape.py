@@ -32,6 +32,11 @@ class KeyShapeTest(unittest.TestCase):
         result = run(self.key(GOOD + "\n"))
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("NOT_VERIFIED", result.stdout)
+        # the pass path must not echo the key or any fragment of it either, and prints only the five fixed lines
+        for fragment in (GOOD, GOOD[7:20], GOOD[-12:]):
+            self.assertNotIn(fragment, result.stdout + result.stderr)
+        self.assertEqual(len(result.stdout.strip().splitlines()), 5)
+        self.assertEqual(result.stderr, "")
 
     def test_wrong_shapes_fail_without_echoing_any_content(self) -> None:
         secret_like = "zz-other-credential-" + "q" * 40
@@ -50,6 +55,24 @@ class KeyShapeTest(unittest.TestCase):
         os.symlink(good, link)
         self.assertEqual(run(link).returncode, 1)
         self.assertEqual(run(self.tmp / "missing").returncode, 1)
+
+    def test_a_fifo_a_directory_a_hard_link_and_oversize_or_non_ascii_files_fail_without_hanging(self) -> None:
+        fifo = self.tmp / "fifo"
+        os.mkfifo(fifo, 0o600)
+        self.assertEqual(run(fifo).returncode, 1)  # O_NONBLOCK: opening a FIFO must not block forever (run() has a timeout)
+        self.assertEqual(run(self.tmp).returncode, 1)
+        good = self.key(GOOD, name="orig")
+        os.link(good, self.tmp / "second-name")
+        self.assertEqual(run(good).returncode, 1)  # more than one hard link
+        big = run(self.key("sk-ant-" + "a" * 5000, name="big"))
+        self.assertEqual(big.returncode, 1)
+        self.assertNotIn("aaaa", big.stdout + big.stderr)
+        raw = self.tmp / "raw"
+        raw.write_bytes(b"sk-ant-" + b"\xff\xfe" * 30 + b"MARKERxyz")
+        os.chmod(raw, 0o600)
+        res = run(raw)
+        self.assertEqual(res.returncode, 1)
+        self.assertNotIn("MARKERxyz", res.stdout + res.stderr)
 
     def test_usage_error(self) -> None:
         result = subprocess.run([sys.executable, "-B", "-I", str(SCRIPT)], capture_output=True, text=True, timeout=60)
