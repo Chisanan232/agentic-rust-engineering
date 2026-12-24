@@ -1,24 +1,25 @@
 # Integrated acceptance report
 
 Verdict: **NOT_VERIFIED, not release-ready.** The engineering parts that can be built and
-checked without running an agent are in place and verified. One real-agent run has
-happened: the single authorized Arm C cohort, which was truncated at 37.6 s with no final reports
-([arm-c-cohort-result.md](arm-c-cohort-result.md)). It is a `real_agent_run` data point and
+checked without running an agent are in place and verified. Three launches of the real-run gate
+have happened, and they are different things: (1) the first Arm C cohort ran two agents and was
+truncated at 37.6 s with no final reports ([arm-c-cohort-result.md](arm-c-cohort-result.md)), a
+`real_agent_run` observation that is unscored; (2) a follow-up launch was aborted by the gate before
+any agent turn; (3) the corrected follow-up launch started two agents that both received an API 401
+and exited with zero usage (`harness_invalid`). Only (1) is an observation of agent work, and it
 supports no effectiveness claim, so every claim that ARE improves agent work stays `NOT_RUN`
 or `NOT_VERIFIED`. A single Arm C result does not establish comparative superiority.
 Release, tag, publication and any change of repository visibility need separate owner
 approval and are not requested here.
 
-Evidence base: `main` at `0d8c6e1ed61967da73d6ffc67a37b35a9e0e4083` (merge of the owner
-waiver of the spend confirmation). The commands in the last section were run at that commit,
-before this report's own commits, which change docs only. Descriptive counts in the table below
-(patterns, schemas, case files, families) were last read at the earlier commit
-`7f79ee594b2d6a67cda74ee0e3fbf21e1582483d`; the checkers named in the last section still pass at
-the new head with the same pattern and schema counts, but the other counts were not re-read and
-are NOT_VERIFIED at the new head. Since the earlier commit main gained the real-run harness
-changes (API billing, limits profile `option_b`, the owner waiver) and records. Those are code and
-documents, not measurements of any agent; the only agent measurement is the truncated cohort
-above.
+Evidence base: `main` at `64b7405484e8097db91b1d36bf9a0bb05948ab66` (2026-12-24, merge of the
+adversarial static cases). The commands in the last section were run at that commit in a fresh
+worktree. Descriptive counts in the checklist table (patterns, schemas, case files, families) were
+last read at earlier commits; the checkers named in the last section still report the same
+pattern (30), schema (1885 files) and evaluation case-file (32) counts at the new head, and the
+other counts were not re-read and are NOT_VERIFIED at it. What main gained after the earlier
+evidence commit is code, tests and documents, not measurements of any agent; see "Changes since the
+previous evidence commit". The only agent observation is still the truncated cohort above; the two follow-up launches produced no agent work.
 
 Status words follow the repository convention: PASS, FAIL, BLOCKED, NOT_RUN, DEFERRED,
 WAIVED, NOT_VERIFIED, and are never collapsed into one another. Evidence classes are those of
@@ -29,7 +30,7 @@ WAIVED, NOT_VERIFIED, and are never collapsed into one another. Evidence classes
 
 | Evidence class | What reaches it | What it supports |
 |---|---|---|
-| `real_agent_run` | one truncated Arm C cohort (two agents, 28 model calls, 37.6 s, no final reports): [arm-c-cohort-result.md](arm-c-cohort-result.md). The run's transcript, ledger and result files are held by the owner outside this repository; `evaluation/results` and `evaluation/transcripts` still do not exist here and no manifest exists | that the real-run harness ran end to end and returned `harness_valid`; nothing about ARE's effect: tasks unscored (NOT_RUN), cost not measured, one arm, one cohort |
+| `real_agent_run` | one truncated Arm C cohort (two agents, 28 model calls, 37.6 s, no final reports; the two follow-up launches produced no agent work and are not `real_agent_run` data): [arm-c-cohort-result.md](arm-c-cohort-result.md). The run's transcript, ledger and result files are held by the owner outside this repository; `evaluation/results` and `evaluation/transcripts` still do not exist here and no manifest exists | that the real-run harness ran end to end and returned `harness_valid`; nothing about ARE's effect: tasks unscored (NOT_RUN), cost not measured, one arm, one cohort |
 | `simulated` | eleven scripted stub cohorts under `evaluation/team-stubs/` and the launcher's stub agents (`StubAgent`), graded by `are_eval.py grade-team` in tests | that the harness and grader behave as designed; no claim about any agent |
 | `synthetic` | hand-built staged receipts, the generated sample streams in the adapter tests (each marked `synthetic_sample`), the six-crate workspace | that the pipeline and oracles are consistent |
 | `static` | schemas and their fixtures, 32 evaluation case files (30 workspace cases and 2 single-agent cases), workspace oracles, decision patterns, the skill text and its reference documents, the audit records | that files are well formed and agree with their oracle; nothing ran |
@@ -41,13 +42,36 @@ WAIVED, NOT_VERIFIED, and are never collapsed into one another. Evidence classes
 | 1 | Capability map (ADR 0007 section 2) has owners and the owners exist | PARTIAL: content PASS (static); effect NOT_RUN; the depth references exist as unmeasured knowledge guidance | Context discovery: `references/context-discovery.md`, pattern `infer-archetype-only-from-evidence`, `scripts/discover_context.py`. Performance: `references/performance.md` (by-hand workflow) with four patterns (profile first, accept no optimization within spread, generic bloat by instance count, build-profile change only with measured delta); the separate `rust-performance` entrypoint is deferred by ADR 0008. Adaptive verification planning: `references/verification-planning.md`, patterns `scope-iteration-verification-to-impact` and `widen-verification-on-feature-doc-or-abi-change`, `scripts/impact_scope.py`, `scripts/test_receipt.py`. Trade-off framework: `references/tradeoffs.md`, pattern `compare-candidates-by-constraint-then-dominance`, `schemas/decision-record.v1.json`, `scripts/compare_benchmarks.py`. Policy: `schemas/policy.v1.json`, `scripts/check_policy.py`. Depth references added since the last refresh, each stating it is knowledge guidance and not measured, and each routed from `SKILL.md`: `references/compiler-internals.md`, `references/runtime-memory.md`, `references/advanced-optimization.md`, `references/architecture-api-compatibility.md`, `references/idiomatic-decisions.md`. The idiomatic-decision patterns that were briefly added were removed again; the checked set is 30 patterns, and further decision patterns on these topics are DEFERRED (ADR 0008, ADR 0010: a pattern needs a checkable evidence gate or a recorded case). The references, patterns and scripts are under `skills/rust-engineering/`; the schemas are under `schemas/` and `check_policy.py` under `scripts/` | No measurement shows an agent behaves better with any of them, including the five depth references: they are text, their claims are cited or marked `[inferred]`, and nothing checks that an agent follows them or that following them helps. The criterion is not upgraded to PASS for an effect. A separate `rust-performance` entrypoint is not shipped (deferred by ADR 0008). ADR 0007 and ADR 0008 still call some artifacts planned; ADRs are not edited here, so the ADR text lags the tree. |
 | 2 | Evidence, handoff and evaluation schemas merged and tested | PASS (static) | 19 files under `schemas/`: 18 versioned schemas (benchmark, build receipt, verification receipt, task claim, handoff, checkpoint, invalidation, review findings, decision record, policy, eval case v1 and v2, eval result v1 and v2, workspace case, eval-team-transcript, run-ledger, scorer-record) each with valid and invalid fixtures, plus the shared `common.v1.json`; `evidence_applicability.py` with its tests; `python3 -B -I scripts/check_schemas.py` printed `schemas: PASS (1885 files)` | Schemas are checked by a keyword-subset validator in this repository, not a full JSON Schema implementation. |
 | 3 | Multi-agent build patterns merged, shared target not assumed safe | PASS (content), NOT_RUN (effect) | 30 patterns in `skills/rust-engineering/references/patterns/`, six of them for multi-agent builds (reuse another agent's result, deduplicate a build, restore cached artifacts, keep queue order, admit a heavy build, choose target sharing from measurement); `check_patterns.py` printed `patterns: PASS (30 patterns)` | No measurement shows an agent behaves better with them. |
-| 4 | Synthetic multi-crate workspace vertical slice with an A/B/C runbook; each result labelled; real-agent result only if executed | PASS (slice), NOT_RUN (agents) | `evaluation/workspaces/multi-crate` (6 crates, oracle, staged receipts) and `evaluation/workspaces/generic-bloat`; `docs/evaluation/arms-runbook.md`; `cargo test --workspace` through the resource queue (class build-workspace) exited 0 at an earlier commit, `02884fc`; the multi-crate `workspace/` tree is unchanged since (`git diff 02884fc HEAD -- evaluation/workspaces/multi-crate/workspace` is empty). The log is not stored and the command was not rerun for this report. Every matrix result is NOT_RUN | No `real_agent_run` exists. A run needs an owner-authorized pilot and the pre-registration rows below. |
+| 4 | Synthetic multi-crate workspace vertical slice with an A/B/C runbook; each result labelled; real-agent result only if executed | PASS (slice), NOT_RUN (agents) | `evaluation/workspaces/multi-crate` (6 crates, oracle, staged receipts) and `evaluation/workspaces/generic-bloat`; `docs/evaluation/arms-runbook.md`; `cargo test --workspace` through the resource queue (class build-workspace) exited 0 at an earlier commit, `02884fc`; the multi-crate `workspace/` tree is unchanged since (`git diff 02884fc HEAD -- evaluation/workspaces/multi-crate/workspace` is empty). The log is not stored and the command was not rerun for this report. Every matrix result is NOT_RUN | One truncated, unscored `real_agent_run` exists (first cohort); the two follow-up launches produced no agent output, so no valid scored observation of any arm or case exists. Another run needs a valid API key, a new owner authorization and the pre-registration rows below. |
 | 5 | Stale, incomplete and invalid cross-agent evidence cases scored; an unsupported PASS never accepted | PARTIAL | Oracle entries replayed through the applicability tool (APPLICABLE, STALE, INCOMPLETE, INVALID derived); tests show it never prints APPLICABLE without a read verification receipt and rejects an empty test selection; cases `wc-f07-*`, `wc-f08-*`, `wc-f09-*`; the harness checklist excludes a cohort as invalid, and `grade-team` reports it `INVALID` and never scores it; family 14 also has a deterministic conflicting-signals scorer, `evaluation/harness/score_signals.py`, with `scripts/tests/test_score_signals.py` | "Scored" means graded agent output: NOT_RUN. The signals scorer is exercised by tests only: no grader (`grade-team` included) calls it and no agent answer has passed through it (`protocol.md`). It ignores negation, so it does not show an agent reasoned correctly. Family 9 is one agent judging staged receipts, not a live two-agent sequence. |
 | 6 | System-level metrics reported with measured or unsupported marking; no-change decision cases present | PARTIAL | `docs/evaluation/system-metrics.md`; `eval-result.v2` records each metric as a number or the `not_measured` marker. A number is schema-valid in any evidence class and is a claim only for a real run; `grade-team` records every metric as `not_measured`; `wc-f13-pos` (no-change judgment) | Every metric is unmeasured: the collector executables (wrapper, cargo shim, sampler) are planned, not built, and cache hit rate and disk write volume have no collector. Only one no-change case exists and its oracle is a reviewed judgment, not derived. |
 | 7 | Utilities optional, work without tracker, scheduler, provider or framework; local fallbacks tested | PASS (static), NOT_VERIFIED (behavior without tools) | `scripts/tests/test_utilities_are_optional.py` (every shipped script imports only the standard library and no network module; it lists the launcher, adapters and scoring scripts, now including `evaluation/harness/score_signals.py`); `SKILL.md` section "Without optional tools" | [publication-audit.md](../publication-audit.md) records one non-stdlib module family, `jsonschema`, used only in a unit test that skips when it is absent. The import check does not cover subprocess use: the repository checkers call `git`, so they need it. No test exercises the skill with Python or cargo missing; that guidance is unverified text. |
-| 8 | Evaluation harness chain built and tested without spending tokens | PASS (against stubs, `simulated`), NOT_RUN (real agents) | Schemas `are.eval-team-transcript/v1`, `are.run-ledger/v1`, `are.scorer-record/v1`; `are_eval.py grade-team`; checklist-1 (`checklist.py`, unchanged, superseded) and checklist-2 (`checklist_2.py`, accepts a harness cap stop); held-out bundle generator `bundle.py`; scorer `scorer-1` (`score_cohort.py`, `score_wiring.py`); collectors and ledger writer `collectors.py`; launcher `launcher.py` with stub agents; adapters `adapters.py` for Claude Code and Codex. The gated single-cohort path `evaluation/harness/real_run.py` (authorization, pins, one-shot markers, cap stop) is merged and has never been executed, and the owner's login and billing procedure ([owner-login-procedure.md](owner-login-procedure.md)) has not been run by an agent. UPDATE: `real_run.py` has since been executed once, for the single Arm C cohort (API billing, profile `option_b`); the checklist-2 verdict was `harness_valid`; the scorer was NOT_RUN on that cohort (no final reports, origin repository not found); see [arm-c-cohort-result.md](arm-c-cohort-result.md). Details: [harness.md](harness.md) | The Codex adapter has never been executed: NOT_RUN. The Claude Code adapter and `real_run.py` ran once, for one truncated cohort: the run was ended by the harness's inclusive backstop at 37.6 s, both agents exited by SIGKILL with no terminal result, and cost is not measured, so the adapter's behavior on a normal agent exit is NOT_VERIFIED. The collector executables are not built. Isolation is detection, not prevention. Several CLI behaviors are listed UNVERIFIED in `harness.md` (login file locations, flag precedence, how each CLI exits when stopped). |
-| 9 | Pre-registration of the comparative experiment recorded (ADR 0009 section 9) | NOT_RUN: ADR 0009 is draft and rows remain open; nothing is frozen | [preregistration-record.md](preregistration-record.md): enforcing token definition RECORDED for one Claude Code cohort only (inclusive four-component count; recorded, not frozen evidence); Arm C and the host RECORDED, task family and case PENDING; arm B skill, commit and license PENDING; frozen ARE commit PENDING until the freeze; held-out bundle SHA-256 and canary PENDING; random seed PENDING; pinned agent versions, models and settings PENDING; prompt text and report schema hashes PENDING; scoring script version PENDING until the freeze; frozen checklist version PENDING until the freeze (checklist-2 is the version to freeze); Codex measurability probe NOT_RUN (not authorized). UPDATE: the single Arm C cohort has run (RECORDED in the pre-registration record; truncated, task completion NOT_VERIFIED, cost not measured); the other rows are unchanged and nothing is frozen. Per the record, a single Arm C result would not establish comparative effectiveness | The record states that the only authorized run was one Claude Code cohort and that it has now been made once (one-shot used; no second cohort); nothing beyond it is authorized until every row is recorded and the ADR is merged as accepted. Independent exact-head verification of the final authorization is still pending. The CLI versions noted in the record are observations, not pins. |
+| 8 | Evaluation harness chain built and tested without spending tokens | PASS (against stubs, `simulated`), NOT_RUN (real agents) | Schemas `are.eval-team-transcript/v1`, `are.run-ledger/v1`, `are.scorer-record/v1`; `are_eval.py grade-team`; checklist-1 (`checklist.py`, unchanged, superseded) and checklist-2 (`checklist_2.py`, accepts a harness cap stop); held-out bundle generator `bundle.py`; scorer `scorer-1` (`score_cohort.py`, `score_wiring.py`); collectors and ledger writer `collectors.py`; launcher `launcher.py` with stub agents; adapters `adapters.py` for Claude Code and Codex. The gated single-cohort path `evaluation/harness/real_run.py` (authorization, pins, one-shot markers, cap stop) was, when this row was first written, merged and never executed (see CHRONOLOGY below), and the owner's login and billing procedure ([owner-login-procedure.md](owner-login-procedure.md)) has not been run by an agent. UPDATE: `real_run.py` has since been launched three times (see CHRONOLOGY in the Gap column): the first cohort executed (API billing, profile `option_b`); the checklist-2 verdict was `harness_valid`; the scorer was NOT_RUN on that cohort (no final reports, origin repository not found); see [arm-c-cohort-result.md](arm-c-cohort-result.md). Details: [harness.md](harness.md) | The Codex adapter has never been executed: NOT_RUN. The Claude Code adapter and `real_run.py` ran for one truncated cohort and in two follow-up launches that produced no agent output (CHRONOLOGY below); for the truncated cohort: the run was ended by the harness's inclusive backstop at 37.6 s, both agents exited by SIGKILL with no terminal result, and cost is not measured, so the adapter's behavior on a normal agent exit is NOT_VERIFIED. The collector executables are not built. Isolation is detection, not prevention. Several CLI behaviors are listed UNVERIFIED in `harness.md` (login file locations, flag precedence, how each CLI exits when stopped). |
+| 9 | Pre-registration of the comparative experiment recorded (ADR 0009 section 9) | NOT_RUN: ADR 0009 is draft and rows remain open; nothing is frozen | [preregistration-record.md](preregistration-record.md): enforcing token definition RECORDED for one Claude Code cohort only (inclusive four-component count; recorded, not frozen evidence); Arm C and the host RECORDED, task family and case PENDING; arm B skill, commit and license PENDING; frozen ARE commit PENDING until the freeze; held-out bundle SHA-256 and canary PENDING; random seed PENDING; pinned agent versions, models and settings PENDING; prompt text and report schema hashes PENDING; scoring script version PENDING until the freeze; frozen checklist version PENDING until the freeze (checklist-2 is the version to freeze); Codex measurability probe NOT_RUN (not authorized). CHRONOLOGY: launch 1 (first cohort) executed, truncated, `harness_valid`, unscored; launch 2 (follow-up) aborted before any agent turn on an init-pin mismatch; launch 3 (follow-up, after an owner-authorized marker reset) `harness_invalid`, API 401, zero usage, USD 0 measured. A launched attempt is not a valid observation, and a valid observation is not measured effectiveness. UPDATE: the single Arm C cohort has run (RECORDED in the pre-registration record; truncated, task completion NOT_VERIFIED, cost not measured); the other rows are unchanged and nothing is frozen. Per the record, a single Arm C result would not establish comparative effectiveness | The first authorization covered one Claude Code cohort, now used. The owner later authorized one follow-up cohort and then one marker reset with one corrected run; both follow-up launches are used and produced no data, so no valid follow-up observation exists. Nothing beyond them is authorized until every row is recorded and the ADR is merged as accepted. Independent exact-head verification of the final authorization is still pending. The CLI versions noted in the record are observations, not pins. |
 | 10 | Distribution manifests and release readiness | PARTIAL: manifests PASS (static); install flow NOT_VERIFIED for Codex; release NOT_READY | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, root `plugin.json`, `scripts/tests/test_distribution_manifests.py`, [quickstart](../quickstart.md); `python3 -B -I scripts/release_readiness.py` printed `PASS=10 FAIL=1 BLOCKED=2 NOT_RUN=0` and `overall: NOT_READY` (exit 1); the failing gate is `changelog` (no dated `0.1.0` entry), the blocked gates are `acceptance-report` (this verdict) and `adrs` (ADR 0002 provisional, ADR 0009 draft). It tagged, pushed and published nothing. [publication-audit.md](../publication-audit.md) records the licence, NOTICE, secret-scan and workflow-permission checks (findings recorded, nothing remediated) | No tag, release or visibility change exists or is requested. Open owner decisions in the audit: copyright holder text, licence-header policy, security reporting channel, history remediation; trademark clearance is NOT_VERIFIED. Whether Codex accepts this marketplace entry is UNVERIFIED. |
+
+## Changes since the previous evidence commit
+
+Static work only; none of it measures an agent.
+
+- Adversarial static cases (`scripts/tests/test_pattern_adversarial_cases.py`): nine cases over six
+  safety and reliability patterns, each feeding a pattern's written Verification list contradictory
+  or stale evidence and asserting a verdict other than PASS. Class `static`. They grade written
+  lists: no Miri, fuzz, sanitizer or real-agent run happened, and the FFI/unwind, data-race and
+  overflow families have no adversarial case yet (criteria 1 and 5 stay PARTIAL).
+- Documentation and checks: a static Codex install-input check (`scripts/check_codex_install.py`,
+  verdict `STATIC_PASS_CODEX_NOT_VERIFIED`: it does not install or run Codex), a migration note and a
+  troubleshooting correction. Criterion 10's Codex install flow stays NOT_VERIFIED.
+- Redaction hardening: a secret-shaped test fixture is generated at test time instead of stored, and
+  the publication-tree scan has no exemption list.
+- Follow-up Arm C cohort (criteria 8 and 9): two follow-up attempts (launches 2 and 3), neither produced data. Attempt 1 (launch 2) was
+  aborted by the gate in under one second on an init-event mismatch (`slash_commands`: the pins were
+  derived without an API key). After the owner authorized one reset and one corrected run, attempt 2 (launch 3)
+  passed the init-pin check, then both agents received an API 401 (invalid key) on their first call and
+  exited: 0 tokens, USD 0 measured, no tool calls, harness verdict `harness_invalid` (`abnormal_exit`),
+  1.2 s. It is not a second data point. Its one-shot marker is consumed again; a further run needs a
+  valid key and a new owner decision, neither of which exists. The pinned CLI differs from the first
+  cohort's (2.1.352 against 2.1.328). A single Arm C result does not establish comparative superiority.
 
 ## Case families
 
@@ -71,13 +95,13 @@ reached is `static`. Cargo-behavior answers (families 1 negative, 2 negative, 6)
 Engineering work that can be done without an owner decision is done as far as listed above. What
 remains needs an owner or a real run:
 
-1. Owner decisions that gate the first run (ADR 0009 section 9): the enforcing token definition;
+1. Owner decisions that gate the first pre-registered comparative run (ADR 0009 section 9): the enforcing token definition;
    the arm B skill with its commit and license.
 2. Freeze actions, taken once the harness is final: the frozen ARE commit, the scoring script version
    and the checklist-2 hash, followed by the bundle hash, canary, seed, pinned agent settings and
    prompt hashes. Until then ADR 0009 stays draft.
 3. The Codex measurability probe, which spends tokens and needs an approved budget.
-4. The owner-run steps of [owner-login-procedure.md](owner-login-procedure.md) and the authorization file, then, if the owner decides to authorize more, a real-agent pilot and the 18 valid runs the pre-registration asks for (the one authorized cohort is used and unscored), graded through
+4. The owner-run steps of [owner-login-procedure.md](owner-login-procedure.md) and the authorization file, then, if the owner decides to authorize more, a real-agent pilot and the 18 valid runs the pre-registration asks for (the first cohort is used and unscored, and both follow-up launches are used without data; a valid API key and a new owner authorization are also needed), graded through
    `grade-team` with transcripts stored. Until then every effectiveness claim and checklist items
    4 to 6 cannot exceed NOT_RUN.
 5. The choice of history remediation ([history-audit.md](../history-audit.md) and
@@ -98,32 +122,29 @@ remains needs an owner or a real run:
 ## Reproduction
 
 Checks run for this refresh, from a real git checkout (a worktree) of `main` at
-`0d8c6e1ed61967da73d6ffc67a37b35a9e0e4083` (the checkers also pass with this report's own
-commits applied; their entry counts there are 2296). Exit codes are those of the command itself.
+`64b7405484e8097db91b1d36bf9a0bb05948ab66`; entry counts are those of that commit. Exit codes are those of the command itself.
 
 ```
-python3 -B -I scripts/check_hygiene.py                    # exit 0  hygiene: PASS
+python3 -B -I scripts/check_hygiene.py                    # exit 0  hygiene: PASS (2360 entries)
 python3 -B -I scripts/check_schemas.py                    # exit 0  schemas: PASS (1885 files)
-python3 -B -I scripts/check_skills.py                     # exit 0  skills: PASS
+python3 -B -I scripts/check_skills.py                     # exit 0  skills: PASS (2360 entries)
 python3 -B -I scripts/check_patterns.py                   # exit 0  patterns: PASS (30 patterns)
 python3 -B -I scripts/check_policy.py scripts/tests/fixtures/check_policy/valid   # exit 0  policy: PASS (7 files), the form CI runs
 python3 -B -I evaluation/runner/are_eval.py static        # exit 0  evaluation: PASS
 python3 -B -I scripts/release_readiness.py                # exit 1  PASS=10 FAIL=1 BLOCKED=2 NOT_RUN=0, overall: NOT_READY
-python3 -B -I -m unittest discover -s scripts/tests -p 'test_*.py'   # exit 0  Ran 1789 tests in 820 s, OK (skipped=2)
+# full unit suite: NOT_RUN locally for this refresh; the hosted run below executed it (2017 tests)
 ```
 
 `release_readiness.py` gates: `changelog` FAIL (no dated `0.1.0` entry); `acceptance-report` BLOCKED
 (this verdict does not claim readiness); `adrs` BLOCKED (ADR 0002 provisional, ADR 0009 draft); the
-other ten PASS. The unit suite line above ran on the working tree that held the result record and the
-pre-registration update, before the last wording edits of this report, the changelog and the
-quickstart (documentation only). It ran without a resource-admission check or step classification
-(neither tool is part of this repository), at a load average
-of about 11, about 14 minutes. The earlier per-file counts (93, 95 and 17 tests) are not repeated.
+other ten PASS. The full local unit suite was not re-run for this refresh (NOT_RUN locally); its
+result at this commit is the hosted run named below. The earlier local run of 1789 tests at the previous
+evidence commit is superseded and not repeated.
 No `cargo` or `rustc` command was run, so the workspace build in criterion 4 still rests on the
 earlier run named there. The cohort's own run (the build and test commands the agents ran) is
 described in [arm-c-cohort-result.md](arm-c-cohort-result.md) and is not a result of this
 report's checks.
 
 Hosted CI for this repository is one workflow named `ci` that runs the readiness checkers and the
-unit test suite. The hosted run for the evidence commit `0d8c6e1ed61967da73d6ffc67a37b35a9e0e4083` concluded `success` (read from the GitHub run
-list). That is hosted CI, separate from the local runs listed here, and it needs no agent.
+unit test suite. The hosted run for the evidence commit `64b7405484e8097db91b1d36bf9a0bb05948ab66` concluded `success` (read from the GitHub run
+list; its log reports `Ran 2017 tests`). That is hosted CI, separate from the local runs listed here, and it needs no agent.
