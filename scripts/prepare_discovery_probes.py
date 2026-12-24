@@ -51,11 +51,15 @@ def plugin_manifest(name: str) -> str:
 def build(target: Path, nonces: dict[str, str]) -> None:
     n = {k: f"probe-{v}" for k, v in nonces.items()}
     write(target / "fact-1" / ".agents" / "skills" / n["1"] / "SKILL.md", skill_text(n["1"], nonces["1"]))
+    # Fact 2: the skill sits inside the plugin root and is reached only through a relative symlink that stays inside
+    # that root, so a host that caches just the plugin directory still holds the link target. A marketplace file makes
+    # the plugin installable through the host's own flow, which is what puts it in a plugin cache.
     plugin2 = target / "fact-2" / "plugin"
+    write(target / "fact-2" / ".claude-plugin" / "marketplace.json", json.dumps({"name": n["2"], "owner": {"name": "probe"}, "plugins": [{"name": n["2"], "source": "./plugin"}]}, indent=2) + "\n")
     write(plugin2 / ".claude-plugin" / "plugin.json", plugin_manifest(n["2"]))
-    write(target / "fact-2" / "shared" / n["2"] / "SKILL.md", skill_text(n["2"], nonces["2"]))
+    write(plugin2 / "_shared" / n["2"] / "SKILL.md", skill_text(n["2"], nonces["2"]))
     (plugin2 / "skills").mkdir(parents=True, exist_ok=True)
-    os.symlink(os.path.join("..", "..", "shared", n["2"]), plugin2 / "skills" / n["2"])
+    os.symlink(os.path.join("..", "_shared", n["2"]), plugin2 / "skills" / n["2"])
     plugin3 = target / "fact-3"
     write(plugin3 / ".claude-plugin" / "marketplace.json", json.dumps({"name": n["3"], "owner": {"name": "probe"}, "plugins": [{"name": n["3"], "source": "./plugin"}]}, indent=2) + "\n")
     write(plugin3 / "plugin" / ".claude-plugin" / "plugin.json", plugin_manifest(n["3"]))
