@@ -44,6 +44,11 @@ class PrepareProbesTest(unittest.TestCase):
         link = target / "fact-2" / "plugin" / "skills" / f"probe-{nonces[1]}"
         self.assertTrue(link.is_symlink())
         self.assertTrue((link / "SKILL.md").is_file())
+        self.assertFalse(os.path.isabs(os.readlink(link)))
+        # the link target must stay inside the plugin root, so a cache holding only plugin/ keeps it
+        plugin_root = (target / "fact-2" / "plugin").resolve()
+        self.assertTrue(link.resolve().is_relative_to(plugin_root))
+        self.assertTrue((target / "fact-2" / ".claude-plugin" / "marketplace.json").is_file())
         for nonce in nonces:
             holders = [p for p in target.rglob("SKILL.md") if nonce in p.read_text()]
             self.assertGreaterEqual(len(holders), 1)
