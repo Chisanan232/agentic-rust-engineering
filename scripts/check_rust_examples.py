@@ -6,7 +6,7 @@ Each fence is compiled alone as a library crate with `rustc --edition 2021 -D wa
 Without rustc on PATH every fence is NOT_RUN and the exit code is 3: a missing tool is not a pass.
 It reads and compiles text only; nothing is executed and no network is used.
 
-Usage: check_rust_examples.py [--rustc PATH] [ROOT ...]   (default roots: skills docs)
+Fences are found at any indent, with ``` or ~~~, and `rust` in any case; `editionNNNN` selects the\nedition. An unterminated fence, a timeout (120 s) or an unrunnable rustc is a FAIL row, never a skip.\n\nUsage: check_rust_examples.py [--rustc PATH] [ROOT ...]   (default roots: skills docs)
 Exit:  0 every fence compiled, 1 a fence failed, 2 usage error, 3 rustc not available.
 """
 from __future__ import annotations
@@ -18,15 +18,37 @@ import sys
 import tempfile
 from pathlib import Path
 
-FENCE = re.compile(r"^```(?P<info>[^\n`]*)\n(?P<body>.*?)^```[ \t]*$", re.DOTALL | re.MULTILINE)
+OPEN = re.compile(r"^(?P<indent>[ ]{0,3}|[ \t]*)(?P<fence>`{3,}|~{3,})(?P<info>[^`\n]*)$")
 SKIP_TAGS = {"ignore", "no_run", "compile_fail", "should_panic"}
+EDITION = re.compile(r"edition(20\d\d)\Z")
 
 
 def fences(text: str):
-    for m in FENCE.finditer(text):
-        tags = [t for t in re.split(r"[,\s]+", m["info"].strip()) if t]
+    """Yield (line, tags, body) for every rust fence, any indent, ``` or ~~~, 3+ marks, any case.
+
+    An unterminated fence is yielded with tag "unterminated" so it is reported, not skipped."""
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        m = OPEN.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        mark, indent = m["fence"], len(m["indent"].expandtabs(4))
+        tags = [t.lower() for t in re.split(r"[,\s]+", m["info"].strip()) if t]
+        start, body = i + 1, []
+        i += 1
+        closed = False
+        while i < len(lines):
+            stripped = lines[i].strip()
+            if stripped and set(stripped) == {mark[0]} and len(stripped) >= len(mark):
+                closed = True
+                i += 1
+                break
+            body.append(lines[i][min(indent, len(lines[i]) - len(lines[i].lstrip())):])
+            i += 1
         if tags and tags[0] == "rust":
-            yield text.count("\n", 0, m.start()) + 1, set(tags[1:]), m["body"]
+            yield start, set(tags[1:]) | (set() if closed else {"unterminated"}), "\n".join(body) + "\n"
 
 
 def check(root: Path, rustc: str | None) -> list[tuple[str, str, str]]:
@@ -34,7 +56,9 @@ def check(root: Path, rustc: str | None) -> list[tuple[str, str, str]]:
     for path in sorted(root.rglob("*.md")):
         for line, tags, body in fences(path.read_text(encoding="utf-8")):
             where = f"{root.name}/{path.relative_to(root)}:{line}"
-            if tags & SKIP_TAGS:
+            if "unterminated" in tags:
+                rows.append((where, "FAIL", "fence is never closed"))
+            elif tags & SKIP_TAGS:
                 rows.append((where, "NOT_RUN", "tagged " + ",".join(sorted(tags & SKIP_TAGS))))
             elif rustc is None:
                 rows.append((where, "NOT_RUN", "rustc not available"))
@@ -42,10 +66,15 @@ def check(root: Path, rustc: str | None) -> list[tuple[str, str, str]]:
                 with tempfile.TemporaryDirectory() as tmp:
                     src = Path(tmp) / "example.rs"
                     src.write_text(body, encoding="utf-8")
-                    done = subprocess.run(
-                        [rustc, "--edition", "2021", "--crate-type", "lib", "--crate-name", "example", "-D", "warnings",
+                    edition = next((m[1] for t in tags if (m := EDITION.match(t))), "2021")
+                    try:
+                        done = subprocess.run(
+                        [rustc, "--edition", edition, "--crate-type", "lib", "--crate-name", "example", "-D", "warnings",
                          "--emit=metadata", "--out-dir", tmp, str(src)],
                         capture_output=True, text=True, timeout=120, check=False)
+                    except (subprocess.TimeoutExpired, OSError) as exc:
+                        rows.append((where, "FAIL", f"rustc did not run to completion: {type(exc).__name__}"))
+                        continue
                     detail = (done.stderr.strip().splitlines() or ["compiled"])[0] if done.returncode else "compiled"
                     rows.append((where, "PASS" if done.returncode == 0 else "FAIL", detail.replace(tmp, "<tmp>")))
     return rows
