@@ -1,7 +1,8 @@
 # ADR 0002: Canonical source, repository-as-plugin and drift checks
 
-Status: provisional. Accepted for M0 implementation; confirmed only after the
-probes below. Several host discovery facts are UNVERIFIED.
+Status: accepted. The host discovery facts below were settled by nonce probes
+on 2026-12-24; the record is
+[the discovery probe record](../evaluation/discovery-probe-record.md).
 
 ## Context
 
@@ -26,7 +27,7 @@ One canonical source, no committed projections:
 ```
 skills/<name>/SKILL.md, references/, scripts/    canonical, self-contained
 schemas/<name>.v<N>.json, schemas/fixtures/      versioned contracts
-evaluation/{cases,fixtures,runner,results}       harness (not "evals/")
+evaluation/{cases,fixtures,harness,runner,team-stubs,workspaces}   harness (not "evals/")
 docs/adr/                                        decisions
 scripts/                                         repository maintenance
 ```
@@ -171,3 +172,25 @@ when the status is next changed.
 Resume trigger: record the nonce-probe transcripts and CLI versions for the five facts
 (a person or an authorized agent run with host CLIs), then change the status line to
 `Status: accepted` with a link to that record.
+
+## Status review 2026-12-24
+
+Append-only; the decision text above is unchanged except the layout block, reworded as the
+previous review asked. Outcome: status **accepted**. The five nonce probes and a fresh install of
+the real plugin on both hosts ran; the results are in
+[the discovery probe record](../evaluation/discovery-probe-record.md) with CLI versions and
+transcript hashes.
+
+| Fact | Result |
+|---|---|
+| 1. Claude Code reads `.agents/skills` | No. The decision already bans that directory, so nothing changes. |
+| 2. Claude Code follows symlinks in a plugin | Yes, from the marketplace source and from a copy of the plugin-cache directory loaded with `--plugin-dir`; the install loader itself was not exercised (a directory-source marketplace loads from its source path). |
+| 3. Codex CLI reads `.claude-plugin/marketplace.json` | Yes: it installs and lists the skill. |
+| 4. Codex CLI accepts `.claude-plugin/plugin.json` alone | No: `marketplace add` refuses it and a session in such a directory did not list the skill. The marketplace file is the supported install path, as decided. |
+| 5. Codex optional front matter keys | Loaded without error; a long description is shown cut off after about 640 characters. The 600-character budget stays under it. |
+
+The first falsification condition did not occur: both hosts listed the skill from the plugin
+layout, for the probe plugins and for the real plugin. The second condition (manifest consistency
+over the first five release preparations) is future monitoring and cannot be evaluated before a
+release preparation exists; it remains a standing trigger to revisit this ADR, not a condition
+that blocks acceptance. Limits: two CLI versions, one non-interactive session per probe.
