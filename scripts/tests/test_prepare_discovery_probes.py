@@ -49,6 +49,42 @@ class PrepareProbesTest(unittest.TestCase):
             self.assertGreaterEqual(len(holders), 1)
             self.assertTrue(all(p.relative_to(target).parts[0] == f"fact-{nonces.index(nonce) + 1}" for p in holders))
 
+    def test_every_probe_skill_has_valid_front_matter_for_the_intended_test(self) -> None:
+        # A malformed probe would test the parser, not host discovery (a PR review caught an unquoted ': ').
+        sys.path.insert(0, str(SCRIPT.parent))
+        import check_skills
+        try:
+            import yaml
+        except ImportError:
+            yaml = None
+        target = self.tmp / "probes"
+        self.assertEqual(run(target).returncode, 0)
+        facts = json.loads((target / "record.json").read_text())["facts"]
+        for fact in facts:
+            for skill in (target / fact["folder"]).rglob("SKILL.md"):
+                text = skill.read_text()
+                lines = text.split("\n")
+                data, problems = check_skills.parse_front_matter(lines)
+                self.assertEqual(problems, [], (fact["id"], problems))
+                self.assertIn(fact["nonce"], data["description"][0])
+                if yaml is not None:
+                    block = text.split("---\n")[1]
+                    loaded = yaml.safe_load(block)
+                    self.assertEqual(loaded["name"], data["name"][0])
+                    self.assertTrue(loaded["description"].startswith(f"Probe {fact['nonce']}"))
+                rules = {rule for rule, _ in check_skills.check_skill_md(text, skill.parent.name)}
+                if fact["id"] == "5":  # intentionally outside the description budget and with optional keys
+                    self.assertLessEqual(rules, {"description-too-long"}, rules)
+                else:
+                    self.assertEqual(rules, set(), (fact["id"], rules))
+
+    def test_instructions_say_the_layouts_are_prepared_files_not_installs(self) -> None:
+        target = self.tmp / "probes"
+        self.assertEqual(run(target).returncode, 0)
+        text = (target / "PROBES.md").read_text()
+        for phrase in ("prepared files only", "not git repositories", "not installed plugins", "No discovery result exists until a transcript does"):
+            self.assertIn(phrase, text)
+
     def test_refuses_an_existing_directory_and_leaves_it_untouched(self) -> None:
         target = self.tmp / "exists"
         target.mkdir()
