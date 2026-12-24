@@ -61,14 +61,14 @@ Static work only; none of it measures an agent.
   troubleshooting correction. Criterion 10's Codex install flow stays NOT_VERIFIED.
 - Redaction hardening: a secret-shaped test fixture is generated at test time instead of stored, and
   the publication-tree scan has no exemption list.
-- Follow-up Arm C cohort (criteria 8 and 9): the one authorized follow-up launch was started and
-  aborted by the gate in under one second, before any agent turn, on an init-event mismatch
-  (`slash_commands`: the pins were derived without an API key). No usage was seen and no result was
-  produced, so it is not a second data point. Its one-shot marker is consumed, and the cohort has not
-  run. Whether it may run again is an owner decision that has not been made; nothing here
-  assumes it. The record is in [preregistration-record.md](preregistration-record.md) and the
-  pinned CLI differs from the first cohort's (2.1.352 against 2.1.328), a condition any later
-  result must state. A single Arm C result does not establish comparative superiority.
+- Follow-up Arm C cohort (criteria 8 and 9): two attempts, neither produced data. The first was
+  aborted by the gate in under one second on an init-event mismatch (`slash_commands`: the pins were
+  derived without an API key). After the owner authorized one reset and one corrected run, the second
+  passed the init-pin check, then both agents received an API 401 (invalid key) on their first call and
+  exited: 0 tokens, USD 0 measured, no tool calls, harness verdict `harness_invalid` (`abnormal_exit`),
+  1.2 s. It is not a second data point. Its one-shot marker is consumed again; a further run needs a
+  valid key and a new owner decision, neither of which exists. The pinned CLI differs from the first
+  cohort's (2.1.352 against 2.1.328). A single Arm C result does not establish comparative superiority.
 
 ## Case families
 

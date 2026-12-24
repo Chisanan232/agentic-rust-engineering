@@ -53,6 +53,17 @@ The owner authorized exactly one additional Claude Code Arm C cohort, API billin
 
 A single Arm C result does not establish comparative superiority. This follow-up, like the first cohort, is one Arm C observation and supports no comparative claim.
 
+### Follow-up outcome (appended 2026-12-24)
+
+| Row | Status | Value |
+|---|---|---|
+| First launch attempt | RECORDED, aborted before any agent turn | init-event mismatch on `slash_commands` (pins derived without an API key); no usage, cost not computed; record preserved |
+| Owner decision | RECORDED | one reset of the follow-up marker and one corrected run under the original authorization; the marker was archived, not deleted |
+| Second launch | RECORDED, `harness_invalid` (`abnormal_exit`) | init pins matched; both agents got an API 401 (invalid key) on the first call; 0 tokens, USD 0 measured, 1.2 s; no task data; CLI 2.1.352 |
+| Further runs | NOT AUTHORIZED | the reset and the run were both used; a valid key and a new owner decision are needed |
+
+Neither attempt is an observation of any agent's work.
+
 ## Arm C, host and launch status
 
 Status of the items below: `RECORDED` where the owner's decision is stated, `PENDING` where a value or action is still missing, `NOT_RUN` where a check has not been performed. Nothing here widens the owner's approval, which is one Claude Code cohort and nothing else (see the token-definition row).
