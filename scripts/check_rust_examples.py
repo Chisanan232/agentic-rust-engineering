@@ -6,7 +6,10 @@ Each fence is compiled alone as a library crate with `rustc --edition 2021 -D wa
 Without rustc on PATH every fence is NOT_RUN and the exit code is 3: a missing tool is not a pass.
 It reads and compiles text only; nothing is executed and no network is used.
 
-Fences are found at any indent, with ``` or ~~~, and `rust` in any case; `editionNNNN` selects the\nedition. An unterminated fence, a timeout (120 s) or an unrunnable rustc is a FAIL row, never a skip.\n\nUsage: check_rust_examples.py [--rustc PATH] [ROOT ...]   (default roots: skills docs)
+Fences are found at any indent, with ``` or ~~~, and `rust` in any case; `editionNNNN` selects the
+edition. An unterminated fence, a timeout (120 s) or an unrunnable rustc is a FAIL row, never a skip.
+
+Usage: check_rust_examples.py [--rustc PATH] [ROOT ...]   (default roots: skills docs)
 Exit:  0 every fence compiled, 1 a fence failed, 2 usage error, 3 rustc not available.
 """
 from __future__ import annotations
