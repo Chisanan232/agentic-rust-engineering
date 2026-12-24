@@ -36,6 +36,7 @@ UTILITIES = (
     "scripts/check_schemas.py",
     "scripts/check_codex_install.py",
     "scripts/check_api_key_shape.py",
+    "scripts/prepare_discovery_probes.py",
     "scripts/check_hygiene.py",
     "scripts/check_patterns.py",
     "scripts/check_policy.py",
