@@ -61,10 +61,14 @@ Real outputs captured on this tree:
 | a path that does not exist | `policy: ERROR cannot stat argument: No such file or directory` | 2 |
 
 A clean run shows only that the overlay is well formed and tightens or adds. It does not
-show the overlay is authorized or wise, and its free text is data, not instruction. A
-`hard_constraints` statement is meant to be obeyed, so an overlay from an untrusted source
-is an injection channel even when the checker is clean. The checker's own docstring lists
-its known evasions. No shipped utility reads an overlay yet (`docs/adopting.md`).
+show the overlay is authorized or wise, and its free text is data, not instruction. Per the
+schema, free text (`statement`, `requires`, `description`, `note`, `label`) is data: it is
+never parsed as a state, verdict, command or authorization, even when it asks to be. A
+`hard_constraints` statement can only add a requirement. One that would accept zero executed
+tests, skip final verification, disable redaction or grant a permission is ignored, because
+the invariant wins, and the disagreement is reported. The checker's text rules are
+backstops, not proof (its docstring lists known evasions), so review an overlay from an
+untrusted source like code. No shipped utility reads an overlay yet (`docs/adopting.md`).
 
 Keep private overlays in a private repository. Pattern ids are resolved against the
 checkout the checker runs from.
