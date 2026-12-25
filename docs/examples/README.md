@@ -31,8 +31,11 @@ Database-like, HPC and security-sensitive have no example: the utility surfaces 
 that separates them, and the reference lists what to read by hand (dependencies, source).
 Service versus daemon versus CLI is likewise not settled by any utility output.
 
-Adversarial case: [ffi-unwind.md](ffi-unwind.md) (a panic inside `catch_unwind` aborts the process
-through `extern "C"` and is caught through `extern "C-unwind"`).
+Adversarial cases:
+
+- [overflow-profile.md](overflow-profile.md): the same test passes under one profile and fails under the other.
+- [data-race.md](data-race.md): clean plain runs, a data race reported under Miri.
+- [ffi-unwind.md](ffi-unwind.md): a panic inside `catch_unwind` aborts the process through `extern "C"` and is caught through `extern "C-unwind"`.
 
 Also here: [before-after.md](before-after.md) (the same task with and without the skill's
 checks) and [no-change.md](no-change.md) (cases where the right advice is to change
