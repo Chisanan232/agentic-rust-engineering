@@ -6,7 +6,9 @@ Pattern: `match-ffi-abi-to-expected-unwinding` (constraint class invariant). Und
 which. This example is synthetic, uses no foreign code, and shows one toolchain; it does not
 show how an agent behaves or what a real foreign caller does with an unwinding panic.
 
-Setup (a throwaway binary crate, edition 2021, default `panic=unwind`, no dependencies):
+Setup: a throwaway binary crate named `unwind-demo` in an empty directory (edition 2021,
+no dependencies, no `[profile]` table, so the default `panic=unwind` applies), with this
+`src/main.rs`:
 
     // src/main.rs
     use std::panic::catch_unwind;
@@ -28,6 +30,10 @@ Setup (a throwaway binary crate, edition 2021, default `panic=unwind`, no depend
         });
         println!("caught={}", r.is_err());
     }
+
+Build with `cargo build --offline`, then run `target/debug/unwind-demo c` and
+`target/debug/unwind-demo c-unwind`. If `RUST_BACKTRACE` is set in your environment the
+panic message is followed by a backtrace, which is omitted below.
 
 Both runs call the function inside `catch_unwind`, so a naive reading expects `caught=true`
 both times. Results (rustc and cargo 1.99.1, debug build, trimmed):
