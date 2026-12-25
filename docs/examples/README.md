@@ -23,6 +23,7 @@ The table says which archetypes a fact can support:
 |---|---|---|---|
 | Library | [library.md](library.md) | target kinds, `rust-version` | exported API |
 | CLI, service, daemon | [binary.md](binary.md) | a `bin` target exists | which of the three, and the workload |
+| Daemon versus CLI | [service-daemon.md](service-daemon.md) | the same facts for both | the source: loop, listener, pid file |
 | FFI | [ffi.md](ffi.md) | `cdylib` or `staticlib` crate types | `extern` items, the foreign caller |
 | Embedded, no_std | [embedded.md](embedded.md) | a `build.target` triple | `#![no_std]` in the source |
 | WASM | [wasm.md](wasm.md) | a wasm `build.target` | browser versus WASI host |

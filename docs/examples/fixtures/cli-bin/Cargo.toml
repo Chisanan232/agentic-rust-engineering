@@ -1,0 +1,8 @@
+[package]
+name = "cli-bin-demo"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Keeps the fixture out of any enclosing workspace.
+[workspace]
