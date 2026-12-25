@@ -57,8 +57,11 @@ How to read it:
   expects a panic to cross (`unwind_expected`), the ABI suffix (`abi_unwind`), whether a
   panic can still reach the boundary (`crossing_possible`), and whether a cited contract in
   the repository accepts an abort (`abort_ok`). An abort being acceptable is never the
-  agent's own judgment. Here no contract exists, so the claim "handles panics" is
-  NOT_VERIFIED for the `extern "C"` boundary.
+  agent's own judgment. Here the panic does reach the boundary (`crossing_possible = 1`),
+  the ABI has no `-unwind` suffix (`abi_unwind = 0`) and no contract accepts an abort
+  (`abort_ok = 0`), so the pattern's verification rule gives FAIL, not NOT_VERIFIED, for
+  the claim "handles panics" at the `extern "C"` boundary. NOT_VERIFIED would apply only if
+  `crossing_possible` could not be established.
 - Changing the ABI string of a published exported symbol changes a public contract, so the
   pattern says BLOCKED and asks. An alternative that keeps `extern "C"` is to catch the panic
   inside the function and return an error code; that does nothing against foreign exceptions
