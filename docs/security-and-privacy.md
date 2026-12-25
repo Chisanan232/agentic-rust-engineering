@@ -14,15 +14,15 @@ released.
 
 ## What the optional utilities do
 
-The eight utilities under `skills/rust-engineering/scripts/` are optional, standard-library
+The nine utilities under `skills/rust-engineering/scripts/` are optional, standard-library
 Python (`discover_context.py`, `evidence_applicability.py`, `impact_scope.py`,
 `test_receipt.py`, `cargo_diagnostics.py`, `cargo_tree_reader.py`,
-`cargo_timings_reader.py`, `compare_benchmarks.py`).
+`cargo_timings_reader.py`, `compare_benchmarks.py`, `artifact_accounting.py`).
 
 | Property | Basis |
 |---|---|
-| Network | none of the eight imports a networking module or opens a socket (a text search of the sources for `socket`, `urllib`, `requests` and `http.client` found nothing) |
-| File writes | seven of the eight write nothing and print to standard output. `test_receipt.py` has an optional `--out FILE` that creates a new receipt file and refuses to overwrite an existing one: it writes a temporary sibling `<FILE>.tmp-<pid>` with exclusive-create mode, hard-links it into place and removes the temporary name. A search for plain write-mode `open` and `write_text` misses this; an audit of every file-creating call in the eight scripts found only this one |
+| Network | none of the nine imports a networking module or opens a socket (a text search of the sources for `socket`, `urllib`, `requests` and `http.client` found nothing) |
+| File writes | eight of the nine write nothing and print to standard output. `test_receipt.py` has an optional `--out FILE` that creates a new receipt file and refuses to overwrite an existing one: it writes a temporary sibling `<FILE>.tmp-<pid>` with exclusive-create mode, hard-links it into place and removes the temporary name. A search for plain write-mode `open` and `write_text` misses this; an audit of every file-creating call in the nine scripts found only this one |
 | Running commands | only `discover_context.py` starts a process, and only with `--trust-checkout`, which runs `cargo metadata` and `rustc -vV` with a hard timeout and bounded output. The executables are looked up on the caller's `PATH` with empty and relative entries dropped (`absolute_path_entries`), so they are the caller's tools, not binaries from the checkout; but those tools then read the checkout's toolchain file and Cargo configuration, and the child inherits the rest of the environment. Without that flag it refuses (exit 2); `--metadata FILE` and `--no-run` run nothing |
 | Offline | live mode passes `--offline --locked` to Cargo; whether Cargo then touches the network is Cargo's behavior, not something this repository verifies |
 
