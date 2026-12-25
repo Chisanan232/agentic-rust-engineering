@@ -100,6 +100,18 @@ class Verdicts(Case):
         unknown_other = self.decide({"cpu_budget_cores": 13}, {"recorded_reservations": [{"memory_mib": 10}]})
         self.assertEqual(unknown_other["fields"]["cpu_within_budget"]["jobs_total"], 14)
 
+    def test_the_cpu_total_equal_to_the_budget_still_fits(self) -> None:
+        total = 4 + 2
+        self.assertEqual(self.decide({"cpu_budget_cores": total})["fields"]["cpu_within_budget"]["value"], 1)
+        self.assertEqual(self.decide({"cpu_budget_cores": total - 1})["fields"]["cpu_within_budget"]["value"], 0)
+
+    def test_logical_cpus_are_needed_only_when_a_job_count_is_unknown(self) -> None:
+        known = self.decide(drop_snap=("logical_cpus",))
+        self.assertEqual(known["fields"]["cpu_within_budget"]["value"], 1)
+        unknown = self.decide(drop_snap=("logical_cpus",), drop_policy=("planned_jobs",))
+        self.assertEqual((unknown["fields"]["cpu_within_budget"]["value"], unknown["fields"]["cpu_within_budget"]["reason"]),
+                         (None, "missing:logical_cpus"))
+
     def test_the_first_failing_resource_is_reported_memory_before_disk_before_cpu(self) -> None:
         out = self.decide({"memory_budget_mib": 1, "cpu_budget_cores": 1}, {"free_disk_mib": 1})
         self.assertEqual(out["limiting_resource"], "memory")
@@ -116,6 +128,12 @@ class Verdicts(Case):
             with self.subTest(key=key, over=over):
                 out = self.decide(over)
                 self.assertEqual((out["verdict"], out["fields"][key]["value"]), ("NOT_VERIFIED", 0))
+
+    def test_no_quoted_scope_and_no_scheduler_answer_is_unknown_not_narrower(self) -> None:
+        for kwargs in ({"drop_policy": ("discovery_scope",)}, {"drop_policy": ("discovery_scope",), "policy_over": {"scheduler_answered": False}}):
+            with self.subTest(kwargs=kwargs):
+                f = self.decide(**kwargs)["fields"]["others_known"]
+                self.assertEqual((f["value"], f["reason"]), (None, "missing:discovery_scope"))
 
     def test_a_scheduler_answer_counts_as_complete_discovery(self) -> None:
         out = self.decide({"discovery_scope": "this-session-only", "scheduler_answered": True})
@@ -183,6 +201,8 @@ class Malformed(Case):
     def test_bad_now_and_bad_arguments(self) -> None:
         self.assertEqual(self.run_files(POLICY, SNAPSHOT, "--now", "noon")[0], 2)
         self.assertEqual(self.run_files(POLICY, SNAPSHOT, "--now", "2026-13-45T99:00:00Z")[0], 2)
+        for leap in ("2026-12-25T08:00:60Z", "2026-12-25T08:00:61Z"):
+            self.assertEqual(self.run_files(POLICY, SNAPSHOT, "--now", leap)[0], 2, leap)
         for argv in ([], ["--policy", "x"], ["--wat"], ["--policy", "a", "--policy", "b", "--snapshot", "c"]):
             self.assertEqual(self.cli(*argv)[0], 2, argv)
 

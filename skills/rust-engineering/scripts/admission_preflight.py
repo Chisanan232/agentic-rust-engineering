@@ -16,11 +16,11 @@ Policy keys (all MiB or counts; unknown keys are ignored):
   cpu_budget_cores, memory_budget_mib, disk_budget_mib      the stated budgets
   planned_jobs                                               omit or null when unknown
   peak_memory_bound_mib, target_dir_bound_mib                the estimates
-  peak_memory_bound_source, target_dir_bound_source          "repository-policy",
-                                                             "user-stated" or
-                                                             "measured-earlier-run"
-                                                             count as stated or measured;
-                                                             anything else is a guess
+  peak_memory_bound_source, target_dir_bound_source
+                    "repository-policy", "user-stated" or "measured-earlier-run" count as stated
+                    or measured; anything else is a guess. The label is your assertion:
+                    "measured-earlier-run" claims the same workspace, profile, features and
+                    toolchain, which this tool cannot check.
   discovery_scope   "all-users-all-containers-all-sessions" counts as complete; or
   scheduler_answered true
   reservation_recorded   true when this build's start was recorded where others read it
@@ -45,7 +45,7 @@ names the first of memory, disk, cpu whose field is 0, else `none`, else `unknow
 resource field is null. Whether to queue, wait or ask someone is not decided here: the
 pattern's escalation text and your scheduler decide that.
 
-A job count that is unknown counts as all logical CPUs (the pattern's rule). Memory and
+A job count that is unknown counts as all logical CPUs (the pattern's rule); `logical_cpus` is needed only then. Memory and
 disk usable by this build are the smaller of the policy budget and the snapshot's figure
 less the reservations other builds recorded.
 
@@ -72,7 +72,7 @@ MAX_RESERVATIONS = 1000
 MAX_NUMBER = 10**12
 STATED_SOURCES = {"repository-policy", "user-stated", "measured-earlier-run"}
 COMPLETE_SCOPE = "all-users-all-containers-all-sessions"
-TIME_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z")
+TIME_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:[0-5]\dZ\Z")
 FIELDS = ("others_known", "cpu_within_budget", "memory_covers_peak", "estimate_measured", "disk_covers_build",
           "reservation_recorded", "touches_foreign_work")
 
@@ -173,7 +173,7 @@ def decide(policy: dict, snap: dict, now: str | None) -> dict:
 
     scope = policy.get("discovery_scope")
     answered = flag(policy, "scheduler_answered")
-    if scope is None and answered is None:
+    if scope is None and answered is not True:
         fields["others_known"] = field(None, "missing:discovery_scope")
     else:
         fields["others_known"] = field(1 if (scope == COMPLETE_SCOPE or answered is True) else 0,
@@ -181,7 +181,8 @@ def decide(policy: dict, snap: dict, now: str | None) -> dict:
 
     budget_cpu = number(policy, "cpu_budget_cores")
     planned = number(policy, "planned_jobs")
-    if stale or budget_cpu is None or cpus is None:
+    needs_cpus = planned is None or any(j is None for j in res_jobs)
+    if stale or budget_cpu is None or (needs_cpus and cpus is None):
         fields["cpu_within_budget"] = field(None, stale or ("missing:cpu_budget_cores" if budget_cpu is None else "missing:logical_cpus"))
     else:
         own = planned if planned is not None else cpus

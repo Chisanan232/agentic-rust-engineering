@@ -86,9 +86,9 @@ Static work only; none of it measures an agent.
   the metric's own method ("directory size of each target and cache directory") is what this tool
   does, so whether the hold covers it is a reading, not a given: the owner may read it as covered,
   and this report does not rely on either reading.
-- Admission preflight decision helper (`skills/rust-engineering/scripts/admission_preflight.py`, 27 tests on
-  supplied JSON files, mutation-checked for staleness, the equality boundary, FAIL precedence, unknown job
-  counts and recorded reservations): it applies the arithmetic and verification list of the existing
+- Admission preflight decision helper (`skills/rust-engineering/scripts/admission_preflight.py`, 30 tests on
+  supplied JSON files, mutation-checked for staleness, the equality boundary of memory, disk and CPU, FAIL precedence,
+  unknown job counts and recorded reservations): it applies the arithmetic and verification list of the existing
   pattern `admit-a-heavy-build-only-within-measured-headroom` to a policy file and a machine snapshot the
   caller supplies. It reads no machine state and no clock, collects and measures nothing, decides no queue,
   start or cancel, and has no built-in threshold. Each of the pattern's seven fields is 1, 0 or unknown with a
