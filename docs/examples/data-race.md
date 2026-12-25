@@ -6,7 +6,8 @@ accesses can detect one. This example is synthetic and shows one detection with 
 one toolchain. It does not show how an agent behaves, and one detection does not show the
 absence of other races.
 
-Setup (a throwaway binary crate, edition 2021, no dependencies):
+Setup: a throwaway binary crate in an empty directory (`cargo new --bin race-demo` or an
+equivalent `Cargo.toml` with edition 2021 and no dependencies), with this `src/main.rs`:
 
     // src/main.rs
     use std::thread;
@@ -28,8 +29,11 @@ Plain runs (`cargo run --offline`, rustc and cargo 1.99.1, five runs): each prin
 Nothing failed, and the program never prints the counter, so the output could not show a
 lost update even if one happened.
 
-Under Miri (`cargo +nightly-2026-08-21 miri run --offline`, miri 0.1.0 8925ea358a
-2026-08-20), trimmed:
+Under Miri, trimmed. Miri is a component of a nightly toolchain, so the toolchain and the
+component have to be installed first (`rustup toolchain install nightly-2026-08-21` and
+`rustup component add miri --toolchain nightly-2026-08-21`; this installs software and
+needs the network, so it is outside the offline commands here). Run
+`cargo +nightly-2026-08-21 miri run --offline` (miri 0.1.0 8925ea358a 2026-08-20):
 
     error: Undefined Behavior: Data race detected between (1) non-atomic write on thread
     `unnamed-1` and (2) non-atomic read on thread `unnamed-2` at alloc1
