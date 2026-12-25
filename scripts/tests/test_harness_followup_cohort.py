@@ -167,6 +167,22 @@ class OptionCProfileTest(FollowupCase):
         self.assertEqual(len(extra), 2)
         self.assertIn(rr.FOLLOWUP_GLOBAL_MARKER, extra)
 
+    def test_the_followup_marker_is_keyed_by_its_own_digest_and_records_the_consumed_one(self) -> None:
+        self.seed_first()
+        self.stub_args["per"] = [usage(0, input=90_000)]
+        auth = self.write_auth(self.c_doc())
+        own = auth[1]
+        self.assertNotEqual(own, FIRST)
+        self.run_gate(auth, usage_before=None)
+        keyed = self.markers / rr.marker_names(own, followup=True)[0]
+        self.assertTrue(keyed.is_file())
+        for path in (keyed, self.markers / rr.FOLLOWUP_GLOBAL_MARKER):
+            rec = json.loads(path.read_text())
+            self.assertEqual((rec["authorization_sha256"], rec["followup_of"]), (own, FIRST))
+        first = json.loads((self.markers / rr.marker_names(FIRST)[0]).read_text())
+        self.assertEqual(first["authorization_sha256"], FIRST)
+        self.assertNotIn("followup_of", first)
+
     def test_a_second_followup_is_refused_after_the_first_followup_consumed_its_marker(self) -> None:
         self.seed_first()
         self.run_c([usage(0, input=90_000)])
