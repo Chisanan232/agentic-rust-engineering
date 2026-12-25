@@ -66,6 +66,21 @@ class WithoutToolchain(unittest.TestCase):
         out = self.assert_json(self.run_script("artifact_accounting.py", "--dir", f"t={tree}"), 0)
         self.assertEqual((out["directories"][0]["state"], out["directories"][0]["apparent_bytes"]), ("OBSERVED", 10))
 
+    def test_admission_preflight_decides_from_supplied_files_without_the_toolchain(self) -> None:
+        policy = {"cpu_budget_cores": 8, "memory_budget_mib": 4096, "disk_budget_mib": 20480, "planned_jobs": 4,
+                  "peak_memory_bound_mib": 3072, "target_dir_bound_mib": 2048, "peak_memory_bound_source": "repository-policy",
+                  "target_dir_bound_source": "repository-policy", "discovery_scope": "all-users-all-containers-all-sessions",
+                  "reservation_recorded": True, "plan_touches_foreign_work": False, "snapshot_max_age_seconds": 300}
+        snapshot = {"available_memory_mib": 12288, "free_disk_mib": 204800, "logical_cpus": 10, "taken_at": "2026-12-25T11:59:00Z"}
+        files = []
+        for name, doc in (("policy.json", policy), ("snapshot.json", snapshot)):
+            path = self.root / name
+            path.write_text(json.dumps(doc))
+            files.append(str(path))
+        out = self.assert_json(self.run_script("admission_preflight.py", "--policy", files[0], "--snapshot", files[1],
+                                               "--now", "2026-12-25T12:00:00Z"), 0)
+        self.assertEqual(out["verdict"], "PASS")
+
     def test_cargo_tree_reader_reads_recorded_tree_output(self) -> None:
         out = self.assert_json(self.run_script("cargo_tree_reader.py", "--input", str(FIX / "cargo_tree" / "features-syn.txt")), 0)
         self.assertGreater(out["feature_edges"]["count"], 0)
