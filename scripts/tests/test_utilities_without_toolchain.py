@@ -66,7 +66,7 @@ class WithoutToolchain(unittest.TestCase):
     def test_compare_benchmarks_compares_two_recorded_samples(self) -> None:
         out = self.assert_json(self.run_script("compare_benchmarks.py", str(FIX / "compare_benchmarks" / "baseline.json"),
                                                str(FIX / "compare_benchmarks" / "improved.json")), 0)
-        self.assertIn(out["comparison"]["verdict"], {"IMPROVED", "REGRESSED", "INCONCLUSIVE", "INCOMPARABLE"})
+        self.assertEqual(out["comparison"]["verdict"], "IMPROVED")
 
     def test_test_receipt_summarises_a_recorded_test_log(self) -> None:
         out = self.assert_json(self.run_script("test_receipt.py", "--exit", "0", "--output",
@@ -75,9 +75,8 @@ class WithoutToolchain(unittest.TestCase):
 
     def test_impact_scope_reads_recorded_metadata(self) -> None:
         env = impact_fixtures.Env(self)
-        code, out, err = impact_fixtures.invoke("--metadata", str(env.dir / "meta.json"), "--changed", "crates/kv-core/src/lib.rs",
-                                                env={"PATH": str(self.empty_bin)})
-        self.assertEqual(code, 0, err)
+        out = self.assert_json(self.run_script("impact_scope.py", "--metadata", str(env.dir / "meta.json"),
+                                               "--changed", "crates/kv-core/src/lib.rs"), 0)
         self.assertIn("kv-core", out["candidate_scope"]["packages"])
 
     def test_evidence_applicability_decides_from_recorded_receipts(self) -> None:
