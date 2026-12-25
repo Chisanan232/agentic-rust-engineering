@@ -139,6 +139,10 @@ counts and the largest first-level children, read-only: it never deletes, follow
 one filesystem and prints no absolute path. Its states are OBSERVED, NOT_VERIFIED (lower bound) and ERROR,
 never PASS, and it says nothing about what is safe to remove. Directories that overlap are flagged because
 their sizes would be double counted.
+`scripts/admission_preflight.py` applies the heavy-build admission pattern's arithmetic to a policy file and a
+machine snapshot you supply (it looks at nothing itself, reads no clock and decides no queue or start): each
+of the pattern's seven fields is 1, 0 or unknown with a reason, a stale or missing input leaves a field
+unknown, and the verdict is PASS, FAIL or NOT_VERIFIED per the pattern. Without it, apply the pattern by hand.
 
 ## Without optional tools
 
