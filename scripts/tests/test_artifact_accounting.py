@@ -131,7 +131,7 @@ class Unsupported(Tree):
     def test_a_trailing_separator_does_not_hide_a_symlinked_root(self) -> None:
         link = self.root / "link"
         os.symlink(self.t, link)
-        for spelled in (f"{link}/", f"{link}//"):
+        for spelled in (f"{link}/", f"{link}//", f"{link}/.", f"{link}/./", f"{link}/./.", f"{link}/.//"):
             code, out, _ = run("--dir", f"l={spelled}")
             self.assertEqual((code, out["directories"][0]["state"], out["directories"][0]["reason"]), (0, "ERROR", "path_is_symlink"), spelled)
 

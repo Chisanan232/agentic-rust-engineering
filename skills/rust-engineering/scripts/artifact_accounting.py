@@ -115,8 +115,11 @@ def error_entry(label: str, reason: str) -> dict:
 
 
 def account(label: str, path: str, max_entries: int, top: int) -> dict:
-    # a trailing separator would make lstat resolve a symlinked root, so strip it first
-    path = path.rstrip(os.sep + (os.altsep or "")) or os.sep
+    # a trailing separator or `/.` would make lstat resolve a symlinked root, so strip them first
+    seps = os.sep + (os.altsep or "")
+    path = path.rstrip(seps) or os.sep
+    while len(path) > 1 and path.endswith(os.sep + "."):
+        path = path[:-2].rstrip(seps) or os.sep
     try:
         root = os.lstat(path)
     except FileNotFoundError:
