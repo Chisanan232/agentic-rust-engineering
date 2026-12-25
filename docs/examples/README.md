@@ -23,6 +23,7 @@ The table says which archetypes a fact can support:
 |---|---|---|---|
 | Library | [library.md](library.md) | target kinds, `rust-version` | exported API |
 | CLI, service, daemon | [binary.md](binary.md) | a `bin` target exists | which of the three, and the workload |
+| Daemon versus CLI | [service-daemon.md](service-daemon.md) | the same facts for both | the source: loop, listener, pid file |
 | FFI | [ffi.md](ffi.md) | `cdylib` or `staticlib` crate types | `extern` items, the foreign caller |
 | Embedded, no_std | [embedded.md](embedded.md) | a `build.target` triple | `#![no_std]` in the source |
 | WASM | [wasm.md](wasm.md) | a wasm `build.target` | browser versus WASI host |
@@ -60,4 +61,6 @@ of ARE):
             print(i, json.dumps(f["value"]), f["evidence_kind"], sep=" | ")'; }
 
 The synthetic fixtures for FFI, embedded and WASM are in `docs/examples/fixtures/`. They
-are never built; only their manifests are read.
+are never built; only their manifests are read. The two binary fixtures there, `cli-bin` and
+`daemon-bin`, have a `src/main.rs`; they were only checked with `cargo check`, never run
+(`daemon-bin` would bind a socket and write a pid file if run).
