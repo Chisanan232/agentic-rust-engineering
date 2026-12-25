@@ -37,6 +37,9 @@ needs the network, so it is outside the offline commands here). Run
 
     error: Undefined Behavior: Data race detected between (1) non-atomic write on thread
     `unnamed-1` and (2) non-atomic read on thread `unnamed-2` at alloc1
+     --> src/main.rs:7:39
+    ...
+    help: and (1) occurred earlier here
      --> src/main.rs:6:39
     ...
     error: aborting due to 1 previous error        (exit 1)
