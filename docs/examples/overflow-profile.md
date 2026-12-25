@@ -36,7 +36,7 @@ Commands and trimmed output (rustc and cargo 1.99.1, `--offline`):
     cargo test --offline
     Finished `test` profile [unoptimized + debuginfo]
     test sum_wraps_to_44 ... FAILED
-    panicked at src/lib.rs:3:5: attempt to add with overflow
+    panicked at src/lib.rs:2:5: attempt to add with overflow
     test result: FAILED. 0 passed; 1 failed          (exit 101)
 
     cargo test --offline --release
