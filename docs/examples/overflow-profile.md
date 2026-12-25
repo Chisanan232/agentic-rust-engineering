@@ -5,8 +5,17 @@ test run verifies overflow behavior only for the profile it ran under, so a clai
 another profile needs its own run. This example is synthetic and shows the effect with two
 real runs; it does not show how an agent behaves.
 
-Setup (a throwaway crate, edition 2021, no dependencies, no `[profile]` table, so Cargo's
-defaults apply):
+Setup: a throwaway library crate created in an empty directory, with this `Cargo.toml` (no
+dependencies and no `[profile]` table, so Cargo's defaults apply). The package name matters:
+the test imports it as `ovf_demo`.
+
+    # Cargo.toml
+    [package]
+    name = "ovf-demo"
+    version = "0.0.0"
+    edition = "2021"
+
+and these two files:
 
     // src/lib.rs
     pub fn total(a: u8, b: u8) -> u8 {
