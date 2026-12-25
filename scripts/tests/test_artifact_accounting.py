@@ -128,6 +128,24 @@ class Unsupported(Tree):
         self.assertEqual(reasons, {"m": ("ERROR", "missing"), "f": ("ERROR", "not_a_directory"), "l": ("ERROR", "path_is_symlink")})
         self.assertTrue(all("apparent_bytes" not in d for d in out["directories"]))
 
+    def test_a_trailing_separator_does_not_hide_a_symlinked_root(self) -> None:
+        link = self.root / "link"
+        os.symlink(self.t, link)
+        for spelled in (f"{link}/", f"{link}//"):
+            code, out, _ = run("--dir", f"l={spelled}")
+            self.assertEqual((code, out["directories"][0]["state"], out["directories"][0]["reason"]), (0, "ERROR", "path_is_symlink"), spelled)
+
+    def test_an_unreadable_root_is_an_error_without_sizes(self) -> None:
+        if os.geteuid() == 0 or sys.platform.startswith("win"):
+            self.skipTest("permission bits do not stop this user")
+        locked = self.root / "lockedroot"
+        locked.mkdir()
+        os.chmod(locked, 0)
+        self.addCleanup(os.chmod, locked, 0o700)
+        code, out, _ = run("--dir", f"r={locked}")
+        d = out["directories"][0]
+        self.assertEqual((code, d["state"], d["reason"], "apparent_bytes" in d), (0, "ERROR", "unreadable", False))
+
     def test_bad_arguments_exit_2_with_no_report(self) -> None:
         for argv in ([], ["--dir"], ["--dir", "nolabel"], ["--dir", "bad label=/x"], ["--dir", "t="], ["--dir", f"t={self.t}", "--dir", f"t={self.t}"],
                      ["--wat"], ["--dir", f"../x={self.t}"]):
@@ -138,6 +156,55 @@ class Unsupported(Tree):
     def test_too_many_directories(self) -> None:
         argv = [a for i in range(33) for a in ("--dir", f"d{i}={self.t}")]
         self.assertEqual(run(*argv)[0], 2)
+
+
+class OtherFilesystem(Tree):
+    """A directory on another device is skipped and the result says so (simulated: no second mount is needed)."""
+
+    def test_a_subdirectory_with_a_different_device_is_skipped_and_marks_the_result_not_verified(self) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("artifact_accounting_under_test", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        real_scandir = os.scandir
+
+        class Entry:
+            def __init__(self, inner):
+                self._inner, self.name, self.path = inner, inner.name, inner.path
+
+            def stat(self, follow_symlinks=True):
+                st = self._inner.stat(follow_symlinks=follow_symlinks)
+                if self.name == "release":
+                    fields = list(st)
+                    fields[2] = st.st_dev + 1
+                    return os.stat_result(fields)
+                return st
+
+        class Scan:
+            def __init__(self, path):
+                self._it = real_scandir(path)
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self._it.close()
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                return Entry(next(self._it))
+
+        mod.os = type("OsProxy", (), {})()
+        for name in dir(os):
+            if not name.startswith("__"):
+                setattr(mod.os, name, getattr(os, name))
+        mod.os.scandir = Scan
+        result = mod.account("t", str(self.t), 1000, 5)
+        self.assertEqual(result["state"], "NOT_VERIFIED")
+        self.assertEqual(result["completeness"]["skipped_other_filesystem_directories"], 1)
+        self.assertEqual(result["apparent_bytes"], 1307)
 
 
 class Overlap(Tree):

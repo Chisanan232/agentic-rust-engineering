@@ -115,6 +115,8 @@ def error_entry(label: str, reason: str) -> dict:
 
 
 def account(label: str, path: str, max_entries: int, top: int) -> dict:
+    # a trailing separator would make lstat resolve a symlinked root, so strip it first
+    path = path.rstrip(os.sep + (os.altsep or "")) or os.sep
     try:
         root = os.lstat(path)
     except FileNotFoundError:
@@ -138,6 +140,8 @@ def account(label: str, path: str, max_entries: int, top: int) -> dict:
         try:
             it = os.scandir(current)
         except OSError:
+            if current == path:
+                return error_entry(label, "unreadable")
             unreadable += 1
             continue
         with it:
