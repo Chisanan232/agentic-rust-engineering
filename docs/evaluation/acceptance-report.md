@@ -12,12 +12,12 @@ or `NOT_VERIFIED`. A single Arm C result does not establish comparative superior
 Release, tag, publication and any change of repository visibility need separate owner
 approval and are not requested here.
 
-Evidence base: `main` at `64b7405484e8097db91b1d36bf9a0bb05948ab66` (2026-12-24, merge of the
-adversarial static cases). The commands in the last section were run at that commit in a fresh
-worktree. Descriptive counts in the checklist table (patterns, schemas, case files, families) were
+Evidence base: `main` at `a585f8532b42061c989e84096d806bc451757560` (2026-12-25, merge of the
+build timing record). The commands in the last section were run at that commit in a fresh
+clone. Descriptive counts in the checklist table (patterns, schemas, case files, families) were
 last read at earlier commits; the checkers named in the last section still report the same
-pattern (30), schema (1885 files) and evaluation case-file (32) counts at the new head, and the
-other counts were not re-read and are NOT_VERIFIED at it. What main gained after the earlier
+pattern (30) and schema (1885 files) counts at the new head, and the other counts were not
+re-read and are NOT_VERIFIED at it. What main gained after the earlier
 evidence commit is code, tests and documents, not measurements of any agent; see "Changes since the
 previous evidence commit". The only agent observation is still the truncated cohort above; the two follow-up launches produced no agent work.
 
@@ -48,7 +48,7 @@ WAIVED, NOT_VERIFIED, and are never collapsed into one another. Evidence classes
 | 7 | Utilities optional, work without tracker, scheduler, provider or framework; local fallbacks tested | PASS (static), NOT_VERIFIED (behavior without tools) | `scripts/tests/test_utilities_are_optional.py` (every shipped script imports only the standard library and no network module; it lists the launcher, adapters and scoring scripts, now including `evaluation/harness/score_signals.py`); `SKILL.md` section "Without optional tools" | [publication-audit.md](../publication-audit.md) records one non-stdlib module family, `jsonschema`, used only in a unit test that skips when it is absent. The import check does not cover subprocess use: the repository checkers call `git`, so they need it. No test exercises the skill with Python or cargo missing; that guidance is unverified text. |
 | 8 | Evaluation harness chain built and tested without spending tokens | PASS (against stubs, `simulated`), NOT_RUN (real agents) | Schemas `are.eval-team-transcript/v1`, `are.run-ledger/v1`, `are.scorer-record/v1`; `are_eval.py grade-team`; checklist-1 (`checklist.py`, unchanged, superseded) and checklist-2 (`checklist_2.py`, accepts a harness cap stop); held-out bundle generator `bundle.py`; scorer `scorer-1` (`score_cohort.py`, `score_wiring.py`); collectors and ledger writer `collectors.py`; launcher `launcher.py` with stub agents; adapters `adapters.py` for Claude Code and Codex. The gated single-cohort path `evaluation/harness/real_run.py` (authorization, pins, one-shot markers, cap stop) was, when this row was first written, merged and never executed (see CHRONOLOGY below), and the owner's login and billing procedure ([owner-login-procedure.md](owner-login-procedure.md)) has not been run by an agent. UPDATE: `real_run.py` has since been launched three times (see CHRONOLOGY in the Gap column): the first cohort executed (API billing, profile `option_b`); the checklist-2 verdict was `harness_valid`; the scorer was NOT_RUN on that cohort (no final reports, origin repository not found); see [arm-c-cohort-result.md](arm-c-cohort-result.md). Details: [harness.md](harness.md) | The Codex adapter has never been executed: NOT_RUN. The Claude Code adapter and `real_run.py` ran for one truncated cohort and in two follow-up launches that produced no agent output (CHRONOLOGY below); for the truncated cohort: the run was ended by the harness's inclusive backstop at 37.6 s, both agents exited by SIGKILL with no terminal result, and cost is not measured, so the adapter's behavior on a normal agent exit is NOT_VERIFIED. The collector executables are not built. Isolation is detection, not prevention. Several CLI behaviors are listed UNVERIFIED in `harness.md` (login file locations, flag precedence, how each CLI exits when stopped). |
 | 9 | Pre-registration of the comparative experiment recorded (ADR 0009 section 9) | NOT_RUN: ADR 0009 is draft and rows remain open; nothing is frozen | [preregistration-record.md](preregistration-record.md): enforcing token definition RECORDED for one Claude Code cohort only (inclusive four-component count; recorded, not frozen evidence); Arm C and the host RECORDED, task family and case PENDING; arm B skill, commit and license PENDING; frozen ARE commit PENDING until the freeze; held-out bundle SHA-256 and canary PENDING; random seed PENDING; pinned agent versions, models and settings PENDING; prompt text and report schema hashes PENDING; scoring script version PENDING until the freeze; frozen checklist version PENDING until the freeze (checklist-2 is the version to freeze); Codex measurability probe NOT_RUN (not authorized). CHRONOLOGY: launch 1 (first cohort) executed, truncated, `harness_valid`, unscored; launch 2 (follow-up) aborted before any agent turn on an init-pin mismatch; launch 3 (follow-up, after an owner-authorized marker reset) `harness_invalid`, API 401, zero usage, USD 0 measured. A launched attempt is not a valid observation, and a valid observation is not measured effectiveness. UPDATE: the single Arm C cohort has run (RECORDED in the pre-registration record; truncated, task completion NOT_VERIFIED, cost not measured); the other rows are unchanged and nothing is frozen. Per the record, a single Arm C result would not establish comparative effectiveness | The first authorization covered one Claude Code cohort, now used. The owner later authorized one follow-up cohort and then one marker reset with one corrected run; both follow-up launches are used and produced no data, so no valid follow-up observation exists. Nothing beyond them is authorized until every row is recorded and the ADR is merged as accepted. Independent exact-head verification of the final authorization is still pending. The CLI versions noted in the record are observations, not pins. |
-| 10 | Distribution manifests and release readiness | PARTIAL: manifests PASS (static); install flow NOT_VERIFIED for Codex; release NOT_READY | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, root `plugin.json`, `scripts/tests/test_distribution_manifests.py`, [quickstart](../quickstart.md); `python3 -B -I scripts/release_readiness.py` printed `PASS=10 FAIL=1 BLOCKED=2 NOT_RUN=0` and `overall: NOT_READY` (exit 1); the failing gate is `changelog` (no dated `0.1.0` entry), the blocked gates are `acceptance-report` (this verdict) and `adrs` (ADR 0002 provisional, ADR 0009 draft). It tagged, pushed and published nothing. [publication-audit.md](../publication-audit.md) records the licence, NOTICE, secret-scan and workflow-permission checks (findings recorded, nothing remediated) | No tag, release or visibility change exists or is requested. Open owner decisions in the audit: copyright holder text, licence-header policy, security reporting channel, history remediation; trademark clearance is NOT_VERIFIED. Whether Codex accepts this marketplace entry is UNVERIFIED. |
+| 10 | Distribution manifests and release readiness | PARTIAL: manifests PASS (static); install flow verified on one host and version of each CLI (see Evidence); release NOT_READY | `.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, root `plugin.json`, `scripts/tests/test_distribution_manifests.py`, [quickstart](../quickstart.md); `python3 -B -I scripts/release_readiness.py` printed `PASS=10 FAIL=1 BLOCKED=2 NOT_RUN=0` and `overall: NOT_READY` (exit 1); the failing gate is `changelog` (no dated `0.1.0` entry), the blocked gates are `acceptance-report` (this verdict) and `adrs` (ADR 0009 draft; ADR 0002 is accepted since the host probes). It tagged, pushed and published nothing. Install flow: [discovery-probe-record.md](discovery-probe-record.md) records a fresh clone of the repository installed as a plugin on Claude Code 2.1.352 (`claude plugin validate` passed with warnings only, `--plugin-dir` listed `agentic-rust-engineering:rust-engineering`) and on Codex CLI 0.170.0 (`marketplace add`, `plugin add`, then a fresh `codex exec` listed the same skill), one host, one version each, Codex descriptions truncated near 640 characters [publication-audit.md](../publication-audit.md) records the licence, NOTICE, secret-scan and workflow-permission checks (findings recorded, nothing remediated) | No tag, release or visibility change exists or is requested. Open owner decisions in the audit: copyright holder text, licence-header policy, security reporting channel, history remediation; trademark clearance is NOT_VERIFIED. Other Codex or Claude Code versions, other operating systems and the published marketplace path are NOT_VERIFIED. |
 
 ## Changes since the previous evidence commit
 
@@ -57,8 +57,22 @@ Static work only; none of it measures an agent.
 - Adversarial static cases (`scripts/tests/test_pattern_adversarial_cases.py`): nine cases over six
   safety and reliability patterns, each feeding a pattern's written Verification list contradictory
   or stale evidence and asserting a verdict other than PASS. Class `static`. They grade written
-  lists: no Miri, fuzz, sanitizer or real-agent run happened, and the FFI/unwind, data-race and
-  overflow families have no adversarial case yet (criteria 1 and 5 stay PARTIAL).
+  lists, not runs.
+- Executed tool runs, not agent runs: [miri-fuzz-record.md](miri-fuzz-record.md) (Miri on 3 tests
+  and a 90 s fuzz run of one decoder on a scratch copy of a fixture that has no `unsafe` code, no
+  crash, with its weaknesses stated); [build-timing-record.md](build-timing-record.md) (7 cold
+  builds per side of a synthetic crate, `compare_benchmarks.py` verdict INCONCLUSIVE on a shared
+  host); `scripts/check_rust_examples.py` (compiles the Rust fences in `skills/` and `docs/`);
+  and the five host discovery probes in [discovery-probe-record.md](discovery-probe-record.md).
+- Worked adversarial examples with real outputs, under `docs/examples/`: overflow behavior by
+  profile, a data race that plain runs do not show and Miri reports, and a panic through
+  `extern "C"` versus `extern "C-unwind"`; plus a daemon-versus-CLI example showing the discovery
+  utility cannot tell them apart. These are documentation with captured output, not graded cases:
+  no evaluation case file was added, so criterion 5 stays PARTIAL and no agent has seen them.
+- Documentation: `docs/policies-and-versioning.md` and `docs/security-and-privacy.md`, each with
+  a stated basis and a "not verified" part; no independent security review exists.
+- Test: the valid follow-up marker is keyed by its own digest and records the consumed
+  first-cohort digest (a regression test; the harness itself is unchanged).
 - Documentation and checks: a static Codex install-input check (`scripts/check_codex_install.py`,
   verdict `STATIC_PASS_CODEX_NOT_VERIFIED`: it does not install or run Codex), a migration note and a
   troubleshooting correction. Criterion 10's Codex install flow stays NOT_VERIFIED.
@@ -114,29 +128,29 @@ remains needs an owner or a real run:
    copyright holder is still undecided, with candidate wordings in
    [publication-tree.md](../publication-tree.md) and a licence review in
    [license-compliance.md](../license-compliance.md).
-7. A dated `0.1.0` changelog entry, ADR 0002 confirmed and ADR 0009 accepted, which
-   `release_readiness.py` reads as gates.
+7. A dated `0.1.0` changelog entry and ADR 0009 accepted, which `release_readiness.py` reads as
+   gates (ADR 0002 is already accepted).
 8. The owner's separate release approval, which covers any tag, release, publication or
    visibility change.
 
 ## Reproduction
 
-Checks run for this refresh, from a real git checkout (a worktree) of `main` at
-`64b7405484e8097db91b1d36bf9a0bb05948ab66`; entry counts are those of that commit. Exit codes are those of the command itself.
+Checks run for this refresh, from a fresh clone of `main` at
+`a585f8532b42061c989e84096d806bc451757560`; entry counts are those of that commit. Exit codes are those of the command itself.
 
 ```
-python3 -B -I scripts/check_hygiene.py                    # exit 0  hygiene: PASS (2360 entries)
+python3 -B -I scripts/check_hygiene.py                    # exit 0  hygiene: PASS (2381 entries)
 python3 -B -I scripts/check_schemas.py                    # exit 0  schemas: PASS (1885 files)
-python3 -B -I scripts/check_skills.py                     # exit 0  skills: PASS (2360 entries)
+python3 -B -I scripts/check_skills.py                     # exit 0  skills: PASS (2381 entries)
 python3 -B -I scripts/check_patterns.py                   # exit 0  patterns: PASS (30 patterns)
 python3 -B -I scripts/check_policy.py scripts/tests/fixtures/check_policy/valid   # exit 0  policy: PASS (7 files), the form CI runs
 python3 -B -I evaluation/runner/are_eval.py static        # exit 0  evaluation: PASS
 python3 -B -I scripts/release_readiness.py                # exit 1  PASS=10 FAIL=1 BLOCKED=2 NOT_RUN=0, overall: NOT_READY
-# full unit suite: NOT_RUN locally for this refresh; the hosted run below executed it (2017 tests)
+# full unit suite: NOT_RUN locally for this refresh; the hosted run below executed it (2041 tests)
 ```
 
 `release_readiness.py` gates: `changelog` FAIL (no dated `0.1.0` entry); `acceptance-report` BLOCKED
-(this verdict does not claim readiness); `adrs` BLOCKED (ADR 0002 provisional, ADR 0009 draft); the
+(this verdict does not claim readiness); `adrs` BLOCKED (ADR 0009 draft); the
 other ten PASS. The full local unit suite was not re-run for this refresh (NOT_RUN locally); its
 result at this commit is the hosted run named below. The earlier local run of 1789 tests at the previous
 evidence commit is superseded and not repeated.
@@ -146,5 +160,5 @@ described in [arm-c-cohort-result.md](arm-c-cohort-result.md) and is not a resul
 report's checks.
 
 Hosted CI for this repository is one workflow named `ci` that runs the readiness checkers and the
-unit test suite. The hosted run for the evidence commit `64b7405484e8097db91b1d36bf9a0bb05948ab66` concluded `success` (read from the GitHub run
-list; its log reports `Ran 2017 tests`). That is hosted CI, separate from the local runs listed here, and it needs no agent.
+unit test suite. The hosted run for `374d83a` (the merge of the example stack, the commit before the final docs-only merge) concluded `success` (read from the GitHub run
+list; its log reports `Ran 2041 tests` and `OK (skipped=2)`); the run for the evidence commit above had not finished when this was written, so hosted CI at that exact commit is NOT_VERIFIED here. That is hosted CI, separate from the local runs listed here, and it needs no agent.
