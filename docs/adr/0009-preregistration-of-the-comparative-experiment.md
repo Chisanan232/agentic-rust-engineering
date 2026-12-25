@@ -94,7 +94,7 @@ Amendment 3 to sections 3, 4 and 9 (2026-12-10, append-only; amendment 2 and the
 
 ### 10. Deviation log
 
-2026-12-25. The owner decided to keep this ADR's text and history and to move forward under [ADR 0011](0011-forward-only-successor-to-adr-0009.md): this ADR's status line changed from its original not-yet-accepted state to superseded. Sections 1 to 9 and every amendment are unchanged. The three earlier launches (a truncated unscored cohort, a follow-up aborted before any agent turn, and a follow-up that ended with an API 401 and no usage) are not data for any later comparison, and nothing is registered retroactively. Affects: no run; it changes which ADR governs runs made after this date.
+2026-12-25. The owner decided to keep this ADR's text and history and to move forward under [ADR 0011](0011-forward-only-successor-to-adr-0009.md): this ADR's status line changed from its original not-yet-accepted state to superseded. Sections 1 to 9 and every amendment are unchanged. The three earlier launches (a truncated unscored cohort, a follow-up aborted before any agent turn, and a follow-up that ended with an API 401 and no usage) are not data for any later comparison, and nothing is registered retroactively. Affects: no run; it changes which ADR governs runs made after ADR 0011 is merged.
 
 ## Consequences
 
