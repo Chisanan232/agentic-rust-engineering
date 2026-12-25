@@ -73,14 +73,19 @@ Static work only; none of it measures an agent.
   a stated basis and a "not verified" part; no independent security review exists.
 - Utilities without the Rust toolchain: `scripts/tests/test_utilities_without_toolchain.py`
   (criterion 7), 9 tests, class `synthetic`. No source change was needed.
-- Not built: profiler wrappers, artifact accounting (directory sizes) and a resource-preflight
-  utility. The hold in [system-metrics.md](system-metrics.md) covers part of this: it lists
-  collector executables (wrapper, cargo shim, sampler) and cache-hit or disk-write collection as
-  "not to be built now" and marks measured system metrics DEFERRED (non-core). Profiler wrappers
-  fall under that. Artifact accounting and a preflight utility are not named by the hold; reading
-  artifact accounting as the method of the disk-size metric is an inference. For those two the
-  status is NOT_RUN (not built), not DEFERRED, because no record naming an owner and a reopen
-  trigger exists for them. Real build measurements exist as two slices only: the cold-build timing
+- Read-only artifact accounting (`skills/rust-engineering/scripts/artifact_accounting.py`, 18 tests on
+  synthetic temporary trees, mutation-checked for hard links, symlinks and writes): per labelled
+  directory it reports apparent and allocated bytes, counts and the largest first-level children;
+  it never deletes, follows no symlink, stays on one filesystem, prints no absolute path and flags
+  directories that overlap. States are OBSERVED, NOT_VERIFIED (lower bound) and ERROR, never PASS.
+  It measures nothing about a run: it is a reader, not one of the collector executables that
+  [system-metrics.md](system-metrics.md) holds as "not to be built now" (wrapper, cargo shim,
+  sampler, and cache-hit or disk-write collection), and no metric value was recorded with it, so
+  the disk-size metric stays `not_measured`. Whether it counts as the collector of that metric is
+  an inference this report does not rely on.
+- Still not built: profiler wrappers (under the collector hold) and a resource-preflight utility
+  (not named by the hold; NOT_RUN, not DEFERRED, because no record names an owner and a reopen
+  trigger for it). Real build measurements exist as two slices only: the cold-build timing
   comparison (INCONCLUSIVE) and the emitted-IR body counts above.
 - Test: the valid follow-up marker is keyed by its own digest and records the consumed
   first-cohort digest (a regression test; the harness itself is unchanged).
