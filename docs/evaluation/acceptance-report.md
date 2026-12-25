@@ -71,6 +71,14 @@ Static work only; none of it measures an agent.
   no evaluation case file was added, so criterion 5 stays PARTIAL and no agent has seen them.
 - Documentation: `docs/policies-and-versioning.md` and `docs/security-and-privacy.md`, each with
   a stated basis and a "not verified" part; no independent security review exists.
+- Utilities without the Rust toolchain: `scripts/tests/test_utilities_without_toolchain.py`
+  (criterion 7), 9 tests, class `synthetic`. No source change was needed.
+- Deliberately not built: profiler wrappers, artifact accounting, a resource-preflight utility and
+  the other collector executables of the build-tooling ticket. [system-metrics.md](system-metrics.md)
+  holds collector executables as "not to be built now" and marks measured system metrics DEFERRED
+  (non-core), and artifact accounting is the collector of its disk-size metric. Those criteria
+  are therefore DEFERRED, not PASS and not NOT_RUN by neglect. Real build measurements now exist as two
+  slices only: the cold-build timing comparison (INCONCLUSIVE) and the emitted-IR body counts above.
 - Test: the valid follow-up marker is keyed by its own digest and records the consumed
   first-cohort digest (a regression test; the harness itself is unchanged).
 - Documentation and checks: a static Codex install-input check (`scripts/check_codex_install.py`,
@@ -99,8 +107,12 @@ and context inference) and 15 (multi-objective trade-off under hard constraints)
 cases only: they test whether an agent infers or abstains, and applies a constraint before
 dominance, over small synthetic workspaces; no agent has run on them. Family 3 asks only for a prediction of
 compiled-body counts (knowledge of monomorphization), not diagnosis, measurement, trade-off
-judgment or fixing; an opt-in check over emitted IR (`ARE_MEASURE=1`) is skipped by default, so it
-has not been run for this report. Every family's result is NOT_RUN; the highest evidence class
+judgment or fixing; an opt-in check over emitted IR (`ARE_MEASURE=1`) is skipped by default and in hosted CI. It was
+run once on 2026-12-25 (rustc 1.99.1, macOS arm64): `ARE_MEASURE=1 python3 -B -m unittest
+test_eval_generic_bloat.MeasuredBodyCountTest` ran 1 test, OK, 0.4 s, and the function-body counts
+emitted for the baseline and for each instance-count change equal the counts the spec derives. That is one
+rustc emission of one fixture at one toolchain: not an agent result, not a timing, and not
+repeated. Every family's result is NOT_RUN; the highest evidence class
 reached is `static`. Cargo-behavior answers (families 1 negative, 2 negative, 6) are labelled
 `cargo_assumption` or NOT_VERIFIED and never PASS statically.
 
