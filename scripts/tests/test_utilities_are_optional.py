@@ -22,6 +22,7 @@ UTILITIES = (
     "skills/rust-engineering/scripts/cargo_tree_reader.py",
     "skills/rust-engineering/scripts/cargo_timings_reader.py",
     "skills/rust-engineering/scripts/artifact_accounting.py",
+    "skills/rust-engineering/scripts/admission_preflight.py",
     "scripts/check_rust_examples.py",
     "evaluation/runner/are_eval.py",
     "evaluation/harness/bundle.py",
