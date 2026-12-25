@@ -55,4 +55,6 @@ of ARE):
             print(i, json.dumps(f["value"]), f["evidence_kind"], sep=" | ")'; }
 
 The synthetic fixtures for FFI, embedded and WASM are in `docs/examples/fixtures/`. They
-are never built; only their manifests are read.
+are never built; only their manifests are read. The two binary fixtures there, `cli-bin` and
+`daemon-bin`, have a `src/main.rs`; they were only checked with `cargo check`, never run
+(`daemon-bin` would bind a socket and write a pid file if run).
