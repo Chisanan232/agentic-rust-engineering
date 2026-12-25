@@ -1,6 +1,6 @@
 # ADR 0009: Pre-registration of the real-agent comparative experiment
 
-Status: draft. It becomes accepted, and is merged as accepted, only when every item in section 9 is recorded. No run starts before then. After acceptance a change is a dated entry in the deviation log (section 10), never an edit of an earlier section.
+Status: superseded by [ADR 0011](0011-forward-only-successor-to-adr-0009.md) for every run made after 2026-12-25. This ADR was never accepted, because its section 9 conditions were not all recorded before the first run; it is kept unchanged below as the history of why, and nothing below is evidence of an effect. See the deviation log (section 10).
 
 Amends ADR 0006 for team cohorts once a team grading mode exists (section 8); until then ADR 0006 is unchanged.
 
@@ -94,7 +94,7 @@ Amendment 3 to sections 3, 4 and 9 (2026-12-10, append-only; amendment 2 and the
 
 ### 10. Deviation log
 
-Empty. A later change is added here with its date and reason, and states which earlier runs it affects.
+2026-12-25. The owner decided to keep this ADR's text and history and to move forward under [ADR 0011](0011-forward-only-successor-to-adr-0009.md): this ADR's status line changed from its original not-yet-accepted state to superseded. Sections 1 to 9 and every amendment are unchanged. The three earlier launches (a truncated unscored cohort, a follow-up aborted before any agent turn, and a follow-up that ended with an API 401 and no usage) are not data for any later comparison, and nothing is registered retroactively. Affects: no run; it changes which ADR governs runs made after this date.
 
 ## Consequences
 
