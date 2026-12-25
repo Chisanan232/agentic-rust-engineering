@@ -134,6 +134,11 @@ by number. It reports PARSED, NOT_VERIFIED, NOT_RUN or ERROR, never PASS.
 `scripts/cargo_timings_reader.py` reads a saved Cargo unit graph (`--unit-graph`,
 nightly). Build durations are NOT_VERIFIED: Cargo documents no machine-readable
 timing format, so the `--timings` HTML is not parsed.
+`scripts/artifact_accounting.py` reports, per labelled directory, apparent and allocated bytes, file
+counts and the largest first-level children, read-only: it never deletes, follows no symlink, stays on
+one filesystem and prints no absolute path. Its states are OBSERVED, NOT_VERIFIED (lower bound) and ERROR,
+never PASS, and it says nothing about what is safe to remove. Directories that overlap are flagged because
+their sizes would be double counted.
 
 ## Without optional tools
 

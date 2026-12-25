@@ -59,6 +59,13 @@ class WithoutToolchain(unittest.TestCase):
         out = self.assert_json(self.run_script("cargo_timings_reader.py", "--input", str(FIX / "cargo_timings" / "unit-graph.json")), 0)
         self.assertEqual(out["format"], "are.cargo-unit-graph/v1")
 
+    def test_artifact_accounting_reads_a_directory_without_the_toolchain(self) -> None:
+        tree = self.root / "artifacts"
+        (tree / "debug").mkdir(parents=True)
+        (tree / "debug" / "a.bin").write_bytes(b"x" * 10)
+        out = self.assert_json(self.run_script("artifact_accounting.py", "--dir", f"t={tree}"), 0)
+        self.assertEqual((out["directories"][0]["state"], out["directories"][0]["apparent_bytes"]), ("OBSERVED", 10))
+
     def test_cargo_tree_reader_reads_recorded_tree_output(self) -> None:
         out = self.assert_json(self.run_script("cargo_tree_reader.py", "--input", str(FIX / "cargo_tree" / "features-syn.txt")), 0)
         self.assertGreater(out["feature_edges"]["count"], 0)
