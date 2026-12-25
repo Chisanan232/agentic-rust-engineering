@@ -71,6 +71,17 @@ Static work only; none of it measures an agent.
   no evaluation case file was added, so criterion 5 stays PARTIAL and no agent has seen them.
 - Documentation: `docs/policies-and-versioning.md` and `docs/security-and-privacy.md`, each with
   a stated basis and a "not verified" part; no independent security review exists.
+- Utilities without the Rust toolchain: `scripts/tests/test_utilities_without_toolchain.py`
+  (criterion 7), 9 tests, class `synthetic`. No source change was needed.
+- Not built: profiler wrappers, artifact accounting (directory sizes) and a resource-preflight
+  utility. The hold in [system-metrics.md](system-metrics.md) covers part of this: it lists
+  collector executables (wrapper, cargo shim, sampler) and cache-hit or disk-write collection as
+  "not to be built now" and marks measured system metrics DEFERRED (non-core). Profiler wrappers
+  fall under that. Artifact accounting and a preflight utility are not named by the hold; reading
+  artifact accounting as the method of the disk-size metric is an inference. For those two the
+  status is NOT_RUN (not built), not DEFERRED, because no record naming an owner and a reopen
+  trigger exists for them. Real build measurements exist as two slices only: the cold-build timing
+  comparison (INCONCLUSIVE) and the emitted-IR body counts above.
 - Test: the valid follow-up marker is keyed by its own digest and records the consumed
   first-cohort digest (a regression test; the harness itself is unchanged).
 - Documentation and checks: a static Codex install-input check (`scripts/check_codex_install.py`,
@@ -99,8 +110,12 @@ and context inference) and 15 (multi-objective trade-off under hard constraints)
 cases only: they test whether an agent infers or abstains, and applies a constraint before
 dominance, over small synthetic workspaces; no agent has run on them. Family 3 asks only for a prediction of
 compiled-body counts (knowledge of monomorphization), not diagnosis, measurement, trade-off
-judgment or fixing; an opt-in check over emitted IR (`ARE_MEASURE=1`) is skipped by default, so it
-has not been run for this report. Every family's result is NOT_RUN; the highest evidence class
+judgment or fixing; an opt-in check over emitted IR (`ARE_MEASURE=1`) is skipped by default and in hosted CI. It was
+run once on 2026-12-25 (rustc 1.99.1, macOS arm64; the version was captured with `rustc -vV` beside the log): `ARE_MEASURE=1 python3 -B -m unittest
+test_eval_generic_bloat.MeasuredBodyCountTest` ran 1 test, OK, 0.4 s, and the function-body counts
+emitted for the baseline and for each instance-count change equal the counts the spec derives. That is one
+rustc emission of one fixture at one toolchain: not an agent result, not a timing, and not
+repeated. Every family's result is NOT_RUN; the highest evidence class
 reached is `static`. Cargo-behavior answers (families 1 negative, 2 negative, 6) are labelled
 `cargo_assumption` or NOT_VERIFIED and never PASS statically.
 
