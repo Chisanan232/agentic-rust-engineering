@@ -26,7 +26,7 @@ third-party skills in the evaluation documents by name and link only.
   redistributions. The file holds no third-party attributions because none are needed;
   PASS.
 - The copyright line names a collective, not a legal person: it is not false on the
-  evidence, but the holder is not established. This is an owner decision, with candidate
+  evidence, but the holder is not established. Since 2026-12-25 the owner treats "The ARE authors" as a draft holder text, to stay until a real rights-holder confirms it; the final changelog date, any tag and any release are deferred. This is an owner decision, with candidate
   wordings and the evidence each needs, in [publication-tree.md](publication-tree.md).
   `NOTICE` is deliberately unchanged here.
 - The release gate `notice` checks only that the file is non-empty and names the licence;

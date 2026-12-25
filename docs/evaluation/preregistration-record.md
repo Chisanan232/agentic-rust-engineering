@@ -1,7 +1,9 @@
 # Pre-registration record
 
 Status: procedure and open rows only (the harness code, including the gated real-run path, is merged but unfrozen; see "Harness status on main" and "Arm C, host and launch status"). Three launches of the real-run gate have occurred (see "Executed cohort" and "Follow-up outcome"): the first cohort (truncated, unscored), a follow-up aborted before any agent turn, and a follow-up with an invalid API key (no data). None is a scored or valid comparative observation, and no further run is authorized; nothing else here authorizes a run.
-[ADR 0009](../adr/0009-preregistration-of-the-comparative-experiment.md) stays **draft** until
+Note (2026-12-25): [ADR 0009](../adr/0009-preregistration-of-the-comparative-experiment.md) is superseded by [ADR 0011](../adr/0011-forward-only-successor-to-adr-0009.md), and later runs are registered in the [successor record](successor-preregistration-record.md). This record is kept unchanged as the history of the first launches; its open rows will not be completed and no row below counts toward a later stage.
+
+Original text: [ADR 0009](../adr/0009-preregistration-of-the-comparative-experiment.md) stays **draft** until
 every row below is recorded and the record is merged with the ADR marked accepted (ADR 0009
 section 9). A value is recorded here once, before the first run, and is never edited
 afterwards; a later change is a dated entry in the deviation log (ADR 0009 section 10), not an
