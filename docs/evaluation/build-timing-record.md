@@ -29,7 +29,7 @@ records are kept outside the repository).
 | candidate | 0.338, 0.341, 0.405, 0.388, 0.391, 0.424, 0.424 | 0.338 | 0.391 | 0.424 |
 
 `python3 -B -I skills/rust-engineering/scripts/compare_benchmarks.py baseline.json candidate.json`
-printed `verdict: INCONCLUSIVE`, reason `ranges_overlap_or_touch`. The candidate's median is
+printed JSON with `"verdict": "INCONCLUSIVE"` and reason code `ranges_overlap_or_touch`. The candidate's median is
 lower, but the ranges overlap, and the tool never uses the median for the verdict. By the
 pattern `accept-no-optimization-when-within-spread` no improvement is claimed. This is the
 expected, honest outcome for a crate this small: the whole build is a fraction of a second.
