@@ -1,6 +1,6 @@
 # ADR 0009: Pre-registration of the real-agent comparative experiment
 
-Status: superseded by [ADR 0011](0011-forward-only-successor-to-adr-0009.md) for every run made after 2026-12-25. This ADR was never accepted, because its section 9 conditions were not all recorded before the first run; it is kept unchanged below as the history of why, and nothing below is evidence of an effect. See the deviation log (section 10).
+Status: superseded by [ADR 0011](0011-forward-only-successor-to-adr-0009.md) for every run made after ADR 0011 is merged. This ADR was never accepted, because its section 9 conditions were not all recorded before the first run; it is kept unchanged below as the history of why, and nothing below is evidence of an effect. See the deviation log (section 10).
 
 Amends ADR 0006 for team cohorts once a team grading mode exists (section 8); until then ADR 0006 is unchanged.
 

@@ -76,7 +76,7 @@ M1 is the freeze commit: the commit on `main` that holds everything the run exec
 9. In that checkout compute every pin of section 1: `git rev-parse HEAD`, the scorer and checklist versions, `tree-hash` of the bundle and its `workspace/`, the CLI hash and version, the init-event lists, and `scan --print-pins`.
 10. Fill the authorization and configuration files (owner-held), `chmod 600` the authorization, take its digest.
 11. Run preflight until it reports `ok` (command below). Preflight writes no marker and starts no agent; it does run `claude --version`.
-12. Record the values in M2: add them to the pre-registration record, mark ADR 0009 accepted only when every required row of amendment 2 is recorded, and merge M2 by pull request. M2 must not touch `skills/`, `.claude-plugin/`, `plugin.json` or `evaluation/harness/`. The launch checkout stays at M1 and M2 is not in it.
+12. Record the values in M2: add them to the pre-registration record, (historical step, written under ADR 0009: since 2026-12-25 ADR 0009 is superseded by [ADR 0011](../adr/0011-forward-only-successor-to-adr-0009.md), and new rows go in the [successor record](successor-preregistration-record.md)) mark ADR 0009 accepted only when every required row of amendment 2 is recorded, and merge M2 by pull request. M2 must not touch `skills/`, `.claude-plugin/`, `plugin.json` or `evaluation/harness/`. The launch checkout stays at M1 and M2 is not in it.
 13. Launch from the M1 checkout (command below). Afterwards read `real-run-result.json`; under `console_limit_attested` read the credit balance and run `record-api-balance`; under `owner_waiver` `record-api-balance` is optional (`--after-usd` may be omitted).
 
 ## 3. Commands
