@@ -39,13 +39,13 @@ class SubprocessChecklist(unittest.TestCase):
 
     def test_an_agreeing_verdict_is_returned_unchanged(self) -> None:
         out = self.run_fake('print(\'{"result": "harness_valid", "ledger_event": {"result": "harness_valid"}}\')')
-        self.assertEqual(out["result"], "harness_valid")
+        self.assertEqual(out, {"result": "harness_valid", "ledger_event": {"result": "harness_valid"}})
 
     def test_an_exit_status_outside_the_four_verdicts_is_a_refusal_not_a_verdict(self) -> None:
         with self.assertRaisesRegex(launcher.LauncherError, "could not run"):
             self.run_fake("sys.exit(2)")
 
-    def test_an_edited_checklist_is_refused_at_construction_not_only_before_it_runs(self) -> None:
+    def test_an_edited_checklist_is_refused_at_construction(self) -> None:
         edited = self.dir / "checklist_2.py"
         edited.write_bytes((HARNESS / "checklist_2.py").read_bytes() + b"\n# edited\n")
         with self.assertRaisesRegex(launcher.LauncherError, "not the frozen one"):
