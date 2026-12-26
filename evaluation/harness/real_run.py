@@ -1113,18 +1113,33 @@ def consume_markers(marker_dir: str, auth_sha256: str, when: str, followup_of: s
     if pilot_arm is not None:
         payload["pilot_arm"] = pilot_arm
         payload["note"] = "one-shot marker of the Stage 1 pilot cohort of this arm; removing it is an owner decision"
-    try:
-        _create_exclusive(keyed, payload)
-    except FileExistsError:
-        raise MarkerExists("NOT_RUN: this authorization has already been consumed (its marker exists)") from None
-    try:
-        _create_exclusive(global_name, payload)
-    except FileExistsError:
-        os.unlink(keyed)  # created by this launch a moment ago, nothing else refers to it
-        raise MarkerExists("NOT_RUN: a real cohort has already been started on this host (the %s marker exists)" % ("follow-up" if followup_of is not None else f"pilot arm {pilot_arm}" if pilot_arm is not None else "single-cohort")) from None
-    except BaseException:
-        os.unlink(keyed)
-        raise
+    if pilot_arm is not None:
+        # The per-arm marker comes first: a crash between the two files then leaves at most an orphan keyed marker, never an arm that can run twice.
+        try:
+            _create_exclusive(global_name, payload)
+        except FileExistsError:
+            raise MarkerExists(f"NOT_RUN: a Stage 1 pilot cohort of arm {pilot_arm} has already been started on this host (its marker exists)") from None
+        try:
+            _create_exclusive(keyed, payload)
+        except FileExistsError:
+            os.unlink(global_name)  # created by this launch a moment ago, nothing else refers to it
+            raise MarkerExists("NOT_RUN: this authorization has already been consumed (its marker exists)") from None
+        except BaseException:
+            os.unlink(global_name)
+            raise
+    else:
+        try:
+            _create_exclusive(keyed, payload)
+        except FileExistsError:
+            raise MarkerExists("NOT_RUN: this authorization has already been consumed (its marker exists)") from None
+        try:
+            _create_exclusive(global_name, payload)
+        except FileExistsError:
+            os.unlink(keyed)  # created by this launch a moment ago, nothing else refers to it
+            raise MarkerExists("NOT_RUN: a real cohort has already been started on this host (the %s marker exists)" % ("follow-up" if followup_of is not None else "single-cohort")) from None
+        except BaseException:
+            os.unlink(keyed)
+            raise
     dir_fd = os.open(marker_dir, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(dir_fd)
@@ -1139,7 +1154,7 @@ def preflight_markers(marker_dir: str, auth_sha256: str, followup_of: str | None
             raise MarkerExists("NOT_RUN: a follow-up cannot name itself")
         require_first_cohort_consumed(marker_dir, followup_of)
     if any(os.path.lexists(os.path.join(marker_dir, n)) for n in marker_names(auth_sha256, followup_of is not None, pilot_arm)):
-        raise MarkerExists("NOT_RUN: a one-shot marker already exists for this authorization or for the single cohort")
+        raise MarkerExists("NOT_RUN: a one-shot marker already exists for this authorization or for the " + (f"Stage 1 pilot cohort of arm {pilot_arm}" if pilot_arm is not None else "single cohort"))
 
 
 # -- adapters ----------------------------------------------------------------------------------------------------
