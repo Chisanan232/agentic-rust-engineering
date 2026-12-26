@@ -1,5 +1,7 @@
 # Example: embedded or no_std
 
+> Run the [Common setup](README.md#common-setup) first: it defines `OUT` and the `facts` helper used below.
+
 Fixture: `docs/examples/fixtures/embedded-thumb` (synthetic; `#![no_std]` library with
 `build.target = "thumbv7em-none-eabihf"` in `.cargo/config.toml`).
 
