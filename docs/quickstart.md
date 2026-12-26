@@ -55,7 +55,9 @@ Standard library only, local, no network (Python 3). From a clone:
 `metadata.json` is the output of `cargo metadata --offline --locked
 --format-version 1`. Also present: `test_receipt.py`, `cargo_diagnostics.py`,
 `cargo_tree_reader.py`, `cargo_timings_reader.py` (build durations NOT_VERIFIED),
-`evidence_applicability.py` and `compare_benchmarks.py`; each prints its usage in its header.
+`evidence_applicability.py`, `compare_benchmarks.py`, `artifact_accounting.py` (directory
+sizes, read-only) and `admission_preflight.py` (a verdict, PASS, FAIL or NOT_VERIFIED, over a
+policy file and a machine snapshot you supply); each prints its usage in its header.
 Run-through examples are in [examples/README.md](examples/README.md); failure modes are in
 [troubleshooting.md](troubleshooting.md).
 
