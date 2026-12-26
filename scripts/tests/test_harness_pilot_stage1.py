@@ -177,6 +177,15 @@ class Markers(base.GateCase):
         self.assertEqual(os.listdir(self.markers), [])  # and removed again: nothing half-consumed
         rr.consume_markers(str(self.markers), "f" * 64, "t", None, "A")  # the arm is still available
 
+    def test_an_already_consumed_authorization_leaves_the_arm_available(self) -> None:
+        keyed = self.markers / rr.marker_names("9" * 64, pilot_arm="A")[0]
+        keyed.write_text("consumed")
+        with self.assertRaises(rr.MarkerExists) as caught:
+            rr.consume_markers(str(self.markers), "9" * 64, "t", None, "A")
+        self.assertIn("already been consumed", str(caught.exception))
+        self.assertEqual(os.listdir(self.markers), [keyed.name])  # the arm marker this launch created was removed again
+        rr.consume_markers(str(self.markers), "8" * 64, "t", None, "A")  # another authorization can still use the arm
+
     def test_the_preflight_names_the_pilot_arm(self) -> None:
         rr.consume_markers(str(self.markers), "a" * 64, "t", None, "A")
         with self.assertRaises(rr.MarkerExists) as caught:
