@@ -97,7 +97,13 @@ only:
 - tests: no provenance gives `not_measured`, a hand-edited stored result fails, and
   simulated runs are unchanged.
 
-Not to be built now:
+Update 2026-12-26: building collector code, with tests and no paid agent run, was allowed by an instruction of
+the Command Center session to this worker on that date (no founder record is cited here); running any measurement
+against a real agent is not allowed. The first piece is the offline
+log reader `build_log_metrics.py` (duplicate compilations, cache hit rate when `-v` lines exist, lock-wait
+events; the `Fresh` and lock-wait wording is NOT_VERIFIED on a real log); it supplies no value to a graded run, so every metric above is still `not_measured`.
+
+Not to be built now (unchanged by that update, until the owner reprioritizes):
 
 - collector executables (wrapper, cargo shim, sampler);
 - cache-hit or disk-write collection;

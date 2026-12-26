@@ -143,6 +143,12 @@ their sizes would be double counted.
 machine snapshot you supply (it looks at nothing itself, reads no clock and decides no queue or start): each
 of the pattern's seven fields is 1, 0 or unknown with a reason, a stale or missing input leaves a field
 unknown, and the verdict is PASS, FAIL or NOT_VERIFIED per the pattern. Without it, apply the pattern by hand.
+`scripts/build_log_metrics.py` reads saved `cargo build` terminal output (one log per agent, best with `-v`) and
+counts compiled units, reused (`Fresh`) units, repeated compilations across the logs and lock-wait lines. It runs
+nothing and prints no path; the cache hit rate needs `-v`, a lock wait's duration is never available, and the
+identity of a repeated compilation is exact only when every unit has its compiler line. It is a fact reader, never
+PASS. The `Fresh` and lock-wait wording is not yet checked on a real log (NOT_VERIFIED), so treat those two counts
+as unconfirmed. Without it, count the `Compiling` and `Fresh` lines by hand and say so.
 
 ## Without optional tools
 
