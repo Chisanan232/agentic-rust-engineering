@@ -97,7 +97,7 @@ Static work only; none of it measures an agent.
   answers (`memory_covers_peak`, `limiting_resource`); the staged files alone carry no snapshot age, so the
   helper keeps them NOT_VERIFIED. Its output is a decision over supplied numbers, not a host measurement:
   host measurement for it is NOT_RUN.
-- Build-log reader (`skills/rust-engineering/scripts/build_log_metrics.py`, 22 tests; mutation checks by hand, each made one of these
+- Build-log reader (`skills/rust-engineering/scripts/build_log_metrics.py`, 24 tests; mutation checks by hand, each made one of these
   edits and failed a test: the duplicate rule, the identity fallback, lock counting, the no-Fresh rate, the totals rate, the
   line-length cap, the digit-length guard and strict decoding; swapping the match order of same-named parallel units is an equivalent mutant): counts `Compiling`, `Fresh` and
   lock-wait lines of saved Cargo logs. The `Compiling`, compiler-call and `Fresh` wording was checked on three real
