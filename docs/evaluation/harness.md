@@ -185,7 +185,7 @@ Both are typed by the operator and write-once under a lock (a recorded value is 
 
 ### Stage 1 pilot profile (`pilot_stage1`): prepared, not in effect
 
-The limits the owner decided for the Stage 1 pilot of [ADR 0011](../adr/0011-forward-only-successor-to-adr-0009.md) on 2026-12-26 (relayed through the Command Center; no durable owner record is merged, so every row of the [successor record](successor-preregistration-record.md) stays `OPEN`). The code exists in `real_run.py` and is refused: `pilot_stage1` is not in `OWNER_APPROVED_LIMIT_PROFILES`, and an authorization naming it is refused before any marker, so merging changes nothing. Turning it on is one reviewed line (adding it to that set) made together with the owner's record. No login and no credential is involved; this section authorizes no run and no spend.
+The limits the owner decided for the Stage 1 pilot of [ADR 0011](../adr/0011-forward-only-successor-to-adr-0009.md) on 2026-12-26 (relayed through the Command Center; no durable owner record is merged, so every row of the [successor record](successor-preregistration-record.md) stays `OPEN`). The code exists in `real_run.py` and is refused: `pilot_stage1` is not in `OWNER_APPROVED_LIMIT_PROFILES`, and an authorization naming it is refused before any marker, so merging changes nothing. Turning it on is one reviewed line (adding it to that set) made together with the owner's record, after a further review of what arms A and B pin (below). No login and no credential is involved; this section authorizes no run and no spend.
 
 | Item | Value |
 |---|---|
@@ -196,7 +196,7 @@ The limits the owner decided for the Stage 1 pilot of [ADR 0011](../adr/0011-for
 | Arms | A, B or C; every other profile keeps arm C only |
 | Cohorts | one per arm, at most three: marker `stage1-pilot-arm-<arm>.used` plus the authorization's own marker; the consumed `single-cohort.used` and the follow-up marker are not read or changed |
 
-What the code does not do: it does not pin the arm B skill's commit (only the file hashes in `expected_config_files` bind it), it does not check that arm A has no skill beyond the pinned list, and a failure before any usage still spends that arm's one marker (only the owner removes a marker). Tests: `scripts/tests/test_harness_pilot_stage1.py`.
+What the code does not do: it does not pin the arm B skill's commit (only the file hashes in `expected_config_files` bind it), it does not check that arm A has no skill beyond the pinned list, and a failure before any usage still spends that arm's one marker (only the owner removes a marker). Tests: `scripts/tests/test_harness_pilot_stage1.py` (24 tests).
 
 ### Follow-up cohort limits (`option_c`) and cost labels (one reviewed, authorized cohort)
 
