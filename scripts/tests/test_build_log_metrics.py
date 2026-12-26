@@ -140,9 +140,29 @@ class Logs(unittest.TestCase):
         self.assertEqual((code, out), (2, None), err)
 
     def test_an_over_long_line_is_ignored_even_when_it_would_match(self) -> None:
-        text = "   Compiling a v1.0.0 (" + "x" * 5000 + ")\n   Compiling b v1.0.0\n"
+        text = "   Compiling a v1.0.0 (" + "x" * 70000 + ")\n   Compiling b v1.0.0\n"
         out = self.report(self.log("x", text))
         self.assertEqual((out["logs"][0]["compiled_units"], out["logs"][0]["ignored_lines"]), (1, 1))
+
+    def test_a_huge_digit_string_in_max_bytes_is_a_usage_error(self) -> None:
+        code, out, err = run("--log", f"a={REAL}", "--max-bytes", "9" * 5000)
+        self.assertEqual((code, out), (2, None), err)
+
+    def test_a_long_real_style_compiler_line_still_matches(self) -> None:
+        long_running = running("a", "aaaaaaaa11111111").rstrip("\n")[:-1] + " --extern x=/t/libx.rlib" * 400 + "`\n"
+        self.assertGreater(len(long_running), 4096)
+        out = self.report(self.log("x", "   Compiling a v1.0.0\n" + long_running))
+        self.assertEqual((out["totals"]["identity"], out["logs"][0]["units_without_compiler_line"]), ("metadata", 0))
+
+    def test_units_without_a_compiler_line_are_counted_and_downgrade_identity(self) -> None:
+        text = "   Compiling a v1.0.0\n" + running("a", "aaaaaaaa11111111") + "   Compiling b v1.0.0\n"
+        out = self.report(self.log("x", text))
+        self.assertEqual((out["totals"]["identity"], out["logs"][0]["units_without_compiler_line"]), ("name_version", 1))
+
+    def test_cache_rate_note_says_it_is_an_upper_bound(self) -> None:
+        out = self.report(self.log("x", "       Fresh a v1.0.0\n   Compiling b v1.0.0\n"))
+        self.assertEqual(out["totals"]["cache_rate_logs"], 1)
+        self.assertIn("upper bound", out["totals"]["cache_rate_note"])
 
     def test_a_file_that_is_not_utf8_is_an_error(self) -> None:
         p = self.root / "bin"
