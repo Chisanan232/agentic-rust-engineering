@@ -4,9 +4,8 @@ Part of the [quickstart](quickstart.md); it reports file shape only.
 
     python3 -B -I scripts/check_codex_install.py [--json]
 
-Run it on a fresh clone: a `.claude/`, `.codex/` or `.agents/` directory in the clone (running Claude Code
-inside it creates one) makes the `no-host-dirs` check FAIL, and the lines reporting NOT_VERIFIED are expected
-(see below).
+Run it on a fresh clone: a `.claude/`, `.codex/` or `.agents/` directory present in the checkout, committed or
+not, makes the `no-host-dirs` check FAIL, and the lines reporting NOT_VERIFIED are expected (see below).
 
 Reads files only: no Codex, no agent, no network, no model call, and no edit to
 any host configuration. It reports PASS, FAIL or NOT_VERIFIED per check and
@@ -20,7 +19,7 @@ What it checks (PASS means only that the stated property of the files holds):
   plugin root inside the checkout;
 - each `skills/<name>/SKILL.md` has front matter whose `name` matches its
   directory and a non-empty `description`;
-- no `.agents`, `.codex` or `.claude` directory is committed;
+- no `.agents`, `.codex` or `.claude` directory is present in the checkout (committed or not);
 - a manual copy of each skill, made into a throwaway directory laid out as
   `.agents/skills/<name>`, is self-contained: no symlink anywhere (the skill
   directory and `skills/` included), no FIFO or device file, no broken or

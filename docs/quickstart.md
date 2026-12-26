@@ -53,7 +53,7 @@ Standard library only, local, no network (Python 3). From a clone:
     python3 -B -I skills/rust-engineering/scripts/impact_scope.py \
         --metadata metadata.json --changed src/lib.rs
 
-Run them on a Rust project you trust, not on this clone (it has no `Cargo.toml`). Also present: `test_receipt.py`, `cargo_diagnostics.py`,
+Run them on a Rust project you trust, not on this clone (it has no `Cargo.toml`); `--locked` needs a `Cargo.lock` (see context-discovery.md). Also present: `test_receipt.py`, `cargo_diagnostics.py`,
 `cargo_tree_reader.py`, `cargo_timings_reader.py` (build durations NOT_VERIFIED),
 `evidence_applicability.py`, `compare_benchmarks.py`, `artifact_accounting.py` (directory
 sizes, read-only) and `admission_preflight.py` (a verdict, PASS, FAIL or NOT_VERIFIED, over a
