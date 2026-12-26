@@ -34,7 +34,9 @@ Report per log and in `totals`:
                           crate built with other features or flags would be miscounted)
   lock_wait_events        number of Blocking lines
   lock_wait_seconds       always null: Cargo prints no timestamp, so the wait time is NOT_VERIFIED
-`identity` is `metadata`, `name_version` or `none` (no Compiling line). Whether the metadata hash is the same for the
+`identity` is `metadata`, `name_version` or `none` (no Compiling line); one Compiling line without a
+compiler line (no -v, or a library target renamed away from its package name) makes it `name_version` for
+all logs, and `units_without_compiler_line` counts them per log. Whether the metadata hash is the same for the
 same unit built from two different checkouts is NOT_VERIFIED (it was not tested), so a duplicate
 across checkouts may be missed.
 
@@ -60,10 +62,12 @@ LABEL_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]{0,63}\Z")
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 COMPILING_RE = re.compile(r"^\s*Compiling ([A-Za-z0-9_.+-]{1,80}) v(\S{1,60})(?: \(.*\))?\s*$")
 FRESH_RE = re.compile(r"^\s*Fresh ([A-Za-z0-9_.+-]{1,80}) v(\S{1,60})(?: \(.*\))?\s*$")
-RUNNING_RE = re.compile(r"^\s*Running `.*?rustc\b.*? --crate-name ([A-Za-z0-9_]{1,80})\b.*?-C metadata=([0-9a-f]{8,32})\b")
+RUNNING_RE = re.compile(r"^\s*Running `")
+RUSTC_CRATE_RE = re.compile(r" --crate-name ([A-Za-z0-9_]{1,80})(?: |$)")
+METADATA_RE = re.compile(r" -C metadata=([0-9a-f]{8,32})(?: |$)")
 BLOCKING_RE = re.compile(r"^\s*Blocking waiting for file lock on ")
 MAX_LOGS = 8
-MAX_LINE = 4096  # longer lines are ignored: the patterns below backtrack on hostile input
+MAX_LINE = 65536  # longer lines are ignored; a real compiler line grows with the number of --extern flags
 DEFAULT_BYTES, HARD_BYTES = 8 * 1024 * 1024, 64 * 1024 * 1024
 
 
@@ -91,7 +95,7 @@ def parse_args(argv: list[str]) -> tuple[list[tuple[str, str]], int]:
                 raise UsageError(f"duplicate label {label}")
             logs.append((label, path))
         else:
-            if not (value.isascii() and value.isdigit()) or not 1 <= int(value) <= HARD_BYTES:
+            if not (value.isascii() and value.isdigit() and len(value) <= 9) or not 1 <= int(value) <= HARD_BYTES:
                 raise UsageError(f"--max-bytes must be 1 to {HARD_BYTES}")
             max_bytes = int(value)
     if not logs:
@@ -141,12 +145,12 @@ def scan(text: str) -> dict:
             # Cargo writes crate names with `_` where the package name has `-`.
             pending.setdefault(m.group(1).replace("-", "_"), []).append(len(compiled) - 1)
             continue
-        m = RUNNING_RE.match(line)
-        if m:
-            waiting = pending.get(m.group(1))
+        if RUNNING_RE.match(line):
+            crate, meta = RUSTC_CRATE_RE.search(line), METADATA_RE.search(line)
+            waiting = pending.get(crate.group(1)) if crate and meta and "rustc" in line[:400] else None
             if waiting:
                 i = waiting.pop(0)
-                compiled[i] = (compiled[i][0], compiled[i][1], m.group(2))
+                compiled[i] = (compiled[i][0], compiled[i][1], meta.group(1))
             else:
                 ignored += 1
             continue
@@ -192,6 +196,7 @@ def build_report(labels: list[str], scans: dict[str, dict | str]) -> dict:
             "fresh_units": f if f else None,
             "cache_hit_rate": round(f / (f + n), 4) if f and (f + n) else None,
             "duplicate_compilations": dups[label],
+            "units_without_compiler_line": sum(1 for _, _, m in s["compiled"] if m is None),
             "lock_wait_events": s["blocking"],
             "lock_wait_seconds": None,
             "ignored_lines": s["ignored"],
@@ -210,8 +215,11 @@ def build_report(labels: list[str], scans: dict[str, dict | str]) -> dict:
         "duplicate_compilations": sum(dups.values()),
         "identity": identity,
         "lock_wait_events": sum(o["lock_wait_events"] for o in ok),
+        "cache_rate_logs": len(with_fresh),
         "lock_wait_seconds": None,
     }
+    totals["cache_rate_note"] = ("only logs with a Fresh line count, so a -v log that reused nothing is left out and the rate "
+                                 "is an upper bound; a rate needs -v")
     if identity == "name_version":
         totals["note"] = "identity is approximate: the same crate built with other features or flags counts as a duplicate"
     return {"format": FORMAT, "logs": logs_out, "totals": totals}
