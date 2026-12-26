@@ -82,13 +82,45 @@ class Shim(unittest.TestCase):
         self.assertEqual(sorted(r["depth"] for r in records), [0, 1])
         self.assertEqual(collectors.shim_summary(self.log.read_text())["invocations"], 1)
 
-    def test_parallel_runs_write_one_header_and_whole_lines(self) -> None:
+    def test_parallel_runs_wait_for_the_lock_and_write_one_header(self) -> None:
+        import fcntl
+        import time
         cargo = self.fake_cargo("pass")
-        procs = [subprocess.Popen([sys.executable, "-B", "-I", str(SHIM)], env={"ARE_CARGO_REAL": str(cargo), "ARE_CARGO_SHIM_LOG": str(self.log)}) for _ in range(8)]
-        self.assertEqual([p.wait(timeout=60) for p in procs], [0] * 8)
+        self.log.write_text("")
+        holder = os.open(self.log, os.O_WRONLY)
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        try:
+            procs = [subprocess.Popen([sys.executable, "-B", "-I", str(SHIM)], env={"ARE_CARGO_REAL": str(cargo), "ARE_CARGO_SHIM_LOG": str(self.log)}) for _ in range(6)]
+            time.sleep(2.0)  # long enough for every shim to have run cargo and reached the lock
+            self.assertEqual(self.log.stat().st_size, 0, "a shim wrote while the lock was held")
+        finally:
+            os.close(holder)  # releases the lock
+        self.assertEqual([p.wait(timeout=60) for p in procs], [0] * 6)
         lines = self.records()
         self.assertEqual(sum(1 for r in lines if "collector" in r), 1)
-        self.assertEqual(len(lines), 9)
+        self.assertEqual(len(lines), 7)
+
+    def test_a_signal_sent_to_the_shim_reaches_cargo_and_the_run_is_still_recorded(self) -> None:
+        import signal
+        import time
+        ready = self.root / "ready"
+        cargo = self.fake_cargo(f"import signal,time\nsignal.signal(signal.SIGTERM, lambda *a: sys.exit(5))\nopen({str(ready)!r}, 'w')\ntime.sleep(30)")
+        env = {"ARE_CARGO_REAL": str(cargo), "ARE_CARGO_SHIM_LOG": str(self.log)}
+        proc = subprocess.Popen([sys.executable, "-B", "-I", str(SHIM)], env=env)
+        for _ in range(100):
+            if ready.exists():
+                break
+            time.sleep(0.1)
+        self.assertTrue(ready.exists())
+        proc.send_signal(signal.SIGTERM)
+        self.assertEqual(proc.wait(timeout=30), 5)
+        self.assertEqual(len(self.records()), 2)
+
+    def test_a_fifo_log_is_refused_without_hanging(self) -> None:
+        os.mkfifo(self.log)
+        proc = self.run_shim(self.fake_cargo("pass"))
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("could not write the log", proc.stderr)
 
     def test_refusals_run_nothing_and_exit_2(self) -> None:
         marker = self.root / "ran"
