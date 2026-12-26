@@ -100,10 +100,11 @@ Static work only; none of it measures an agent.
 - Build-log reader (`skills/rust-engineering/scripts/build_log_metrics.py`, 22 tests; mutation checks by hand, each made one of these
   edits and failed a test: the duplicate rule, the identity fallback, lock counting, the no-Fresh rate, the totals rate, the
   line-length cap, the digit-length guard and strict decoding; swapping the match order of same-named parallel units is an equivalent mutant): counts `Compiling`, `Fresh` and
-  lock-wait lines of saved Cargo logs. The `Compiling` and compiler-call wording was checked on one real capture
-  (Cargo 1.99.1, a one-crate build with `-v`, fixture `real-cargo-1.99.1-first-build.txt`); the `Fresh` and
-  `Blocking` wording is from Cargo's documented output and is tested only on hand-written text (synthetic), so
-  it is NOT_VERIFIED against a real log until one is captured. It measures no CPU, memory or disk, reads no
+  lock-wait lines of saved Cargo logs. The `Compiling`, compiler-call and `Fresh` wording was checked on three real
+  captures (Cargo 1.99.1, one lib crate, `cargo build -v` first, again unchanged and after an edit; fixtures
+  `real-cargo-1.99.1-*.txt`), which also show a rebuild repeating the first build's metadata identity. A lib+bin
+  package and parallel builds are not captured. The `Blocking` wording is from Cargo's documented output and is
+  tested only on hand-written text (synthetic), so it is NOT_VERIFIED against a real log. It measures no CPU, memory or disk, reads no
   clock, and lock-wait seconds stay unavailable. It produces no metric for a graded run: every system metric
   stays `not_measured`.
 - Still not built: profiler wrappers (under the collector hold). Real build measurements exist as two slices

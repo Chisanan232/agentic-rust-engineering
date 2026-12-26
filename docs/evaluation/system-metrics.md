@@ -102,7 +102,7 @@ Command Center session to this worker on that date. No owner or founder record o
 it satisfies the owner's reprioritization is NOT_VERIFIED; revert this paragraph and the reader if it does not.
 Running any measurement against a real agent is not part of it. The first piece is the offline
 log reader `build_log_metrics.py` (duplicate compilations, cache hit rate when `-v` lines exist, lock-wait
-events; the `Fresh` and lock-wait wording is NOT_VERIFIED on a real log); it supplies no value to a graded run, so every metric above is still `not_measured`.
+events; the lock-wait wording is NOT_VERIFIED on a real log); it supplies no value to a graded run, so every metric above is still `not_measured`.
 
 Not to be built now (unchanged by that update, until the owner reprioritizes):
 

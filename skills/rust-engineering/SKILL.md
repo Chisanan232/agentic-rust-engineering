@@ -147,8 +147,7 @@ unknown, and the verdict is PASS, FAIL or NOT_VERIFIED per the pattern. Without 
 counts compiled units, reused (`Fresh`) units, repeated compilations across the logs and lock-wait lines. It runs
 nothing and prints no path; the cache hit rate needs `-v`, a lock wait's duration is never available, and the
 identity of a repeated compilation is exact only when every unit has its compiler line. It is a fact reader, never
-PASS. The `Fresh` and lock-wait wording is not yet checked on a real log (NOT_VERIFIED), so treat those two counts
-as unconfirmed. Without it, count the `Compiling` and `Fresh` lines by hand and say so.
+PASS. The lock-wait wording is not yet checked on a real log (NOT_VERIFIED), so treat that count as unconfirmed. Without it, count the `Compiling` and `Fresh` lines by hand and say so.
 
 ## Without optional tools
 

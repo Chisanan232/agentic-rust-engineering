@@ -14,8 +14,8 @@ underscore, and unique. At most 8 logs. A log is a regular file (a symlink is re
 --max-bytes (default 8 MiB, at most 64 MiB); ANSI colour codes are removed first. No path from the
 log is printed; units are named by crate name, version and compiler metadata hash.
 
-Lines read (Cargo's terminal wording; `Compiling` and `Running` were seen in one real Cargo 1.99.1
-capture, `Fresh` and `Blocking` come from Cargo's documented output and are NOT_VERIFIED on a real log):
+Lines read (Cargo's terminal wording; `Compiling`, `Running` and `Fresh` were seen in real Cargo 1.99.1
+captures of one lib crate, `Blocking` comes from Cargo's documented output and is NOT_VERIFIED on a real log):
   `Compiling NAME vVERSION (SOURCE)`   a unit was compiled
   `Running `... rustc --crate-name NAME ... -C metadata=HASH ...``  (-v only) the compiler call;
                                        the metadata hash is the unit's identity. A Running line is
