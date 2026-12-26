@@ -5,11 +5,13 @@ a checklist verdict that has no matching ledger event, and a run root that is a 
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from harness_support import CohortCase, HARNESS, launcher
 
@@ -91,6 +93,38 @@ class RunRoot(CohortCase):
         for bad in (str(self.tmp / "no-such-runs"), str(link)):
             with self.assertRaisesRegex(launcher.LauncherError, "existing real directory"):
                 launcher.Cohort(self.config(run_root=bad)).check()
+
+
+class GitFailures(CohortCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.cohort = launcher.Cohort(self.config())
+        self.addCleanup(self.cohort.close)  # registered first: closed even if check or setup raises
+        self.cohort.check()
+        self.cohort.setup()
+
+    def test_a_failing_git_command_is_a_refusal_not_an_empty_answer(self) -> None:
+        with self.assertRaisesRegex(launcher.LauncherError, "git rev-parse failed"):
+            self.cohort.sh("rev-parse", "refs/heads/no-such-branch", cwd=self.cohort.origin)
+        with self.assertRaisesRegex(launcher.LauncherError, "git show failed"):
+            self.cohort.git_bytes("show", "0" * 40, cwd=self.cohort.origin)
+
+
+class UnattributedPush(CohortCase):
+    def test_a_push_that_could_not_be_attributed_leaves_an_abort_record_and_nothing_sealed(self) -> None:
+        """The stub agents push, so the patched drain marks the cohort mid-run or after the last poll depending on timing: either way it is refused.
+        Both outcomes say the push could not be attributed, are LauncherErrors, and leave an abort record and no sealed file."""
+        def mark_unverified(cohort) -> None:
+            cohort.push_unverified = True
+        with mock.patch.object(launcher.Cohort, "drain_pushes", mark_unverified):
+            with self.assertRaisesRegex(launcher.LauncherError, "push could not be attributed") as caught:
+                launcher.run_cohort(self.config())
+        out = self.tmp / "out"
+        record = json.loads((out / "abort-record.json").read_text())
+        self.assertEqual(record["kind"], type(caught.exception).__name__)
+        self.assertIn(record["kind"], ("LauncherError", "NotRecordable"))
+        self.assertFalse((out / "ledger.json").exists())
+        self.assertFalse((out / "transcript.json").exists())
 
 
 if __name__ == "__main__":
