@@ -39,7 +39,7 @@ Proposed for the owner to approve, change or refuse. Nothing here spends anythin
 
 To use it the owner must approve, in writing and separately: the amount, Stage 1, the pilot arms, and the credential to be used. Until then no credential is read and no run starts.
 
-The owner decisions for Stage 1 are collected, with recommended values and their basis, in [pilot-owner-packet.md](pilot-owner-packet.md); it is a proposal and records no row.
+The code profile for the Stage 1 limits exists and is not in effect (`harness.md`, "Stage 1 pilot profile"); it records no row. The owner decisions for Stage 1 are collected, with recommended values and their basis, in [pilot-owner-packet.md](pilot-owner-packet.md); it is a proposal and records no row.
 
 ## Stage 2 budget
 
