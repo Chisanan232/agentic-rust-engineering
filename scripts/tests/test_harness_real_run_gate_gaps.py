@@ -67,8 +67,9 @@ class Gate(ob.HermeticGate):
     def test_a_non_empty_output_directory_is_refused_and_left_alone(self) -> None:
         (self.tmp / "taken").mkdir()
         (self.tmp / "taken" / "keep.txt").write_text("mine")
-        with self.assertRaises(launcher.LauncherError):
+        with self.assertRaisesRegex(launcher.LauncherError, "must be empty or absent") as caught:  # the launcher's own check, not the gate's mkdir
             self.run_gate(out="taken")
+        self.assertNotIsInstance(caught.exception, rr.GateError)
         self.assertEqual((self.tmp / "taken" / "keep.txt").read_text(), "mine")
         self.assertEqual(os.listdir(self.markers), [])
 
@@ -91,7 +92,10 @@ class Gate(ob.HermeticGate):
                 self.run_gate()
         self.assertIn("could not be written", str(caught.exception))
         self.assertIn("the full result follows", err.getvalue())
-        self.assertIn('"status"', err.getvalue())  # the numbers are on stderr, not lost
+        import json
+        dumped = json.loads(err.getvalue().split("the full result follows\n", 1)[1])  # the whole result is on stderr, not a fragment
+        self.assertTrue({"status", "stop_reason", "totals_by_component", "per_agent", "arm", "case_id", "limitations"} <= set(dumped), sorted(dumped))
+        self.assertEqual(dumped["arm"], "C")
         self.assertFalse((self.tmp / "out" / rr.RESULT_NAME).exists())
 
 
