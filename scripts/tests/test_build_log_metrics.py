@@ -1,7 +1,7 @@
 """build_log_metrics.py counts lines of saved Cargo logs and changes nothing.
 
-Three fixtures are real captures (Cargo 1.99.1, one lib crate, `cargo build -v` run first, again with nothing
-changed, and after an edit; paths rewritten, Cargo's cache-cleanup lines dropped). They show the `Compiling`,
+Four fixtures are real captures (Cargo 1.99.1, `cargo build -v`: a lib crate first, again with nothing
+changed and after an edit, and a lib+bin package; paths rewritten, Cargo's cache-cleanup lines dropped). They show the `Compiling`,
 `Running`, `Fresh` and `Dirty` wording. The `Blocking` cases are written by hand from Cargo's documented
 wording, class `synthetic`: they test the parser, not that Cargo prints exactly this.
 """
@@ -22,6 +22,7 @@ FIXDIR = REPO / "scripts" / "tests" / "fixtures" / "build_log"
 REAL = FIXDIR / "real-cargo-1.99.1-first-build.txt"
 REAL_FRESH = FIXDIR / "real-cargo-1.99.1-second-build-fresh.txt"
 REAL_DIRTY = FIXDIR / "real-cargo-1.99.1-after-edit-dirty.txt"
+REAL_LIBBIN = FIXDIR / "real-cargo-1.99.1-lib-and-bin.txt"
 
 
 def run(*argv: str) -> tuple[int, dict | None, str]:
@@ -71,6 +72,30 @@ class Logs(unittest.TestCase):
         self.assertEqual(out["totals"]["identity"], "metadata")
         self.assertEqual([l["duplicate_compilations"] for l in out["logs"]], [0, 0, 1])
         self.assertEqual(out["totals"]["cache_hit_rate"], 1.0)
+
+    def test_real_lib_and_bin_package_has_one_compiling_line_and_two_compiler_calls(self) -> None:
+        log = self.report(str(REAL_LIBBIN))["logs"][0]
+        self.assertEqual((log["compiled_units"], log["compiler_calls"], log["units_without_compiler_line"]), (1, 2, 0))
+
+    def test_rebuilding_a_lib_and_bin_package_repeats_both_compiler_calls(self) -> None:
+        out = self.report(str(REAL_LIBBIN), str(REAL_LIBBIN))
+        self.assertEqual((out["totals"]["identity"], out["totals"]["duplicate_compilations"]), ("metadata", 2))
+
+    def test_a_log_without_compiler_lines_has_unknown_not_zero_compiler_calls(self) -> None:
+        out = self.report(self.log("x", "   Compiling a v1.0.0\n"))
+        self.assertIsNone(out["logs"][0]["compiler_calls"])
+        self.assertIsNone(out["totals"]["compiler_calls"])
+
+    def test_a_compiler_line_of_an_unrelated_crate_is_ignored(self) -> None:
+        text = "   Compiling a v1.0.0\n" + running("a", "aaaaaaaa11111111") + running("zzz", "dddddddd44444444")
+        out = self.report(self.log("x", text))
+        self.assertEqual((out["logs"][0]["compiler_calls"], out["logs"][0]["ignored_lines"]), (1, 1))
+
+    def test_extra_calls_do_not_enter_the_approximate_rule_but_are_counted(self) -> None:
+        text = "   Compiling a v1.0.0\n   Compiling b v1.0.0\n" + running("a", "aaaaaaaa11111111") + running("a", "eeeeeeee55555555")
+        out = self.report(self.log("x", text), self.log("y", text))
+        self.assertEqual(out["totals"]["identity"], "name_version")
+        self.assertEqual((out["totals"]["compiler_calls"], out["totals"]["duplicate_compilations"]), (4, 2))
 
     def test_fresh_lines_give_a_cache_hit_rate(self) -> None:
         text = ("   Compiling a v1.0.0 (/w/a)\n" + running("a", "aaaaaaaa11111111")

@@ -97,13 +97,14 @@ Static work only; none of it measures an agent.
   answers (`memory_covers_peak`, `limiting_resource`); the staged files alone carry no snapshot age, so the
   helper keeps them NOT_VERIFIED. Its output is a decision over supplied numbers, not a host measurement:
   host measurement for it is NOT_RUN.
-- Build-log reader (`skills/rust-engineering/scripts/build_log_metrics.py`, 24 tests; mutation checks by hand, each made one of these
+- Build-log reader (`skills/rust-engineering/scripts/build_log_metrics.py`, 29 tests; mutation checks by hand, each made one of these
   edits and failed a test: the duplicate rule, the identity fallback, lock counting, the no-Fresh rate, the totals rate, the
-  line-length cap, the digit-length guard and strict decoding; swapping the match order of same-named parallel units is an equivalent mutant): counts `Compiling`, `Fresh` and
+  line-length cap, the digit-length guard, strict decoding and the extra-compiler-call rules (storing them, ignoring an unrelated crate's); swapping the match order of same-named parallel units is an equivalent mutant): counts `Compiling`, `Fresh` and
   lock-wait lines of saved Cargo logs. The `Compiling`, compiler-call and `Fresh` wording was checked on three real
   captures (Cargo 1.99.1, one lib crate, `cargo build -v` first, again unchanged and after an edit; fixtures
-  `real-cargo-1.99.1-*.txt`), which also show a rebuild repeating the first build's metadata identity. A lib+bin
-  package and parallel builds are not captured. The `Blocking` wording is from Cargo's documented output and is
+  `real-cargo-1.99.1-*.txt`), which also show a rebuild repeating the first build's metadata identity. One more real capture of a
+  lib+bin package (`real-cargo-1.99.1-lib-and-bin.txt`) showed one `Compiling` line with two compiler calls, which the reader
+  now counts (`compiler_calls`, and in the duplicate rule). Parallel builds of several packages and a workspace are not captured. The `Blocking` wording is from Cargo's documented output and is
   tested only on hand-written text (synthetic), so it is NOT_VERIFIED against a real log. It measures no CPU, memory or disk, reads no
   clock, and lock-wait seconds stay unavailable. It produces no metric for a graded run: every system metric
   stays `not_measured`.

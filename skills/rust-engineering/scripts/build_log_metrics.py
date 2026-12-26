@@ -15,17 +15,23 @@ underscore, and unique. At most 8 logs. A log is a regular file (a symlink is re
 log is printed; units are named by crate name, version and compiler metadata hash.
 
 Lines read (Cargo's terminal wording; `Compiling`, `Running` and `Fresh` were seen in real Cargo 1.99.1
-captures of one lib crate, `Blocking` comes from Cargo's documented output and is NOT_VERIFIED on a real log):
-  `Compiling NAME vVERSION (SOURCE)`   a unit was compiled
+captures of a lib crate and of a lib+bin package, `Blocking` comes from Cargo's documented output and is NOT_VERIFIED on a real log):
+  `Compiling NAME vVERSION (SOURCE)`   a package was compiled (a package with a lib and a bin prints one
+                                       Compiling line and has two compiler calls)
   `Running `... rustc --crate-name NAME ... -C metadata=HASH ...``  (-v only) the compiler call;
                                        the metadata hash is the unit's identity. A Running line is
-                                       matched to the oldest unmatched Compiling line of the same crate.
+                                       matched to the oldest unmatched Compiling line of the same crate; further
+                                       calls of a crate already seen are kept as extra compiler calls (a lib+bin
+                                       package; a test, bench or example target of the same package is counted the same way,
+                                       and is not told apart).
   `Fresh NAME vVERSION (SOURCE)`       (-v only) a unit that was reused, not compiled
   `Blocking waiting for file lock on ...`  a wait for a build-directory or package-cache lock
 Everything else is ignored and counted in `ignored_lines`.
 
 Report per log and in `totals`:
-  compiled_units          Compiling lines
+  compiled_units          Compiling lines (packages)
+  compiler_calls          compiler calls with a metadata hash (extra calls of the same package included);
+                          null when the log has none (no -v), which means unknown, not zero
   fresh_units             Fresh lines; null when the log has no Fresh line (needs -v)
   cache_hit_rate          fresh / (fresh + compiled); null unless fresh_units is not null
   duplicate_compilations  compilations of an identity already compiled earlier, over all logs in
@@ -133,6 +139,8 @@ def read_log(path: str, max_bytes: int) -> tuple[str | None, str]:
 def scan(text: str) -> dict:
     compiled: list[tuple[str, str, str | None]] = []  # name, version, metadata
     pending: dict[str, list[int]] = {}  # crate name -> Compiling lines still awaiting their Running line
+    extra: list[str] = []  # compiler calls beyond the first of a package (a package with a lib and a bin has two)
+    seen_crates: set[str] = set()
     fresh = blocking = ignored = 0
     for raw in text.splitlines():
         if len(raw) > MAX_LINE:
@@ -144,6 +152,7 @@ def scan(text: str) -> dict:
             compiled.append((m.group(1), m.group(2), None))
             # Cargo writes crate names with `_` where the package name has `-`.
             pending.setdefault(m.group(1).replace("-", "_"), []).append(len(compiled) - 1)
+            seen_crates.add(m.group(1).replace("-", "_"))
             continue
         if RUNNING_RE.match(line):
             crate, meta = RUSTC_CRATE_RE.search(line), METADATA_RE.search(line)
@@ -151,6 +160,8 @@ def scan(text: str) -> dict:
             if waiting:
                 i = waiting.pop(0)
                 compiled[i] = (compiled[i][0], compiled[i][1], meta.group(1))
+            elif crate and meta and crate.group(1) in seen_crates and "rustc" in line[:400]:
+                extra.append(meta.group(1))
             else:
                 ignored += 1
             continue
@@ -160,7 +171,7 @@ def scan(text: str) -> dict:
             blocking += 1
         else:
             ignored += 1
-    return {"compiled": compiled, "fresh": fresh, "blocking": blocking, "ignored": ignored}
+    return {"compiled": compiled, "extra_calls": extra, "fresh": fresh, "blocking": blocking, "ignored": ignored}
 
 
 def build_report(labels: list[str], scans: dict[str, dict | str]) -> dict:
@@ -172,8 +183,8 @@ def build_report(labels: list[str], scans: dict[str, dict | str]) -> dict:
         s = parsed.get(label)
         if not s:
             continue
-        for name, version, meta in s["compiled"]:
-            key = meta if exact else f"{name} {version}"
+        keys = [m for _, _, m in s["compiled"]] + s["extra_calls"] if exact else [f"{n} {v}" for n, v, _ in s["compiled"]]
+        for key in keys:
             if key in seen:
                 dups[label] += 1
             seen[key] = seen.get(key, 0) + 1
@@ -184,6 +195,7 @@ def build_report(labels: list[str], scans: dict[str, dict | str]) -> dict:
             logs_out.append({"label": label, "state": "ERROR", "error": s})
             continue
         n, f = len(s["compiled"]), s["fresh"]
+        calls = sum(1 for _, _, m in s["compiled"] if m is not None) + len(s["extra_calls"])
         recognised = n + f + s["blocking"]
         notes = []
         if f == 0:
@@ -193,6 +205,7 @@ def build_report(labels: list[str], scans: dict[str, dict | str]) -> dict:
             "label": label,
             "state": "PARSED" if recognised else "NOT_VERIFIED",
             "compiled_units": n,
+            "compiler_calls": calls if calls else None,  # null, not 0: a log without -v has no compiler lines to count
             "fresh_units": f if f else None,
             "cache_hit_rate": round(f / (f + n), 4) if f and (f + n) else None,
             "duplicate_compilations": dups[label],
@@ -210,6 +223,7 @@ def build_report(labels: list[str], scans: dict[str, dict | str]) -> dict:
     identity = "none" if not n else "metadata" if exact else "name_version"
     totals = {
         "compiled_units": n,
+        "compiler_calls": sum(o["compiler_calls"] or 0 for o in ok) if any(o["compiler_calls"] for o in ok) else None,
         "fresh_units": sum(fr) if fr else None,
         "cache_hit_rate": round(sum(fr) / (sum(fr) + fr_compiled), 4) if fr and (sum(fr) + fr_compiled) else None,
         "duplicate_compilations": sum(dups.values()),
