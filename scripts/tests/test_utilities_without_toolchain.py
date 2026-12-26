@@ -81,6 +81,10 @@ class WithoutToolchain(unittest.TestCase):
                                                "--now", "2026-12-25T12:00:00Z"), 0)
         self.assertEqual(out["verdict"], "PASS")
 
+    def test_build_log_metrics_reads_a_recorded_log_without_the_toolchain(self) -> None:
+        out = self.assert_json(self.run_script("build_log_metrics.py", "--log", f"a={FIX / 'build_log' / 'real-cargo-1.99.1-first-build.txt'}"), 0)
+        self.assertEqual(out["totals"]["compiled_units"], 1)
+
     def test_cargo_tree_reader_reads_recorded_tree_output(self) -> None:
         out = self.assert_json(self.run_script("cargo_tree_reader.py", "--input", str(FIX / "cargo_tree" / "features-syn.txt")), 0)
         self.assertGreater(out["feature_edges"]["count"], 0)
