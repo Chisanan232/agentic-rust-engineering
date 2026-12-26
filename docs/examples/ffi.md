@@ -1,5 +1,7 @@
 # Example: FFI
 
+> Run the [Common setup](README.md#common-setup) first: it defines `OUT` and the `facts` helper used below.
+
 Fixture: `docs/examples/fixtures/ffi-cdylib` (synthetic; one `extern "C"` function).
 
     cargo metadata --format-version 1 --offline --locked --no-deps \

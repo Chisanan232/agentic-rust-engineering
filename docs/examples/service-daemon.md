@@ -1,5 +1,7 @@
 # Example: telling a daemon from a CLI
 
+> Run the [Common setup](README.md#common-setup) first: it defines `OUT` and the `facts` helper used below.
+
 Fixtures (synthetic): `docs/examples/fixtures/cli-bin` and `docs/examples/fixtures/daemon-bin`.
 Both are one-binary crates with no dependencies. The first prints a greeting and exits. The
 second binds a TCP listener, writes a pid file, and loops forever. They are checked with

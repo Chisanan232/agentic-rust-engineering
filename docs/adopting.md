@@ -7,7 +7,7 @@ an organization can use it with its own rules without changing the public core.
 An organization can keep its policy private; nothing about it belongs in this
 repository.
 
-Status: pre-release. No supported installation exists yet, and no claim that ARE
+Status: pre-release. No released installation exists (the unreleased local-clone options are in [quickstart.md](quickstart.md)), and no claim that ARE
 improves agent work has been measured (see `docs/evaluation/acceptance-report.md`
 and ADR 0006). Evaluate from a pinned commit.
 

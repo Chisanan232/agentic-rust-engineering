@@ -1,5 +1,7 @@
 # Example: library
 
+> Run the [Common setup](README.md#common-setup) first: it defines `OUT` and the `facts` helper used below.
+
 Fixture: `evaluation/workspaces/context-evident/workspace` (crate `quill`, a
 procedural-macro library). Its oracle says the one signal points to LIBRARY and no
 workload is established.
