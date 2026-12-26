@@ -33,6 +33,8 @@ ended; SIGKILL of the shim cannot be handled and leaves no record (the reader th
 and cannot tell). The log path must be a regular file (a FIFO or device is refused after cargo ran); only its last
 component is checked for a symlink, so the harness must choose a path in a directory it controls.
 
+The shim needs Python 3.9 or later (earlier versions raise from `send_signal` on an already-ended child).
+
 Does NOT prove: the figure is the whole build's CPU when work escaped cargo's process tree, that
 the platform's accounting is exact, or anything about wall time. If the log cannot be written
 after cargo ran, the failure goes to standard error and cargo's status is still returned.
@@ -86,11 +88,24 @@ def main(argv: list[str]) -> int:
     depth = int(raw_depth)
     env = dict(os.environ, ARE_CARGO_SHIM_DEPTH=str(depth + 1))
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
-    child = subprocess.Popen([real, *argv], env=env)
     # A signal sent to the shim alone goes on to cargo, which stops itself; the shim still records the run.
-    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, lambda number, _frame: child.send_signal(number))
+    # The handlers exist before cargo starts, and a signal that arrives first is held and sent once cargo exists.
+    holder: list = []
+    early: list[int] = []
+    forwarded = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+    def forward(number: int, _frame: object) -> None:
+        (holder[0].send_signal(number) if holder else early.append(number))
+
+    for sig in forwarded:
+        signal.signal(sig, forward)
+    child = subprocess.Popen([real, *argv], env=env)
+    holder.append(child)
+    for number in early:
+        child.send_signal(number)
     status = child.wait()
+    for sig in forwarded:  # cargo is gone: a later signal must stop the shim, not be forwarded to a reaped process
+        signal.signal(sig, signal.default_int_handler if sig == signal.SIGINT else signal.SIG_DFL)
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
     record = {"depth": depth, "user_seconds": round(after.ru_utime - before.ru_utime, 6),
               "system_seconds": round(after.ru_stime - before.ru_stime, 6)}
