@@ -1114,7 +1114,8 @@ def consume_markers(marker_dir: str, auth_sha256: str, when: str, followup_of: s
         payload["pilot_arm"] = pilot_arm
         payload["note"] = "one-shot marker of the Stage 1 pilot cohort of this arm; removing it is an owner decision"
     if pilot_arm is not None:
-        # The per-arm marker comes first: a crash between the two files then leaves at most an orphan keyed marker, never an arm that can run twice.
+        # The per-arm marker comes first: a crash between the two files then leaves at most an orphan ARM marker (the arm stays spent until the owner removes it),
+        # never an arm that can run twice.
         try:
             _create_exclusive(global_name, payload)
         except FileExistsError:
@@ -1126,6 +1127,10 @@ def consume_markers(marker_dir: str, auth_sha256: str, when: str, followup_of: s
             raise MarkerExists("NOT_RUN: this authorization has already been consumed (its marker exists)") from None
         except BaseException:
             os.unlink(global_name)
+            try:
+                os.unlink(keyed)  # a partial keyed file this launch may have created before the failure
+            except FileNotFoundError:
+                pass
             raise
     else:
         try:
