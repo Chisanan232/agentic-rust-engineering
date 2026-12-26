@@ -109,7 +109,7 @@ Static work only; none of it measures an agent.
   stays `not_measured`.
 - Cargo shim (`evaluation/harness/cargo_shim.py`, 11 tests in `test_harness_cargo_shim.py` against a stand-in
   `cargo`, class `synthetic`; mutation checks by hand failed a test for depth increment, `O_NOFOLLOW`, `O_NONBLOCK`, the signal
-  exit status, signal passthrough and the header lock (held by the test, so the check is deterministic); two edits survived and are equivalent here: the `- before` of the
+  exit status, signal passthrough and the header lock (held by the test, which waits until every stand-in cargo has run before it checks); two edits survived and are equivalent here: the `- before` of the
   CPU delta, because a fresh process starts at zero, and the self-reference refusal, because the shim file is
   not executable so the executable check already refuses it): runs the real cargo from `ARE_CARGO_REAL`, passes
   arguments and exit status through and appends one `cargo-shim` line with user and system CPU seconds and the
