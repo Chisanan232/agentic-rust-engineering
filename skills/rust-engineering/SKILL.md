@@ -109,8 +109,8 @@ Several agents in one workspace (claims, handoffs, reusing or discarding another
 
 `scripts/evidence_applicability.py` (read-only, standard library, no network)
 compares another agent's build receipt with your task identity and prints
-APPLICABLE, STALE, INCOMPLETE or INVALID with reasons; run it with `--help`
-semantics in its header. It never prints APPLICABLE without the verification
+APPLICABLE, STALE, INCOMPLETE or INVALID with reasons; run it with `--help` for
+its usage. (These script paths are relative to this skill's directory.) It never prints APPLICABLE without the verification
 receipt. Without it, apply the cross-agent evidence pattern by hand.
 `scripts/discover_context.py` prints project facts (no archetype verdict); see context-discovery.
 `scripts/compare_benchmarks.py` compares two benchmark records by sample range
