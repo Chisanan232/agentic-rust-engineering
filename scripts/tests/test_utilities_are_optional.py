@@ -33,6 +33,7 @@ UTILITIES = (
     "evaluation/harness/real_run.py",
     "evaluation/harness/adapters.py",
     "evaluation/harness/collectors.py",
+    "evaluation/harness/cargo_shim.py",
     "evaluation/harness/score_cohort.py",
     "evaluation/harness/score_wiring.py",
     "evaluation/harness/score_signals.py",

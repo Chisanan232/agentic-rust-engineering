@@ -103,10 +103,13 @@ it satisfies the owner's reprioritization is NOT_VERIFIED; revert this paragraph
 Running any measurement against a real agent is not part of it. The first piece is the offline
 log reader `build_log_metrics.py` (duplicate compilations, cache hit rate when `-v` lines exist, lock-wait
 events; the lock-wait wording is NOT_VERIFIED on a real log); it supplies no value to a graded run, so every metric above is still `not_measured`.
+The second piece is the cargo shim (`evaluation/harness/cargo_shim.py`, the producer of the `cargo-shim` log that
+`collectors.shim_summary` reads): it records the CPU seconds of one cargo run and its waited descendants, and nothing
+else. It was only run against a stand-in `cargo` in tests; no real build or agent was measured with it.
 
 Not to be built now (unchanged by that update, until the owner reprioritizes):
 
-- collector executables (wrapper, cargo shim, sampler);
+- collector executables other than the cargo shim above (the rustc wrapper and the process sampler);
 - cache-hit or disk-write collection;
 - metrics derived from transcripts;
 - stored throughput fields;
