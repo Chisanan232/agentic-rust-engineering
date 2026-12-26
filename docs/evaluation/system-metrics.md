@@ -97,9 +97,10 @@ only:
 - tests: no provenance gives `not_measured`, a hand-edited stored result fails, and
   simulated runs are unchanged.
 
-Update 2026-12-26: building collector code, with tests and no paid agent run, was allowed by an instruction of
-the Command Center session to this worker on that date (no founder record is cited here); running any measurement
-against a real agent is not allowed. The first piece is the offline
+Update 2026-12-26: building collector code, with tests and no paid agent run, was done on an instruction of the
+Command Center session to this worker on that date. No owner or founder record of that is cited here, so whether
+it satisfies the owner's reprioritization is NOT_VERIFIED; revert this paragraph and the reader if it does not.
+Running any measurement against a real agent is not part of it. The first piece is the offline
 log reader `build_log_metrics.py` (duplicate compilations, cache hit rate when `-v` lines exist, lock-wait
 events; the `Fresh` and lock-wait wording is NOT_VERIFIED on a real log); it supplies no value to a graded run, so every metric above is still `not_measured`.
 
