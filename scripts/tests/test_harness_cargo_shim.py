@@ -85,13 +85,20 @@ class Shim(unittest.TestCase):
     def test_parallel_runs_wait_for_the_lock_and_write_one_header(self) -> None:
         import fcntl
         import time
-        cargo = self.fake_cargo("pass")
+        marks = self.root / "marks"
+        marks.mkdir()
+        cargo = self.fake_cargo(f"import os\nopen(os.path.join({str(marks)!r}, str(os.getpid())), 'w')")
         self.log.write_text("")
         holder = os.open(self.log, os.O_WRONLY)
         fcntl.flock(holder, fcntl.LOCK_EX)
         try:
             procs = [subprocess.Popen([sys.executable, "-B", "-I", str(SHIM)], env={"ARE_CARGO_REAL": str(cargo), "ARE_CARGO_SHIM_LOG": str(self.log)}) for _ in range(6)]
-            time.sleep(2.0)  # long enough for every shim to have run cargo and reached the lock
+            for _ in range(300):  # every stand-in cargo has run, so every shim is at or past the lock
+                if len(list(marks.iterdir())) == 6:
+                    break
+                time.sleep(0.1)
+            self.assertEqual(len(list(marks.iterdir())), 6)
+            time.sleep(0.5)
             self.assertEqual(self.log.stat().st_size, 0, "a shim wrote while the lock was held")
         finally:
             os.close(holder)  # releases the lock
@@ -103,18 +110,22 @@ class Shim(unittest.TestCase):
     def test_a_signal_sent_to_the_shim_reaches_cargo_and_the_run_is_still_recorded(self) -> None:
         import signal
         import time
-        ready = self.root / "ready"
-        cargo = self.fake_cargo(f"import signal,time\nsignal.signal(signal.SIGTERM, lambda *a: sys.exit(5))\nopen({str(ready)!r}, 'w')\ntime.sleep(30)")
-        env = {"ARE_CARGO_REAL": str(cargo), "ARE_CARGO_SHIM_LOG": str(self.log)}
-        proc = subprocess.Popen([sys.executable, "-B", "-I", str(SHIM)], env=env)
-        for _ in range(100):
-            if ready.exists():
-                break
-            time.sleep(0.1)
-        self.assertTrue(ready.exists())
-        proc.send_signal(signal.SIGTERM)
-        self.assertEqual(proc.wait(timeout=30), 5)
-        self.assertEqual(len(self.records()), 2)
+        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=number.name):
+                self.log.unlink(missing_ok=True)
+                ready = self.root / f"ready-{number.name}"
+                handler = f"signal.signal(signal.{number.name}, lambda *a: sys.exit(5))"
+                cargo = self.fake_cargo(f"import signal,time\n{handler}\nopen({str(ready)!r}, 'w')\ntime.sleep(30)")
+                env = {"ARE_CARGO_REAL": str(cargo), "ARE_CARGO_SHIM_LOG": str(self.log)}
+                proc = subprocess.Popen([sys.executable, "-B", "-I", str(SHIM)], env=env)
+                for _ in range(100):
+                    if ready.exists():
+                        break
+                    time.sleep(0.1)
+                self.assertTrue(ready.exists())
+                proc.send_signal(number)
+                self.assertEqual(proc.wait(timeout=30), 5)
+                self.assertEqual(len(self.records()), 2)
 
     def test_a_fifo_log_is_refused_without_hanging(self) -> None:
         os.mkfifo(self.log)
