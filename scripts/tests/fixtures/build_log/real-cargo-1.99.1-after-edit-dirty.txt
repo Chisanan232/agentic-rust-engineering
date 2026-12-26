@@ -1,0 +1,4 @@
+       Dirty capdemo v0.1.0 (/work/crate): the file `src/lib.rs` has changed (1798277377.213051103s, 10m 41s after last build at 1798276736.697993443s)
+   Compiling capdemo v0.1.0 (/work/crate)
+     Running `/opt/toolchain/bin/rustc --crate-name capdemo --edition=2021 src/lib.rs --error-format=json --json=diagnostic-rendered-ansi,artifacts,future-incompat --crate-type lib --emit=dep-info,metadata,link -C embed-bitcode=no -C debuginfo=2 -C split-debuginfo=unpacked --check-cfg 'cfg(docsrs,test)' --check-cfg 'cfg(feature, values())' -C metadata=a9ff22089337c104 -C extra-filename=-83fe73ecd41359c2 --out-dir '/tgt/target/debug/deps' -C 'incremental=/tgt/target/debug/incremental' -L 'dependency=/tgt/target/debug/deps'`
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.36s

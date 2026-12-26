@@ -1,0 +1,2 @@
+       Fresh capdemo v0.1.0 (/work/crate)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.51s

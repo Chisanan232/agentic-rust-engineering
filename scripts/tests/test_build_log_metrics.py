@@ -1,8 +1,9 @@
 """build_log_metrics.py counts lines of saved Cargo logs and changes nothing.
 
-One fixture is a real capture (Cargo 1.99.1, a one-crate build with -v, paths rewritten); it shows the
-`Compiling` and `Running` wording. The `Fresh` and `Blocking` cases are written by hand from Cargo's
-documented wording, class `synthetic`: they test the parser, not that Cargo prints exactly this.
+Three fixtures are real captures (Cargo 1.99.1, one lib crate, `cargo build -v` run first, again with nothing
+changed, and after an edit; paths rewritten, Cargo's cache-cleanup lines dropped). They show the `Compiling`,
+`Running`, `Fresh` and `Dirty` wording. The `Blocking` cases are written by hand from Cargo's documented
+wording, class `synthetic`: they test the parser, not that Cargo prints exactly this.
 """
 from __future__ import annotations
 
@@ -17,7 +18,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent.parent
 SCRIPT = REPO / "skills" / "rust-engineering" / "scripts" / "build_log_metrics.py"
-REAL = REPO / "scripts" / "tests" / "fixtures" / "build_log" / "real-cargo-1.99.1-first-build.txt"
+FIXDIR = REPO / "scripts" / "tests" / "fixtures" / "build_log"
+REAL = FIXDIR / "real-cargo-1.99.1-first-build.txt"
+REAL_FRESH = FIXDIR / "real-cargo-1.99.1-second-build-fresh.txt"
+REAL_DIRTY = FIXDIR / "real-cargo-1.99.1-after-edit-dirty.txt"
 
 
 def run(*argv: str) -> tuple[int, dict | None, str]:
@@ -57,6 +61,16 @@ class Logs(unittest.TestCase):
         self.assertEqual(out["logs"][0]["state"], "PARSED")
         self.assertIsNone(out["logs"][0]["cache_hit_rate"])
         self.assertIsNone(out["logs"][0]["fresh_units"])
+
+    def test_real_second_build_shows_fresh_and_a_full_hit_rate(self) -> None:
+        log = self.report(str(REAL_FRESH))["logs"][0]
+        self.assertEqual((log["compiled_units"], log["fresh_units"], log["cache_hit_rate"]), (0, 1, 1.0))
+
+    def test_real_rebuild_after_an_edit_repeats_the_first_units_identity(self) -> None:
+        out = self.report(str(REAL), str(REAL_FRESH), str(REAL_DIRTY))
+        self.assertEqual(out["totals"]["identity"], "metadata")
+        self.assertEqual([l["duplicate_compilations"] for l in out["logs"]], [0, 0, 1])
+        self.assertEqual(out["totals"]["cache_hit_rate"], 1.0)
 
     def test_fresh_lines_give_a_cache_hit_rate(self) -> None:
         text = ("   Compiling a v1.0.0 (/w/a)\n" + running("a", "aaaaaaaa11111111")
