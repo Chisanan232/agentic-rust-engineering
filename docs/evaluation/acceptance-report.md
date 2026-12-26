@@ -107,14 +107,16 @@ Static work only; none of it measures an agent.
   tested only on hand-written text (synthetic), so it is NOT_VERIFIED against a real log. It measures no CPU, memory or disk, reads no
   clock, and lock-wait seconds stay unavailable. It produces no metric for a graded run: every system metric
   stays `not_measured`.
-- Cargo shim (`evaluation/harness/cargo_shim.py`, 9 tests in `test_harness_cargo_shim.py` against a stand-in
-  `cargo`, class `synthetic`; mutation checks by hand failed a test for depth increment, `O_NOFOLLOW`, the signal exit
-  status, the header lock and the CPU delta; two edits survived and are equivalent here: the `- before` of the
+- Cargo shim (`evaluation/harness/cargo_shim.py`, 11 tests in `test_harness_cargo_shim.py` against a stand-in
+  `cargo`, class `synthetic`; mutation checks by hand failed a test for depth increment, `O_NOFOLLOW`, `O_NONBLOCK`, the signal
+  exit status, signal passthrough and the header lock (held by the test, so the check is deterministic); two edits survived and are equivalent here: the `- before` of the
   CPU delta, because a fresh process starts at zero, and the self-reference refusal, because the shim file is
   not executable so the executable check already refuses it): runs the real cargo from `ARE_CARGO_REAL`, passes
   arguments and exit status through and appends one `cargo-shim` line with user and system CPU seconds and the
   nesting depth, in the format `collectors.shim_summary` already reads. It measures no lock wait, memory or disk
-  and was never run against a real build or agent, so build CPU stays `not_measured` for every graded run.
+  and was never run against a real build or agent, so build CPU stays `not_measured` for every graded run. It was built on an
+  instruction of the Command Center session, outside the "not to be built now" list of `system-metrics.md`; whether that
+  satisfies the owner's reprioritization is NOT_VERIFIED, and the shim is to be reverted if it does not.
 - Still not built: the rustc wrapper and the process sampler (under the collector hold). Real build measurements exist as two slices
   only: the cold-build timing comparison (INCONCLUSIVE) and the emitted-IR body counts above.
 - Test: the valid follow-up marker is keyed by its own digest and records the consumed
