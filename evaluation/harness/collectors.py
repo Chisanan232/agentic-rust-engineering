@@ -4,7 +4,8 @@ Standard library only, no network. Everything here turns raw collector output in
 fields of an `are.run-ledger/v1` document, or builds that document. Nothing here starts an
 agent, scores anything or decides whether a run is valid.
 
-Raw formats (the collector executables that write them are planned, not built here):
+Raw formats (the cargo shim executable that writes the third is `cargo_shim.py`; the process sampler and the rustc
+wrapper are planned, not built here):
 
 - process samples, text: `#collector ps-sampler 1`, then one line per process per tick,
   `<unix_ts> <pid> <ppid> <rss_kib> <cputime>`, `cputime` as `[[dd-]hh:]mm:ss[.cc]`.
