@@ -196,7 +196,7 @@ The limits the owner decided for the Stage 1 pilot of [ADR 0011](../adr/0011-for
 | Arms | A, B or C; every other profile keeps arm C only |
 | Cohorts | one per arm, at most three: marker `stage1-pilot-arm-<arm>.used` plus the authorization's own marker; the consumed `single-cohort.used` and the follow-up marker are not read or changed |
 
-What the code does not do: it does not pin the arm B skill's commit (only the file hashes in `expected_config_files` bind it), it does not check that arm A has no skill beyond the pinned list, and a failure before any usage still spends that arm's one marker (only the owner removes a marker). Tests: `scripts/tests/test_harness_pilot_stage1.py` (24 tests).
+What the code does not do: it does not pin the arm B skill's commit (only the file hashes in `expected_config_files` bind it), it does not check that arm A has no skill beyond the pinned list, and a failure before any usage still spends that arm's one marker (only the owner removes a marker). Tests: `scripts/tests/test_harness_pilot_stage1.py` (25 tests).
 
 ### Follow-up cohort limits (`option_c`) and cost labels (one reviewed, authorized cohort)
 
