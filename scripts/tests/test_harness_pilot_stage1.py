@@ -161,6 +161,28 @@ class Markers(base.GateCase):
         with self.assertRaises(rr.MarkerExists):  # a default authorization is still refused by the consumed single-cohort marker
             rr.consume_markers(str(self.markers), "d" * 64, "t")
 
+    def test_the_arm_marker_is_created_first_so_a_failure_never_leaves_an_arm_that_can_run_twice(self) -> None:
+        real = rr._create_exclusive
+        calls = []
+
+        def failing_second(path: str, payload: dict) -> None:
+            calls.append(os.path.basename(path))
+            if len(calls) == 2:
+                raise OSError("disk full")
+            real(path, payload)
+        with mock.patch.object(rr, "_create_exclusive", failing_second):
+            with self.assertRaises(OSError):
+                rr.consume_markers(str(self.markers), "e" * 64, "t", None, "A")
+        self.assertEqual(calls[0], "stage1-pilot-arm-A.used")  # the arm marker first
+        self.assertEqual(os.listdir(self.markers), [])  # and removed again: nothing half-consumed
+        rr.consume_markers(str(self.markers), "f" * 64, "t", None, "A")  # the arm is still available
+
+    def test_the_preflight_names_the_pilot_arm(self) -> None:
+        rr.consume_markers(str(self.markers), "a" * 64, "t", None, "A")
+        with self.assertRaises(rr.MarkerExists) as caught:
+            rr.preflight_markers(str(self.markers), "b" * 64, None, "A")
+        self.assertIn("arm A", str(caught.exception))
+
     def test_concurrent_launches_of_one_arm_have_exactly_one_winner(self) -> None:
         import threading
         wins, errors = [], []
@@ -200,6 +222,19 @@ class EndToEnd(ob.HermeticGate):
         self.assertIn("stage1-pilot-arm-B.used", names)
         self.assertNotIn(rr.GLOBAL_MARKER, names)
         self.assertEqual(len([n for n in names if n.startswith("authorization-")]), 1)
+
+    def test_an_arm_c_run_reaches_the_launcher_with_the_45_minute_wall_cap(self) -> None:
+        seen = {}
+        real = launcher.CohortConfig
+
+        def spy(**kw):
+            seen.update(kw)
+            return real(**kw)
+        with mock.patch.object(launcher, "CohortConfig", spy):
+            res = self.run_pilot("C", [{"input": 200_000}, {"input": 150_000}])
+        self.assertEqual((seen["wall_cap_s"], seen["arm"]), (2_700.0, "C"))
+        self.assertEqual((res["arm"], res["limits_profile"]), ("C", rr.PILOT_STAGE1))
+        self.assertIn("stage1-pilot-arm-C.used", os.listdir(self.markers))
 
     def test_a_second_run_of_the_same_arm_is_refused_before_it_starts(self) -> None:
         self.run_pilot("A", [{"input": 200_000}, {"input": 150_000}])
