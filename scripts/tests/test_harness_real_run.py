@@ -743,7 +743,7 @@ class FakeClaudeEndToEndTest(GateCase):
         os.chmod(cli, 0o755)
         settings = ada.PinnedSettings(cli_path=str(cli), cli_version="9.9.9", model=MODEL, effort="high", prompt="x")
         old = rr.VERSION_TIMEOUT_S
-        rr.VERSION_TIMEOUT_S = 1
+        rr.VERSION_TIMEOUT_S = 5  # the shell must start, fork the child and write its pid file inside this; 1 s was too tight under load. The script sleeps 300 s, so the timeout still fires
         self.addCleanup(setattr, rr, "VERSION_TIMEOUT_S", old)
         self.assertEqual(rr.probe_cli_version(settings, str(self.tmp / "home")), "")
         child = int(pidfile.read_text())
