@@ -4,6 +4,10 @@ Part of the [quickstart](quickstart.md); it reports file shape only.
 
     python3 -B -I scripts/check_codex_install.py [--json]
 
+Run it on a fresh clone: a `.claude/`, `.codex/` or `.agents/` directory in the clone (running Claude Code
+inside it creates one) makes the `no-host-dirs` check FAIL, and the lines reporting NOT_VERIFIED are expected
+(see below).
+
 Reads files only: no Codex, no agent, no network, no model call, and no edit to
 any host configuration. It reports PASS, FAIL or NOT_VERIFIED per check and
 exits 0 unless a check FAILs (1) or the run cannot complete (2).

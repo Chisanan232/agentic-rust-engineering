@@ -48,12 +48,12 @@ passed unless counts show it ran. Whether the agent loads it is not measured.
 
 Standard library only, local, no network (Python 3). From a clone:
 
-    python3 -B -I skills/rust-engineering/scripts/discover_context.py --no-run
+    python3 -B -I skills/rust-engineering/scripts/discover_context.py --no-run --manifest-dir /path/to/your/project
+    cargo metadata --offline --locked --format-version 1 --manifest-path /path/to/your/project/Cargo.toml > metadata.json
     python3 -B -I skills/rust-engineering/scripts/impact_scope.py \
         --metadata metadata.json --changed src/lib.rs
 
-`metadata.json` is the output of `cargo metadata --offline --locked
---format-version 1`. Also present: `test_receipt.py`, `cargo_diagnostics.py`,
+Run them on a Rust project you trust, not on this clone (it has no `Cargo.toml`). Also present: `test_receipt.py`, `cargo_diagnostics.py`,
 `cargo_tree_reader.py`, `cargo_timings_reader.py` (build durations NOT_VERIFIED),
 `evidence_applicability.py`, `compare_benchmarks.py`, `artifact_accounting.py` (directory
 sizes, read-only) and `admission_preflight.py` (a verdict, PASS, FAIL or NOT_VERIFIED, over a
@@ -71,8 +71,10 @@ Run-through examples are in [examples/README.md](examples/README.md); failure mo
     python3 -B -I scripts/check_policy.py path/to/overlay.json
     python3 -B -I evaluation/runner/are_eval.py static
 
+Read [codex-install-check.md](codex-install-check.md) before `check_codex_install.py`. Organizations: [adopting.md](adopting.md).
+
 ## Evidence classes
 
-`real` (a manifested agent run), `simulated`, `synthetic` and `static` (files
+`real_agent_run` (a manifested agent run), `simulated`, `synthetic` and `static` (files
 validated, nothing run), defined in ADR 0006 and `docs/evaluation/protocol.md`.
 Everything here today is `static` or unit-tested; real runs are `NOT_RUN`.
