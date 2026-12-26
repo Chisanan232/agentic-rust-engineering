@@ -28,6 +28,11 @@ goes to cargo unchanged, and cargo's own exit status is this tool's exit status 
 128 plus the signal number). Exit status 2 with a message on standard error and nothing run: a
 missing or invalid variable, or `ARE_CARGO_REAL` not an executable regular file.
 
+A SIGINT, SIGTERM or SIGHUP that reaches the shim is passed to cargo, and the shim records the run once cargo has
+ended; SIGKILL of the shim cannot be handled and leaves no record (the reader then sees one invocation fewer
+and cannot tell). The log path must be a regular file (a FIFO or device is refused after cargo ran); only its last
+component is checked for a symlink, so the harness must choose a path in a directory it controls.
+
 Does NOT prove: the figure is the whole build's CPU when work escaped cargo's process tree, that
 the platform's accounting is exact, or anything about wall time. If the log cannot be written
 after cargo ran, the failure goes to standard error and cargo's status is still returned.
@@ -38,6 +43,8 @@ import fcntl
 import json
 import os
 import resource
+import signal
+import stat
 import subprocess
 import sys
 
@@ -51,8 +58,11 @@ def fail(message: str) -> int:
 
 
 def append_record(log: str, record: dict) -> None:
-    fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    # O_NONBLOCK: a FIFO at the log path must not hang the build after cargo has finished; it is refused below.
+    fd = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(0, "the log path is not a regular file")
         fcntl.flock(fd, fcntl.LOCK_EX)  # one header, and no interleaved lines from parallel cargo runs
         lines = b""
         if os.fstat(fd).st_size == 0:
@@ -76,7 +86,11 @@ def main(argv: list[str]) -> int:
     depth = int(raw_depth)
     env = dict(os.environ, ARE_CARGO_SHIM_DEPTH=str(depth + 1))
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
-    status = subprocess.call([real, *argv], env=env)
+    child = subprocess.Popen([real, *argv], env=env)
+    # A signal sent to the shim alone goes on to cargo, which stops itself; the shim still records the run.
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda number, _frame: child.send_signal(number))
+    status = child.wait()
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
     record = {"depth": depth, "user_seconds": round(after.ru_utime - before.ru_utime, 6),
               "system_seconds": round(after.ru_stime - before.ru_stime, 6)}
