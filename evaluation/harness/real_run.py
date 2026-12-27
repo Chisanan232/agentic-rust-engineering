@@ -18,6 +18,11 @@ What is approved, in code
   accepted only as the pair api + option_c with `followup_of` (the SHA-256 of the consumed first-cohort authorization), under its own global marker `single-cohort-followup.used`. The consumed
   markers are only read, never changed. An optional digest-bound `price_table` lets the result carry a labelled cost ESTIMATE for an agent ended before a result event.
 
+  STAGE 1 PILOT (`pilot_stage1`, PREPARED, NOT IN EFFECT): the limits of the pilot of ADR 0011 as the owner decided on 2026-12-26 (relayed through the Command Center; no durable owner
+  record is merged): subscription login only, primary 400,000 / 340,000 (fresh input + cache creation + output), inclusive backstop 6,000,000 / 5,100,000, wall cap 2,700 s, arms A, B or
+  C (one cohort per arm, each with its own global marker `stage1-pilot-arm-<arm>.used`; the legacy markers are neither read nor changed). It is NOT in `OWNER_APPROVED_LIMIT_PROFILES`
+  and is never accepted under API billing, so an authorization naming it is refused until a reviewed one-line change adds it after the owner's record exists.
+
   API BILLING (amendment): an optional `billing_mode: "api"` runs the same cohort on API credits instead of the subscription login. It is accepted only as the reviewed pair in
   `OWNER_APPROVED_API_PROFILES` (api + option_b), with a USD 5.00 cap and a derived USD 4.25 stop. The key is read from a private file at spawn only and given to the two agents' environment
   alone; the init event must report the pinned `api_key_source`. The default (no `billing_mode`) is unchanged. See docs/evaluation/harness.md, "API billing mode".
@@ -27,7 +32,7 @@ Checks, in order (any failure refuses; nothing has started, nothing is spent)
      the checklist could only answer `unverifiable` and the single approved run would be wasted.
   1. The authorization file's SHA-256 equals the digest the operator passes on the command line (the content is bound, not just named).
   2. The file is a closed JSON object: no unknown or missing key, exact types, adapter `claude_code` (Codex and anything else refused).
-  3. Token components, cap, stop threshold (cap * 85 / 100), wall cap and arm C equal APPROVED. The model is a full model id (no alias),
+  3. Token components, cap, stop threshold (cap * 85 / 100), wall cap and arm C equal APPROVED (the prepared pilot profile has its own wall cap and arms A, B, C). The model is a full model id (no alias),
      effort is one of the CLI's levels, the CLI path is absolute and named `claude`, and its SHA-256 equals the pinned one BEFORE the binary is
      executed; its `--version` line must be `<major>.<minor>.<patch> (Claude Code)` and its first word equals the pinned version.
   4. The frozen ARE commit equals this repository's HEAD (clean tracked files); scorer-1 and checklist-2 hashes equal the files on disk and
@@ -123,7 +128,17 @@ BACKSTOP_KEYS = ("backstop_components", "backstop_cap", "backstop_stop_threshold
 OPTION_C = "option_c"
 OPTION_C_PRIMARY = {"components": ("cache_creation", "input", "output"), "cap": 100_000, "stop": 85_000}
 OPTION_C_BACKSTOP = {"components": ("cache_creation", "cache_read", "input", "output"), "cap": 2_000_000, "stop": 1_800_000, "max_stop_percent": 90}
-LIMIT_SPECS = {OPTION_B: (OPTION_B_PRIMARY, OPTION_B_BACKSTOP), OPTION_C: (OPTION_C_PRIMARY, OPTION_C_BACKSTOP)}
+# PILOT_STAGE1: PREPARED, NOT IN EFFECT. The Stage 1 pilot of ADR 0011 as the owner decided it on 2026-12-26 (relayed through the Command Center; no durable owner record is
+# merged yet, so the profile is deliberately NOT in OWNER_APPROVED_LIMIT_PROFILES and an authorization naming it is refused). Subscription login only; primary = fresh input +
+# cache creation + output, cache reads only in the inclusive backstop; both stops are exactly 85%; wall cap 45 minutes; arms A, B and C, one cohort per arm.
+PILOT_STAGE1 = "pilot_stage1"
+PILOT_STAGE1_PRIMARY = {"components": ("cache_creation", "input", "output"), "cap": 400_000, "stop": 340_000}
+PILOT_STAGE1_BACKSTOP = {"components": ("cache_creation", "cache_read", "input", "output"), "cap": 6_000_000, "stop": 5_100_000}
+PILOT_MARKER = "stage1-pilot-arm-{arm}.used"
+LIMIT_SPECS = {OPTION_B: (OPTION_B_PRIMARY, OPTION_B_BACKSTOP), OPTION_C: (OPTION_C_PRIMARY, OPTION_C_BACKSTOP),
+               PILOT_STAGE1: (PILOT_STAGE1_PRIMARY, PILOT_STAGE1_BACKSTOP)}
+PROFILE_WALL_CAP_S = {OPTION_B: APPROVED["wall_cap_s"], OPTION_C: APPROVED["wall_cap_s"], PILOT_STAGE1: 2_700}
+PROFILE_ARMS = {PILOT_STAGE1: ("A", "B", "C")}  # every other profile: the one approved arm, APPROVED["arm"]
 TWO_LIMIT_PROFILES = frozenset(LIMIT_SPECS)
 FOLLOWUP_KEY, PRICE_TABLE_KEY = "followup_of", "price_table"
 FOLLOWUP_GLOBAL_MARKER = "single-cohort-followup.used"
@@ -475,8 +490,8 @@ def validate_authorization(doc: object) -> "ada.PinnedSettings":
         for key, spec in (("stop_threshold", primary_spec), ("backstop_stop_threshold", backstop_spec)):
             if type(doc[key]) is not int or doc[key] != spec["stop"]:
                 raise _refuse(f"{key} must be the proposed integer {spec['stop']}")
-        if type(doc["wall_cap_s"]) is not int or doc["wall_cap_s"] != APPROVED["wall_cap_s"]:
-            raise _refuse(f"wall_cap_s must be the approved integer {APPROVED['wall_cap_s']}")
+        if type(doc["wall_cap_s"]) is not int or doc["wall_cap_s"] != PROFILE_WALL_CAP_S[profile]:
+            raise _refuse(f"wall_cap_s must be the {profile} integer {PROFILE_WALL_CAP_S[profile]}")
     else:
         if not (isinstance(comps, list) and all(isinstance(c, str) for c in comps) and tuple(sorted(comps)) == APPROVED["components"]):
             raise _refuse("token_components must be exactly input, cache_creation, cache_read, output")
@@ -504,8 +519,8 @@ def validate_authorization(doc: object) -> "ada.PinnedSettings":
                     ("checklist_sha256", HEX64), ("cli_sha256", HEX64)):
         if not (isinstance(doc[key], str) and rx.match(doc[key])):
             raise _refuse(f"{key} must be lowercase hex of the right length")
-    if doc["arm"] != APPROVED["arm"]:
-        raise _refuse("arm must be the approved arm C")
+    if doc["arm"] not in PROFILE_ARMS.get(profile, (APPROVED["arm"],)):
+        raise _refuse("arm must be " + (" or ".join(PROFILE_ARMS[profile]) if profile in PROFILE_ARMS else "the approved arm C"))
     for key in ("case_id", "task_family"):
         if not (isinstance(doc[key], str) and col.IDENT_RE.match(doc[key])):
             raise _refuse(f"{key} must be an identifier")
@@ -1045,9 +1060,17 @@ def check_marker_dir(marker_dir: str, others: list[str]) -> str:
     return real
 
 
-def marker_names(auth_sha256: str, followup: bool = False) -> tuple[str, str]:
-    """(the authorization's own marker, the global marker). The one follow-up cohort has its own global marker, so it never touches the consumed `single-cohort.used`."""
+def marker_names(auth_sha256: str, followup: bool = False, pilot_arm: str | None = None) -> tuple[str, str]:
+    """(the authorization's own marker, the global marker). The one follow-up cohort has its own global marker, so it never touches the consumed `single-cohort.used`.
+    A Stage 1 pilot cohort has one global marker per arm, so at most one cohort runs per arm and neither legacy marker is read or changed."""
+    if pilot_arm is not None:
+        return f"authorization-{auth_sha256}.used", PILOT_MARKER.format(arm=pilot_arm)
     return f"authorization-{auth_sha256}.used", FOLLOWUP_GLOBAL_MARKER if followup else GLOBAL_MARKER
+
+
+def pilot_arm_of(doc: dict) -> str | None:
+    """The arm whose per-arm marker a cohort consumes: set only for the pilot profile."""
+    return doc["arm"] if doc.get(LIMITS_PROFILE_KEY) == PILOT_STAGE1 else None
 
 
 def require_first_cohort_consumed(marker_dir: str, followup_of: str) -> None:
@@ -1071,7 +1094,7 @@ def _create_exclusive(path: str, payload: dict) -> None:
         os.close(fd)
 
 
-def consume_markers(marker_dir: str, auth_sha256: str, when: str, followup_of: str | None = None) -> None:
+def consume_markers(marker_dir: str, auth_sha256: str, when: str, followup_of: str | None = None, pilot_arm: str | None = None) -> None:
     """Create the authorization's marker and then the global one, each with O_EXCL, and make them durable before returning.
 
     Of any number of concurrent launches exactly one creates the global marker; a launch that loses removes only the authorization marker
@@ -1081,24 +1104,47 @@ def consume_markers(marker_dir: str, auth_sha256: str, when: str, followup_of: s
         if followup_of == auth_sha256:
             raise MarkerExists("NOT_RUN: a follow-up cannot name itself")
         require_first_cohort_consumed(marker_dir, followup_of)
-    keyed, global_name = (os.path.join(marker_dir, n) for n in marker_names(auth_sha256, followup_of is not None))
+    keyed, global_name = (os.path.join(marker_dir, n) for n in marker_names(auth_sha256, followup_of is not None, pilot_arm))
     payload = {"authorization_sha256": auth_sha256, "created_at": when, "pid": os.getpid(),
                "note": "one-shot marker of the single approved real cohort; removing it is an owner decision"}
     if followup_of is not None:
         payload["followup_of"] = followup_of
         payload["note"] = "one-shot marker of the one authorized follow-up cohort; removing it is an owner decision"
-    try:
-        _create_exclusive(keyed, payload)
-    except FileExistsError:
-        raise MarkerExists("NOT_RUN: this authorization has already been consumed (its marker exists)") from None
-    try:
-        _create_exclusive(global_name, payload)
-    except FileExistsError:
-        os.unlink(keyed)  # created by this launch a moment ago, nothing else refers to it
-        raise MarkerExists("NOT_RUN: a real cohort has already been started on this host (the %s marker exists)" % ("follow-up" if followup_of is not None else "single-cohort")) from None
-    except BaseException:
-        os.unlink(keyed)
-        raise
+    if pilot_arm is not None:
+        payload["pilot_arm"] = pilot_arm
+        payload["note"] = "one-shot marker of the Stage 1 pilot cohort of this arm; removing it is an owner decision"
+    if pilot_arm is not None:
+        # The per-arm marker comes first: a crash between the two files then leaves at most an orphan ARM marker (the arm stays spent until the owner removes it),
+        # never an arm that can run twice.
+        try:
+            _create_exclusive(global_name, payload)
+        except FileExistsError:
+            raise MarkerExists(f"NOT_RUN: a Stage 1 pilot cohort of arm {pilot_arm} has already been started on this host (its marker exists)") from None
+        try:
+            _create_exclusive(keyed, payload)
+        except FileExistsError:
+            os.unlink(global_name)  # created by this launch a moment ago, nothing else refers to it
+            raise MarkerExists("NOT_RUN: this authorization has already been consumed (its marker exists)") from None
+        except BaseException:
+            os.unlink(global_name)
+            try:
+                os.unlink(keyed)  # a partial keyed file this launch may have created before the failure
+            except FileNotFoundError:
+                pass
+            raise
+    else:
+        try:
+            _create_exclusive(keyed, payload)
+        except FileExistsError:
+            raise MarkerExists("NOT_RUN: this authorization has already been consumed (its marker exists)") from None
+        try:
+            _create_exclusive(global_name, payload)
+        except FileExistsError:
+            os.unlink(keyed)  # created by this launch a moment ago, nothing else refers to it
+            raise MarkerExists("NOT_RUN: a real cohort has already been started on this host (the %s marker exists)" % ("follow-up" if followup_of is not None else "single-cohort")) from None
+        except BaseException:
+            os.unlink(keyed)
+            raise
     dir_fd = os.open(marker_dir, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(dir_fd)
@@ -1106,14 +1152,14 @@ def consume_markers(marker_dir: str, auth_sha256: str, when: str, followup_of: s
         os.close(dir_fd)
 
 
-def preflight_markers(marker_dir: str, auth_sha256: str, followup_of: str | None = None) -> None:
+def preflight_markers(marker_dir: str, auth_sha256: str, followup_of: str | None = None, pilot_arm: str | None = None) -> None:
     """An early, advisory look so that an obvious refusal costs nothing; the exclusive creation later is what decides."""
     if followup_of is not None:
         if followup_of == auth_sha256:
             raise MarkerExists("NOT_RUN: a follow-up cannot name itself")
         require_first_cohort_consumed(marker_dir, followup_of)
-    if any(os.path.lexists(os.path.join(marker_dir, n)) for n in marker_names(auth_sha256, followup_of is not None)):
-        raise MarkerExists("NOT_RUN: a one-shot marker already exists for this authorization or for the single cohort")
+    if any(os.path.lexists(os.path.join(marker_dir, n)) for n in marker_names(auth_sha256, followup_of is not None, pilot_arm)):
+        raise MarkerExists("NOT_RUN: a one-shot marker already exists for this authorization or for the " + (f"Stage 1 pilot cohort of arm {pilot_arm}" if pilot_arm is not None else "single cohort"))
 
 
 # -- adapters ----------------------------------------------------------------------------------------------------
@@ -1429,7 +1475,7 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
     check_private(canary_file, "the canary file")
     marker_real = check_marker_dir(marker_directory(), [config["run_root"], out_dir, config["workspace_dir"], config["eval_home"], config["bundle_dir"], *watch])
     followup_of = doc.get(FOLLOWUP_KEY)
-    preflight_markers(marker_real, auth.sha256, followup_of)
+    preflight_markers(marker_real, auth.sha256, followup_of, pilot_arm_of(doc))
     host = verify_host(auth, probes)
     line = verify_pins(auth, probes, config["eval_home"])
     verify_trees(auth, config)
@@ -1529,7 +1575,7 @@ def prepare(authorization_path: str, authorization_sha256: str, config: dict, ca
         bad = violations(cohort)
         if bad:
             raise GateError("NOT_RUN: instruction or settings files differ from the owner's pinned list: " + render_details(ctx["config_violation_details"]))
-        consume_markers(marker_real, auth.sha256, col.utc_text(now()), followup_of)  # durable before the first agent exists
+        consume_markers(marker_real, auth.sha256, col.utc_text(now()), followup_of, pilot_arm_of(doc))  # durable before the first agent exists
         ctx["consumed"] = True
         ctx["start_dt"] = cohort.cfg.utc_now()
 

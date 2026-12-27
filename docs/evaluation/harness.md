@@ -183,6 +183,21 @@ Unobserved and therefore unverified (the first item is now observed with a dummy
 Weekly usage (subscription login only): `--usage-before` is required at launch; the after value is added with `record-usage --result <file> --after <percent>` (there is no `--before` option: the before value is set at launch).
 Both are typed by the operator and write-once under a lock (a recorded value is never replaced), with a limitations note (rounding by the provider, account-wide scope, no per-agent attribution). The harness never captures them.
 
+### Stage 1 pilot profile (`pilot_stage1`): prepared, not in effect
+
+The limits the owner decided for the Stage 1 pilot of [ADR 0011](../adr/0011-forward-only-successor-to-adr-0009.md) on 2026-12-26 (relayed through the Command Center; no durable owner record is merged, so every row of the [successor record](successor-preregistration-record.md) stays `OPEN`). The code exists in `real_run.py` and is refused: `pilot_stage1` is not in `OWNER_APPROVED_LIMIT_PROFILES`, and an authorization naming it is refused before any marker, so merging changes nothing. Turning it on is one reviewed line (adding it to that set) made together with the owner's record, after a further review of what arms A and B pin (below). No login and no credential is involved; this section authorizes no run and no spend.
+
+| Item | Value |
+|---|---|
+| Billing | subscription login only (the profile is refused under `api` and with `followup_of` or `price_table`) |
+| Primary limit | fresh input + cache creation + output; cap 400,000, stop 340,000 (exactly 85%) |
+| Inclusive backstop | all four components, cache reads included; cap 6,000,000, stop 5,100,000 (exactly 85%, so the launcher's default allowance of 85 applies) |
+| Wall clock | 2,700 s (45 minutes) |
+| Arms | A, B or C; every other profile keeps arm C only |
+| Cohorts | one per arm, at most three: marker `stage1-pilot-arm-<arm>.used` plus the authorization's own marker; the consumed `single-cohort.used` and the follow-up marker are not read or changed |
+
+What the code does not do: it does not pin the arm B skill's commit (only the file hashes in `expected_config_files` bind it), it does not check that arm A has no skill beyond the pinned list, and a failure before any usage still spends that arm's one marker (only the owner removes a marker). Tests: `scripts/tests/test_harness_pilot_stage1.py` (25 tests).
+
 ### Follow-up cohort limits (`option_c`) and cost labels (one reviewed, authorized cohort)
 
 The first Arm C cohort was stopped by its inclusive backstop after 37.6 s, because cache reads were 90.8% of that count, and its agents were ended before any result event, so its cost was not measured (see [arm-c-cohort-result.md](arm-c-cohort-result.md), which is unchanged). The owner authorized exactly one more Arm C cohort on API billing. Nothing else about the harness is redesigned.

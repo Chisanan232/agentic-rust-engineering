@@ -34,14 +34,14 @@ the stub end-to-end run at the frozen commit. The pilot itself starts only after
 approves, separately and in writing, the amount, Stage 1 and the credential (under a subscription there is no USD amount, so naming a token budget in its place is a deviation from the wording of ADR 0011 section 7 that the owner must accept),
 as ADR 0011 section 7 requires. This packet does not request a launch.
 
-## Code prerequisite (not done)
+## Code prerequisite (prepared, not in effect)
 
 Approval alone does not make the pilot runnable. `real_run.py` fixes the real-run path to the
 `claude_code` adapter, arm C, the four-component count with cap 50,000 and stop 42,500, a 3,600 s
 wall cap and the subscription login; `option_b` is refused under a subscription (`harness.md`,
 "What the code fixes"). Decisions 2, 3, 4 (`real_run.py` refuses any API spend cap other than its fixed USD 5.00) and 6 therefore need a reviewed code change that sets the
 approved numbers and admits arms A and B, plus the matching update of the token-definition row.
-That change is Stage 0 work the agent can do offline once the numbers are approved; it is `NOT_RUN`.
+That change is now prepared as the `pilot_stage1` profile (see `harness.md`, "Stage 1 pilot profile"), refused until a reviewed one-line change approves it; decision 4's USD cap is not part of it (no API billing). The successor-record rows stay `OPEN`.
 
 ## Reply format
 
