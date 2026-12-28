@@ -1,7 +1,8 @@
 # Fresh user journey verification
 
-Status: executed once, locally, on 2026-12-11. This records what was run; it is not a
-claim that a user on another machine or host will see the same.
+Status: executed locally on 2026-12-11 and again on 2026-12-28 (see "Re-run" below). This
+records what was run; it is not a claim that a user on another machine or host will see the
+same.
 
 ## Scope
 
@@ -56,3 +57,24 @@ Steps 1 to 12: exit 0, outputs as documented. The remaining examples
 (library, binary, embedded, WASM, no-change, troubleshooting tables) were produced by
 running their commands in the working copy before this clone was made; they were not
 re-run in the clone.
+
+## Re-run, 2026-12-28
+
+Why: PR 150 changed the quickstart utilities block (`--manifest-dir`, `cargo metadata
+--locked`, then `impact_scope.py`), after the run above.
+
+Same environment (macOS arm64, Python 3.14.7, cargo 1.99.1), a fresh local clone of the
+repository checked out at `636fd98` (the merge of PR 150), a throwaway directory. Still a
+local clone, one machine, no host discovery; the NOT run list above is unchanged.
+
+| # | Command | Exit | Observed |
+|---|---|---|---|
+| 1 | `python3 -B -I scripts/check_hygiene.py` | 0 | `hygiene: PASS (2391 entries)` |
+| 2 | `discover_context.py --no-run` | 0 | JSON, `mode` `files_only` |
+| 3 | `cargo metadata --offline --locked --format-version 1 --manifest-path <clone>/docs/examples/fixtures/ffi-cdylib/Cargo.toml > m.json` | 0 | file written; the fixture has a `Cargo.lock` |
+| 4 | `discover_context.py --no-run --manifest-dir <clone>/docs/examples/fixtures/ffi-cdylib` | 0 | `package.ffi-demo.*` facts, `observed` |
+| 5 | `impact_scope.py --metadata m.json --changed src/lib.rs` | 0 | `candidate_scope`, `complete` true |
+| 6 | `git status --short \| wc -l` (in the clone) | 0 | `0`: no step wrote into the clone |
+
+Steps 1 to 6: exit 0. Step 3 needs the `Cargo.lock` the fixture ships, as the quickstart
+now says.
