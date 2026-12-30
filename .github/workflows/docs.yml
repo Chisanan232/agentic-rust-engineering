@@ -1,0 +1,69 @@
+name: docs
+
+# Builds the user documentation site on every change and fails on a dead link or a
+# page that matches a private-content pattern. Deploying to GitHub Pages is off until
+# the owner sets the repository variable DOCS_DEPLOY to "true" on a repository where
+# Pages is available; see docs/site/README.md.
+
+on:
+  pull_request:
+    paths: ['docs/site/**', 'docs/**', 'skills/**', '.github/workflows/docs.yml']
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DOCS_BASE: ${{ vars.DOCS_BASE || '/' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      # Pinned by commit SHA (v7.2.0); update deliberately, not by tag.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs/site/package-lock.json
+      - name: Install the site toolchain
+        working-directory: docs/site
+        run: npm ci --no-audit --no-fund
+      - name: Stage pages, then build (a dead link fails the build)
+        working-directory: docs/site
+        run: npm run build
+      - name: Test the staging script
+        run: python3 -I -m unittest discover -s scripts/tests -p 'test_site_stage.py'
+      - name: Upload the site
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DOCS_DEPLOY == 'true'
+        # Pinned by commit SHA (v5.0.1).
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
+        with:
+          path: docs/site/.vitepress/dist
+
+  deploy:
+    name: deploy
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.DOCS_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      # Pinned by commit SHA (v5.0.1).
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346

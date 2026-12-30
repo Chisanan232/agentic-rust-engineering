@@ -1,0 +1,14 @@
+{
+  "name": "are-docs-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "stage": "python3 -B -I build_docs.py",
+    "dev": "npm run stage && vitepress dev",
+    "build": "npm run stage && vitepress build",
+    "preview": "vitepress preview"
+  },
+  "devDependencies": {
+    "vitepress": "^1.6.3"
+  }
+}
