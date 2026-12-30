@@ -34,7 +34,7 @@ for p in sorted((ROOT / "skills/rust-engineering/references/patterns").glob("*.m
     PAGES[f"skills/rust-engineering/references/patterns/{p.name}"] = f"skill/patterns/{p.name}"
 TOOLS = sorted((ROOT / "skills/rust-engineering/scripts").glob("*.py"))
 
-PRIVATE = re.compile(r"/Users/|/Volumes/|/private/|/home/[a-z]|C:\\Users|BEGIN [A-Z ]*PRIVATE KEY|[A-Za-z0-9._-]+@[A-Za-z0-9-]+\.[a-z]{2,}")
+PRIVATE = re.compile(r"/Users/|/Volumes/|/private/|/home/[a-z]|C:\\Users|BEGIN [A-Z ]*PRIVATE KEY|[A-Za-z0-9._-]+@[A-Za-z0-9-]+\.[a-z]{2,}|\b(?:HORO|AAASM|CONCLAW|GMAI|HVDL|FORNX)-\d+\b")
 LINK = re.compile(r"(?<!\!)\[([^\]]+)\]\(([^)\s]+)\)")
 FENCE = re.compile(r"^(```|~~~|    )")
 

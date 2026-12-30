@@ -45,7 +45,7 @@ class Allowlist(unittest.TestCase):
 
 class PrivatePattern(unittest.TestCase):
     def test_pattern_flags_home_paths_keys_and_addresses(self):
-        for bad in ("/Us" + "ers/someone/x", "/Vol" + "umes/disk", "a@b.example", "-----BEGIN " + "PRIVATE KEY-----"):
+        for bad in ("/Us" + "ers/someone/x", "/Vol" + "umes/disk", "a@b.example", "HOR" + "O-1234", "-----BEGIN " + "PRIVATE KEY-----"):
             self.assertIsNotNone(bd.PRIVATE.search(bad), bad)
         self.assertIsNone(bd.PRIVATE.search("agentic-rust-engineering@agentic-rust-engineering"))
 
