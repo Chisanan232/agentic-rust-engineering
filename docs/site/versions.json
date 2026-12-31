@@ -1,0 +1,8 @@
+{
+  "next": {
+    "label": "Next (0.1.0, pre-release)",
+    "label_zh": "Next（0.1.0，尚未發行）",
+    "support": "main branch only; no release is published"
+  },
+  "released": []
+}

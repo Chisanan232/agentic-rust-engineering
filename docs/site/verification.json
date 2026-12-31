@@ -2,6 +2,10 @@
   "getting-started/quickstart.md": {
     "evidence": "docs/fresh-journey-verification.md",
     "date": "2026-12-28",
-    "revision": "636fd98"
+    "revision": "636fd98",
+    "scope": {
+      "en": "scope: the utility commands only; installing the plugin into Claude Code or Codex was not run",
+      "zh": "範圍：僅限工具指令；未執行將外掛安裝到 Claude Code 或 Codex"
+    }
   }
 }

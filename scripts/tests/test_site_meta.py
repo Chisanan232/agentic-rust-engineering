@@ -83,6 +83,11 @@ class LastVerified(FakeRepo):
         self.assertIn("/blob/main/evidence.md", line)
         self.assertIn("changed 1 time(s) since", line)
 
+    def test_a_scope_is_shown_in_the_pages_language(self):
+        scope = {"en": "scope: utility commands only", "zh": "範圍：僅限工具指令"}
+        self.assertIn("scope: utility commands only", bd.meta_line("new.md", "a.md", overrides={}, table={"a.md": self.entry(scope=scope)}))
+        self.assertIn("範圍：僅限工具指令", bd.meta_line("new.md", "zh-TW/a.md", overrides={}, table={"zh-TW/a.md": self.entry(scope=scope)}))
+
     def test_an_entry_whose_evidence_file_is_missing_fails_the_build(self):
         with self.assertRaises(SystemExit):
             bd.meta_line("new.md", "a.md", overrides={}, table={"a.md": self.entry(evidence="missing.md")})
