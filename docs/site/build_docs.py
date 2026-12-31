@@ -240,6 +240,85 @@ def pattern_page(meta: dict, body: str) -> str:
     return f"# {meta.get('id', 'Pattern')}\n\n*Decision pattern. {facts}.*\n\n" + body
 
 
+def first_paragraph(text: str, limit: int = 180) -> str:
+    """First prose paragraph of Markdown (no headings, quotes or fences), cut at a word boundary."""
+    for block in re.split(r"\n\s*\n", re.sub(r"```.*?```", "", text, flags=re.S)):
+        lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
+        if lines and not lines[0].startswith(("#", ">", "|", "-", "*", "---", "<")):
+            para = " ".join(lines)
+            return para if len(para) <= limit else para[:limit].rsplit(" ", 1)[0] + "…"
+    return ""
+
+
+def catalog_entries() -> list[dict]:
+    """One entry per tool, decision pattern and reference, read from the shipped files themselves."""
+    entries = []
+    for tool in TOOLS:
+        doc = ast.get_docstring(ast.parse(tool.read_text())) or ""
+        entries.append({"kind": "tool", "name": tool.stem, "summary": doc.partition("\n")[0].strip(),
+                        "tags": "", "link": f"/tools/{tool.stem}"})
+    for src, dest in PAGES.items():
+        if "/patterns/" in src:
+            meta, body = strip_frontmatter((ROOT / src).read_text())
+            principle = body.split("## Principle", 1)[-1].strip().splitlines()[0] if "## Principle" in body else ""
+            entries.append({"kind": "pattern", "name": Path(src).stem, "summary": principle.strip(),
+                            "tags": " · ".join(str(meta[k]) for k in ("constraint", "applies-to") if k in meta),
+                            "link": "/" + dest.removesuffix(".md")})
+        elif "/references/" in src:
+            body = (ROOT / src).read_text()
+            title = re.search(r"^# (.+)$", body, re.M)
+            entries.append({"kind": "reference", "name": title.group(1).strip() if title else Path(src).stem,
+                            "summary": first_paragraph(body), "tags": "", "link": "/" + dest.removesuffix(".md")})
+    return sorted(entries, key=lambda e: (e["kind"], e["name"]))
+
+
+CATALOG_PAGE = """<script setup>
+import { ref, computed } from 'vue'
+import { withBase } from 'vitepress'
+import entries from './catalog.json'
+
+const query = ref('')
+const kind = ref('all')
+const shown = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  return entries.filter((e) => (kind.value === 'all' || e.kind === kind.value)
+    && (!q || `${e.name} ${e.summary} ${e.tags}`.toLowerCase().includes(q)))
+})
+</script>
+
+# Catalog
+
+Every tool, decision pattern and reference in the skill, read from the shipped files. Type to filter by name,
+summary or tag; without JavaScript the full list below is shown.
+
+<div class="catalog-controls">
+  <label>Filter <input v-model="query" type="search" placeholder="e.g. benchmark, invariant, cargo" /></label>
+  <label>Kind
+    <select v-model="kind">
+      <option value="all">All</option>
+      <option value="tool">Tools</option>
+      <option value="pattern">Decision patterns</option>
+      <option value="reference">References</option>
+    </select>
+  </label>
+</div>
+
+<p aria-live="polite"><strong>{{ shown.length }}</strong> of {{ entries.length }} entries</p>
+
+<table>
+  <thead><tr><th>Kind</th><th>Name</th><th>What it is</th><th>Tags</th></tr></thead>
+  <tbody>
+    <tr v-for="e in shown" :key="e.kind + e.name">
+      <td>{{ e.kind }}</td>
+      <td><a :href="withBase(e.link)">{{ e.name }}</a></td>
+      <td>{{ e.summary }}</td>
+      <td>{{ e.tags }}</td>
+    </tr>
+  </tbody>
+</table>
+"""
+
+
 def tool_page(path: Path) -> str:
     doc = ast.get_docstring(ast.parse(path.read_text())) or "No documentation string."
     first, _, rest = doc.partition("\n")
@@ -280,6 +359,9 @@ def stage() -> list[str]:
         write(dest, rewrite_links(body, src, dest), src)
     for tool in TOOLS:
         write(f"tools/{tool.stem}.md", tool_page(tool), tool.relative_to(REPO).as_posix())
+    catalog = catalog_entries()
+    write("catalog.json", json.dumps(catalog, ensure_ascii=False, indent=1))
+    write("catalog.md", CATALOG_PAGE)
     write("getting-started/compatibility.md", compatibility_page(json.loads(COMPATIBILITY.read_text())),
           COMPATIBILITY.relative_to(REPO).as_posix())
     for p in sorted((SITE / "content").rglob("*")):
@@ -287,7 +369,7 @@ def stage() -> list[str]:
             write(p.relative_to(SITE / "content").as_posix(), p.read_text(), p.relative_to(REPO).as_posix())
     # The language switcher links every page to the same path under /zh-TW/. Without a
     # translation that link is a 404, so each untranslated page gets a pointer to English.
-    for rel in [w for w in written if not w.startswith("zh-TW/")]:
+    for rel in [w for w in written if w.endswith(".md") and not w.startswith("zh-TW/")]:
         if f"zh-TW/{rel}" not in written:
             url = "/" + rel.removesuffix(".md").removesuffix("index")
             write(f"zh-TW/{rel}", f"# 尚未翻譯\n\n這一頁目前只有英文版。 [Read the English page]({url})\n")

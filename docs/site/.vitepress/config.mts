@@ -109,6 +109,7 @@ export default defineConfig({
       themeConfig: {
         nav: [
           { text: 'Quickstart', link: '/getting-started/quickstart' },
+          { text: 'Catalog', link: '/catalog' },
           { text: 'Tools', link: '/tools/' },
           { text: 'Limits', link: '/benchmarks-and-limits' },
           versionNav(false),
