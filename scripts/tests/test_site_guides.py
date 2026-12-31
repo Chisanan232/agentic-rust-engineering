@@ -33,8 +33,22 @@ class HowItWorks(unittest.TestCase):
         self.assertIn('role="img"', SVG)
         self.assertIn("<title", SVG)
         self.assertIn("<desc", SVG)
-        self.assertNotIn("fill=\"#", SVG)
-        self.assertNotIn("stroke=\"#", SVG)
+        for attr in re.findall(r'\b(?:fill|stroke)="([^"]*)"', SVG):
+            self.assertIn(attr, {"none", "currentColor"}, f"hard-coded colour {attr}")
+        for style in re.findall(r'style="([^"]*)"', SVG):
+            self.assertNotRegex(style, r"color|fill|stroke", "colour set through style")
+
+    def test_the_diagram_shows_exactly_the_six_states_of_the_completion_gate(self):
+        line = re.search(r"States: ([^<]+)<", SVG).group(1)
+        shown = {s.strip() for s in line.split(",")}
+        self.assertEqual(shown, {"PASS", "FAIL", "EMPTY_SELECTION", "NOT_VERIFIED", "NOT_RUN", "ERROR"})
+        gate = SKILL.split("## Completion gate", 1)[1].split("\n- ", 1)[0]
+        for state in shown:
+            self.assertIn(state, gate)
+
+    def test_the_stop_path_starts_from_every_step_because_the_rule_is_general(self):
+        self.assertEqual(SVG.count('stroke-dasharray="5 4" marker-end'), 5)
+        self.assertIn("reading aid", HOW)
 
     def test_the_text_list_has_the_same_steps_as_the_diagram(self):
         for step in ("Discover", "Constraints", "Smallest change", "Verify", "Report"):
