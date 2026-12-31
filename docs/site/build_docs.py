@@ -126,6 +126,12 @@ def stage() -> list[str]:
     for p in sorted((SITE / "content").rglob("*")):
         if p.is_file():
             write(p.relative_to(SITE / "content").as_posix(), p.read_text())
+    # The language switcher links every page to the same path under /zh-TW/. Without a
+    # translation that link is a 404, so each untranslated page gets a pointer to English.
+    for rel in [w for w in written if not w.startswith("zh-TW/")]:
+        if f"zh-TW/{rel}" not in written:
+            url = "/" + rel.removesuffix(".md").removesuffix("index")
+            write(f"zh-TW/{rel}", f"# 尚未翻譯\n\n這一頁目前只有英文版。 [Read the English page]({url})\n")
     return written
 
 
