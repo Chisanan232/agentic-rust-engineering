@@ -39,11 +39,13 @@ const sidebarEn = [
     { text: 'Quickstart', link: '/getting-started/quickstart' },
     { text: 'Choose your install', link: '/getting-started/choose-your-install' },
     { text: 'Tutorial: three checks in five minutes', link: '/guides/tutorial' },
+    { text: 'Use cases by project type', link: '/guides/use-cases' },
     { text: 'Compatibility matrix', link: '/getting-started/compatibility' },
     { text: 'Codex install check', link: '/getting-started/codex-install-check' },
     { text: 'Adopting in an organization', link: '/guides/adopting' } ] },
   { text: 'The skill', items: [
     { text: 'Overview', link: '/skill/overview' },
+    { text: 'How it works', link: '/skill/how-it-works' },
     { text: 'References', collapsed: true, items: items('/skill/references', refs) },
     { text: 'Decision patterns (30)', collapsed: true, items: [
       ...items('/skill/patterns', patterns),
