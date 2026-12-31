@@ -97,6 +97,56 @@ class LastVerified(FakeRepo):
             bd.meta_line("new.md", "a.md", overrides={}, table={"a.md": self.entry(date="yesterday")})
 
 
+class ReadingTime(unittest.TestCase):
+    def test_short_text_is_one_minute_and_long_text_scales(self):
+        self.assertEqual(bd.reading_minutes(""), 1)
+        self.assertEqual(bd.reading_minutes("word " * 400), 2)
+        self.assertEqual(bd.reading_minutes("word " * 1000), 5)
+
+    def test_cjk_characters_count_at_four_hundred_a_minute(self):
+        self.assertEqual(bd.reading_minutes("字" * 800), 2)
+
+    def test_fenced_code_is_not_read(self):
+        self.assertEqual(bd.reading_minutes("```\n" + "word " * 2000 + "\n```\nshort"), 1)
+
+    def test_the_line_shows_it_in_the_pages_language(self):
+        self.assertIn("2 min read", bd.meta_line("new.md", "a.md", overrides={}, table={}, body="word " * 400))
+        self.assertIn("約 2 分鐘閱讀", bd.meta_line("new.md", "zh-TW/a.md", overrides={}, table={}, body="字" * 800))
+
+
+class TranslationFreshness(FakeRepo):
+    def test_note_says_stale_when_the_english_page_is_newer(self):
+        note = bd.translation_note("zh-TW/a.md", (100, "old day"), (200, "new day"))
+        self.assertIn("new day", note)
+        self.assertIn("可能已過時", note)
+
+    def test_note_says_current_when_the_english_page_is_not_newer(self):
+        self.assertIn("沒有變更", bd.translation_note("zh-TW/a.md", (200, "d"), (200, "d")))
+
+    def test_no_claim_when_a_date_is_unknown_or_the_page_is_english(self):
+        self.assertIsNone(bd.translation_note("zh-TW/a.md", None, (1, "d")))
+        self.assertIsNone(bd.translation_note("zh-TW/a.md", (1, "d"), None))
+        self.assertIsNone(bd.translation_note("a.md", (1, "d"), (2, "d")))
+
+    def test_stamp_comes_from_the_last_commit_and_is_none_in_a_shallow_clone(self):
+        stamp = bd.updated_stamp("new.md", "a.md", {})
+        self.assertTrue(stamp[1].startswith("2026-03-04"))
+        clone = Path(self.tmp.name) / "shallow"
+        subprocess.run(["git", "clone", "-q", "--depth", "1", f"file://{self.root}", str(clone)], check=True, capture_output=True)
+        bd.ROOT = clone
+        self.assertIsNone(bd.updated_stamp("new.md", "a.md", {}))
+
+    def test_an_override_date_is_used_as_the_stamp(self):
+        stamp = bd.updated_stamp("new.md", "a.md", {"a.md": {"created": "2020-01-01", "updated": "2020-02-02"}})
+        self.assertEqual(stamp[1], "2020-02-02")
+
+    def test_meta_line_adds_the_note_for_a_translation_whose_english_source_is_newer(self):
+        (self.root / "zh.md").write_text("字\n")
+        run(self.root, "add", "."); run(self.root, "commit", "-qm", "zh", date="2026-01-05")
+        line = bd.meta_line("zh.md", "zh-TW/new.md", overrides={}, table={}, english_src="new.md")
+        self.assertIn("英文版於 2026-03-04", line)
+
+
 class ShippedRecords(unittest.TestCase):
     def test_every_shipped_entry_points_at_a_real_evidence_file_and_a_published_page(self):
         table = json.loads((REPO / "docs/site/verification.json").read_text())

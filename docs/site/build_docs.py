@@ -7,6 +7,7 @@ stage anything that looks like a private path. Nothing outside the allowlist is
 published: adding a page to the site means adding it here, in a reviewed change.
 """
 import ast
+import datetime
 import json
 import re
 import shutil
@@ -16,6 +17,7 @@ from pathlib import Path
 
 SITE = Path(__file__).resolve().parent
 ROOT = SITE.parent.parent
+REPO = ROOT  # tests point ROOT at a throwaway tree; the tool and content paths stay under the real repository
 OUT = SITE / ".staged"
 
 # source (relative to the repository root) -> destination (relative to the site root)
@@ -45,9 +47,13 @@ DATE_OVERRIDES = SITE / "page-dates.json"
 LABELS = {
     "en": dict(created="Created", updated="Updated", edit="Edit this page", history="History", report="Report an issue",
                verified="Last verified {date} at revision {rev}", record="record",
-               since="; this page has changed {n} time(s) since"),
+               since="; this page has changed {n} time(s) since", minutes="{n} min read",
+               stale="The English page changed on {en}, after this translation was last updated ({zh}). It may be out of date; the English page is authoritative.",
+               current="The English page has not changed since this translation was last updated ({zh})."),
     "zh": dict(created="建立", updated="更新", edit="編輯此頁", history="修改紀錄", report="回報問題",
-               verified="最後驗證 {date}（版本 {rev}）", record="紀錄", since="；此頁之後已變更 {n} 次"),
+               verified="最後驗證 {date}（版本 {rev}）", record="紀錄", since="；此頁之後已變更 {n} 次", minutes="約 {n} 分鐘閱讀",
+               stale="英文版於 {en} 更新，晚於本頁翻譯的最後更新（{zh}），內容可能已過時，以英文版為準。",
+               current="自本頁翻譯最後更新（{zh}）後，英文版沒有變更。"),
 }
 
 
@@ -86,14 +92,57 @@ def verified_entry(dest: str, table: dict) -> dict | None:
     return entry
 
 
-def meta_line(src: str, dest: str, overrides: dict | None = None, table: dict | None = None) -> str:
+CJK = re.compile(r"[\u4e00-\u9fff]")
+WORDS = re.compile(r"[A-Za-z0-9_`'-]+")
+
+
+def reading_minutes(text: str) -> int:
+    """Whole minutes at 200 words or 400 CJK characters a minute, never less than one; fenced code is skipped."""
+    prose = re.sub(r"```.*?```", "", text, flags=re.S)
+    return max(1, round(len(WORDS.findall(prose)) / 200 + len(CJK.findall(prose)) / 400))
+
+
+def translation_note(dest: str, zh: tuple[int, str] | None, english: tuple[int, str] | None) -> str | None:
+    """Whether the English page changed after this translation, compared by commit time; None when unknown."""
+    if not (dest.startswith("zh-TW/") and zh and english):
+        return None
+    lang = LABELS["zh"]
+    if english[0] > zh[0]:
+        return lang["stale"].format(en=english[1], zh=zh[1])
+    return lang["current"].format(zh=zh[1])
+
+
+def updated_stamp(src: str, dest: str, overrides: dict) -> tuple[int, str] | None:
+    """(commit time, day) of the last change; an override date counts as midnight UTC of that day."""
+    given = overrides.get(dest)
+    if given:
+        day = given["updated"]
+        return int(datetime.datetime.fromisoformat(day).replace(tzinfo=datetime.timezone.utc).timestamp()), day
+    if not history_is_complete():
+        return None
+    stamp = (git("log", "-1", "--format=%ct", "--", src) or "").strip()
+    if not stamp.isdigit():
+        return None
+    moment = datetime.datetime.fromtimestamp(int(stamp), datetime.timezone.utc)
+    return int(stamp), moment.strftime("%Y-%m-%d %H:%M UTC")
+
+
+def dates_for(src: str, dest: str, overrides: dict) -> tuple[str, str] | None:
+    given = overrides.get(dest)
+    return (given["created"], given["updated"]) if given else page_dates(src)
+
+
+def meta_line(src: str, dest: str, overrides: dict | None = None, table: dict | None = None,
+              body: str = "", english_src: str | None = None) -> str:
     """The trust line under a page: dates from git history, links, and a real verification record if any."""
     lang = LABELS["zh" if dest.startswith("zh-TW/") else "en"]
     parts: list[str] = []
-    dates = (overrides if overrides is not None else load_json(DATE_OVERRIDES)).get(dest)
-    dates = (dates["created"], dates["updated"]) if dates else page_dates(src)
+    overrides = overrides if overrides is not None else load_json(DATE_OVERRIDES)
+    dates = dates_for(src, dest, overrides)
     if dates:
         parts += [f"{lang['created']} {dates[0]}", f"{lang['updated']} {dates[1]}"]
+    if body:
+        parts.append(lang["minutes"].format(n=reading_minutes(body)))
     parts += [
         f"[{lang['edit']}]({REPO_URL}/edit/main/{src})",
         f"[{lang['history']}]({REPO_URL}/commits/main/{src})",
@@ -111,7 +160,11 @@ def meta_line(src: str, dest: str, overrides: dict | None = None, table: dict | 
             if n.isdigit() and int(n):
                 text += lang["since"].format(n=n)
         parts.append(text)
-    return "\n\n---\n\n" + " · ".join(parts) + "\n"
+    note = None
+    if english_src:
+        note = translation_note(dest, updated_stamp(src, dest, overrides),
+                                updated_stamp(english_src, dest.removeprefix("zh-TW/"), overrides))
+    return "\n\n---\n\n" + " · ".join(parts) + "\n" + (f"\n> {note}\n" if note else "")
 
 
 LINK = re.compile(r"(?<!\!)\[([^\]]+)\]\(([^)\s]+)\)")
@@ -185,9 +238,15 @@ def stage() -> list[str]:
         shutil.rmtree(OUT)
     written: list[str] = []
 
+    sources: dict[str, str] = {dest: src for src, dest in PAGES.items()}
+    sources.update({f"tools/{tool.stem}.md": tool.relative_to(REPO).as_posix() for tool in TOOLS})
+    sources.update({p.relative_to(SITE / "content").as_posix(): p.relative_to(REPO).as_posix()
+                    for p in (SITE / "content").rglob("*") if p.is_file()})
+
     def write(rel: str, text: str, src: str | None = None) -> None:
         if src and not text.lstrip().startswith("---"):
-            text += meta_line(src, rel)
+            english = sources.get(rel.removeprefix("zh-TW/")) if rel.startswith("zh-TW/") else None
+            text += meta_line(src, rel, body=text, english_src=english)
         bad = PRIVATE.search(text)
         if bad:
             raise SystemExit(f"refusing to stage {rel}: matches a private-content pattern ({bad.group(0)[:12]!r})")
@@ -203,10 +262,10 @@ def stage() -> list[str]:
             body = pattern_page(meta, body)
         write(dest, rewrite_links(body, src, dest), src)
     for tool in TOOLS:
-        write(f"tools/{tool.stem}.md", tool_page(tool), tool.relative_to(ROOT).as_posix())
+        write(f"tools/{tool.stem}.md", tool_page(tool), tool.relative_to(REPO).as_posix())
     for p in sorted((SITE / "content").rglob("*")):
         if p.is_file():
-            write(p.relative_to(SITE / "content").as_posix(), p.read_text(), p.relative_to(ROOT).as_posix())
+            write(p.relative_to(SITE / "content").as_posix(), p.read_text(), p.relative_to(REPO).as_posix())
     # The language switcher links every page to the same path under /zh-TW/. Without a
     # translation that link is a 404, so each untranslated page gets a pointer to English.
     for rel in [w for w in written if not w.startswith("zh-TW/")]:
