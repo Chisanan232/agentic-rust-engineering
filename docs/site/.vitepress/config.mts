@@ -51,6 +51,7 @@ const sidebarEn = [
   { text: 'Recipes', items: [{ text: 'Overview', link: '/recipes/' }, ...items('/recipes', recipes)] },
   { text: 'Trust', items: [
     { text: 'Benchmarks and limits', link: '/benchmarks-and-limits' },
+    { text: 'Build timing chart', link: '/benchmarks/build-timing' },
     { text: 'Security and privacy', link: '/security-and-privacy' },
     { text: 'Troubleshooting', link: '/troubleshooting' },
     { text: 'Policies and versioning', link: '/policies-and-versioning' },

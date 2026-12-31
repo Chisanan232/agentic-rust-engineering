@@ -9,6 +9,7 @@ published: adding a page to the site means adding it here, in a reviewed change.
 import ast
 import datetime
 import json
+import math
 import re
 import shutil
 import subprocess
@@ -240,6 +241,140 @@ def pattern_page(meta: dict, body: str) -> str:
     return f"# {meta.get('id', 'Pattern')}\n\n*Decision pattern. {facts}.*\n\n" + body
 
 
+BUILD_TIMING = "docs/evaluation/build-timing-record.md"
+
+
+def parse_build_timing(text: str) -> dict:
+    """Read the recorded samples from the build timing record and check its own summary against them."""
+    sides = {}
+    for name in ("baseline", "candidate"):
+        row = re.search(rf"^\| {name} \| ([0-9., ]+) \| ([0-9.]+) \| ([0-9.]+) \| ([0-9.]+) \|$", text, re.M)
+        if not row:
+            raise SystemExit(f"{BUILD_TIMING}: no samples row for {name}")
+        samples = [float(x) for x in row.group(1).split(",")]
+        low, mid, high = (float(row.group(i)) for i in (2, 3, 4))
+        ordered = sorted(samples)
+        median = ordered[len(ordered) // 2] if len(ordered) % 2 else sum(ordered[len(ordered) // 2 - 1:len(ordered) // 2 + 1]) / 2
+        if (min(samples), max(samples)) != (low, high) or abs(median - mid) > 1e-9:
+            raise SystemExit(f"{BUILD_TIMING}: the {name} summary does not match its samples")
+        sides[name] = {"samples": samples, "min": low, "median": mid, "max": high}
+    verdict = re.search(r'"verdict": "([A-Z_]+)"', text)
+    reason = re.search(r"reason code `([a-z_]+)`", text)
+    if not verdict or not reason:
+        raise SystemExit(f"{BUILD_TIMING}: no verdict or reason code")
+    return {"sides": sides, "verdict": verdict.group(1), "reason": reason.group(1)}
+
+
+def ranges_overlap(sides: dict) -> bool:
+    return sides["baseline"]["min"] <= sides["candidate"]["max"] and sides["candidate"]["min"] <= sides["baseline"]["max"]
+
+
+def timing_svg(sides: dict) -> str:
+    """A strip chart: one dot per sample, a bar for the min-max range, a tick for the median. Text-first, no scripts."""
+    every = [v for s in sides.values() for v in s["samples"]]
+    lo = math.floor((min(every) - 0.01) * 20) / 20
+    hi = math.ceil((max(every) + 0.01) * 20) / 20
+    left, right, width = 110, 610, 640
+    x = lambda v: round(left + (v - lo) / (hi - lo) * (right - left), 1)
+    relation = "overlap" if ranges_overlap(sides) else "do not overlap"
+    parts = [f'<svg viewBox="0 0 {width} 250" role="img" aria-labelledby="bt-title bt-desc" xmlns="http://www.w3.org/2000/svg" '
+             'style="max-width:100%;height:auto" font-family="inherit" font-size="13">',
+             '<title id="bt-title">Cold build time per sample, baseline and candidate</title>',
+             f'<desc id="bt-desc">{len(sides["baseline"]["samples"])} and {len(sides["candidate"]["samples"])} samples, in seconds. '
+             f'The baseline ranges from {sides["baseline"]["min"]} to {sides["baseline"]["max"]}; the candidate from '
+             f'{sides["candidate"]["min"]} to {sides["candidate"]["max"]}. The two ranges {relation}. '
+             'The table below lists every value.</desc>']
+    steps = round((hi - lo) / 0.05)
+    for i in range(steps + 1):
+        tick = lo + i * 0.05
+        parts.append(f'<line x1="{x(tick)}" y1="40" x2="{x(tick)}" y2="190" stroke="currentColor" opacity="0.15"/>')
+        parts.append(f'<text x="{x(tick)}" y="210" text-anchor="middle" fill="currentColor">{tick:.2f}</text>')
+    parts.append(f'<text x="{(left + right) // 2}" y="236" text-anchor="middle" fill="currentColor">seconds (cold build, lower is faster)</text>')
+    for name, y, shape in (("baseline", 85, "circle"), ("candidate", 150, "diamond")):
+        side = sides[name]
+        parts.append(f'<text x="8" y="{y + 4}" fill="currentColor">{name}</text>')
+        parts.append(f'<rect x="{x(side["min"])}" y="{y - 14}" width="{round(x(side["max"]) - x(side["min"]), 1)}" height="28" '
+                     'fill="currentColor" opacity="0.12"/>')
+        parts.append(f'<line x1="{x(side["median"])}" y1="{y - 20}" x2="{x(side["median"])}" y2="{y + 20}" stroke="currentColor" stroke-width="2"/>')
+        for v in side["samples"]:
+            cx = x(v)
+            if shape == "circle":
+                parts.append(f'<circle cx="{cx}" cy="{y}" r="4.5" fill="var(--vp-c-brand-1)"/>')
+            else:
+                parts.append(f'<path d="M{cx} {y - 6} L{cx + 6} {y} L{cx} {y + 6} L{cx - 6} {y} Z" fill="var(--vp-c-text-2)"/>')
+    parts.append("</svg>")
+    return "\n".join(parts)
+
+
+def build_timing_page(text: str, record_commit: str | None) -> str:
+    data = parse_build_timing(text)
+    sides = data["sides"]
+    rows = "\n".join(
+        f"| {n} | {', '.join(f'{v:.3f}' for v in s['samples'])} | {s['min']:.3f} | {s['median']:.3f} | {s['max']:.3f} |"
+        for n, s in sides.items())
+    revision = f"`{record_commit}`" if record_commit else "not available in this build (no git history)"
+    lower = sides["candidate"]["median"] < sides["baseline"]["median"]
+    if data["verdict"] == "INCONCLUSIVE":
+        verdict_note = (f"The candidate's median is {'lower' if lower else 'not lower'}, but the two ranges "
+                        f"{'overlap' if ranges_overlap(sides) else 'do not overlap'}, and the tool never decides on the median. "
+                        "No improvement is claimed.")
+    else:
+        verdict_note = "Read the reason code and the data above; this page makes no claim beyond the tool's verdict."
+    return f"""# Build timing: one synthetic crate
+
+Status: pre-release. This is the only timing measurement ARE has, taken once on one machine. It measures a code change
+under one tool. It is not a measurement of ARE's guidance and not an agent result.
+
+<figure>
+
+{timing_svg(sides)}
+
+<figcaption>Each marker is one cold build. Circles are the baseline, diamonds the candidate; the shaded bar is the
+min to max range and the vertical line is the median.</figcaption>
+</figure>
+
+## Data
+
+All values are seconds. They are read from the project's own record, and the build fails if the record's summary does not
+match its samples.
+
+| Side | Samples | Min | Median | Max |
+|---|---|---|---|---|
+{rows}
+
+## Verdict
+
+`compare_benchmarks.py` reported **{data['verdict']}** with reason code `{data['reason']}`. {verdict_note}
+
+## Method
+
+- Crate `bloat-demo`: the baseline is one generic function instantiated for 8 numeric types; the candidate is one
+  non-generic function called 8 times with the same numbers. Both print the same value.
+- Each sample is one cold `cargo build --offline --locked -j1` in the `dev` profile with a fresh, empty target directory,
+  timed by a wall clock around the process. One warm-up pair was discarded, then 7 samples per side, alternating which side
+  ran first.
+- To repeat it: run the build on a crate of your own the same way and compare the two sample lists with
+  `compare_benchmarks.py` ([tool page](/tools/compare_benchmarks)). The original crate and raw records are kept outside this
+  repository, so this exact run cannot be repeated from here.
+
+## Environment and revision
+
+- Executed 2026-12-25 on macOS arm64 (Apple M3 Max, 16 cores, 128 GiB), rustc and cargo 1.99.1.
+- Record last changed in commit {revision}. The revision of ARE used to run the script is not stated in the record, so it is
+  `NOT_VERIFIED`.
+
+## Limits
+
+- The host was shared with other work: the load average was about 80 on 16 cores. A quiet-host rerun was not done.
+- One tiny crate, one profile, one target, cold builds only, 7 samples. Nothing here applies to incremental or release
+  builds, larger crates, linker time, runtime speed or binary size.
+- A single result does not establish a comparison. See [Benchmarks and honest limits](/benchmarks-and-limits) for
+  everything that was never run.
+
+Source record: [build-timing-record.md]({REPO_URL}/blob/main/{BUILD_TIMING}).
+"""
+
+
 def first_paragraph(text: str, limit: int = 180) -> str:
     """First prose paragraph of Markdown (no headings, quotes or fences), cut at a word boundary."""
     for block in re.split(r"\n\s*\n", re.sub(r"```.*?```", "", text, flags=re.S)):
@@ -359,6 +494,8 @@ def stage() -> list[str]:
         write(dest, rewrite_links(body, src, dest), src)
     for tool in TOOLS:
         write(f"tools/{tool.stem}.md", tool_page(tool), tool.relative_to(REPO).as_posix())
+    record_commit = (git("log", "-1", "--format=%h", "--", BUILD_TIMING) or "").strip() if history_is_complete() else None
+    write("benchmarks/build-timing.md", build_timing_page((ROOT / BUILD_TIMING).read_text(), record_commit or None))
     catalog = catalog_entries()
     write("catalog.json", json.dumps(catalog, ensure_ascii=False, indent=1))
     write("catalog.md", CATALOG_PAGE)

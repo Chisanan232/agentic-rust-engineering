@@ -22,6 +22,7 @@ not about your project and not about how much an agent improves.
   was busy with other work (load average about 80 on 16 cores), one crate, one profile, one
   target, cold builds only. It says nothing about incremental builds, release builds,
   larger crates, binary size or runtime speed.
+  The samples are charted, with a data table, in [Build timing](/benchmarks/build-timing).
 - **Miri and fuzzing, one fixture.** Three unit tests passed under Miri and a 90-second fuzz run
   of one decoder found no crash. The fixture has no `unsafe` code, so a clean Miri run carries
   little weight, and a fuzz run without a crash is not correctness evidence.
