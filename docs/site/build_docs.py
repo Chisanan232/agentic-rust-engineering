@@ -44,6 +44,8 @@ REPO_URL = "https://github.com/Chisanan232/agentic-rust-engineering"
 # without an entry never shows "Last verified". Optional date overrides live in page-dates.json.
 VERIFICATION = SITE / "verification.json"
 DATE_OVERRIDES = SITE / "page-dates.json"
+COMPATIBILITY = SITE / "compatibility.json"
+STATUSES = {"PASS", "PARTIAL", "NOT_RUN", "NOT_VERIFIED", "FAIL"}
 LABELS = {
     "en": dict(created="Created", updated="Updated", edit="Edit this page", history="History", report="Report an issue",
                verified="Last verified {date} at revision {rev}", record="record",
@@ -64,6 +66,21 @@ def git(*args: str) -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout if out.returncode == 0 else None
+
+
+def compatibility_page(rows: list[dict]) -> str:
+    """The compatibility matrix. A row is accepted only with a known status and an evidence file that exists."""
+    lines = ["# Compatibility matrix", "",
+             "Each row says what was checked, the result, and where the evidence is. `NOT_RUN` means nobody ran it;",
+             "`NOT_VERIFIED` means the evidence does not settle it. Neither is a pass.", "",
+             "| Host or platform | What | Status | Note | Evidence |", "|---|---|---|---|---|"]
+    for row in rows:
+        if row["status"] not in STATUSES or not (ROOT / row["evidence"]).is_file():
+            raise SystemExit(f"compatibility row {row.get('host')!r} needs a known status and an existing evidence file")
+        cell = lambda s: s.replace("|", "\\|")
+        lines.append(f"| {cell(row['host'])} | {cell(row['what'])} | `{row['status']}` | {cell(row['note'])} | "
+                     f"[record]({REPO_URL}/blob/main/{row['evidence']}) |")
+    return "\n".join(lines) + "\n"
 
 
 def history_is_complete() -> bool:
@@ -263,6 +280,8 @@ def stage() -> list[str]:
         write(dest, rewrite_links(body, src, dest), src)
     for tool in TOOLS:
         write(f"tools/{tool.stem}.md", tool_page(tool), tool.relative_to(REPO).as_posix())
+    write("getting-started/compatibility.md", compatibility_page(json.loads(COMPATIBILITY.read_text())),
+          COMPATIBILITY.relative_to(REPO).as_posix())
     for p in sorted((SITE / "content").rglob("*")):
         if p.is_file():
             write(p.relative_to(SITE / "content").as_posix(), p.read_text(), p.relative_to(REPO).as_posix())
