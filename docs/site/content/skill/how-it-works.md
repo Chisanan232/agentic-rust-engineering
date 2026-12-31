@@ -1,12 +1,14 @@
 # How ARE works
 
 The skill is a short procedure an agent reads before it changes Rust code or says Rust work is done. The diagram
-shows its operating rules and completion gate; the list below it says the same in text.
+shows its operating rules and completion gate; the list below it says the same in text. The skill states five
+operating rules and a completion gate, not a fixed sequence: the order here is a reading aid, and the stop path
+applies at any step.
 
 <figure>
 <svg viewBox="0 0 730 290" role="img" aria-labelledby="hw-title hw-desc" xmlns="http://www.w3.org/2000/svg" style="max-width:100%;height:auto" font-family="inherit" font-size="12">
 <title id="hw-title">The ARE procedure in five steps with a stop path</title>
-<desc id="hw-desc">Five boxes in a row: discover, constraints, smallest change, verify, report. A dashed path from the first three boxes leads to a stop box: BLOCKED with a reason code, or make no change. A line below lists the six verification states.</desc>
+<desc id="hw-desc">Five boxes in a row: discover, constraints, smallest change, verify, report. A dashed path from every box leads to a stop box: BLOCKED with a reason code, or make no change. A line below lists the six verification states.</desc>
 <defs><marker id="hw-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="currentColor"/></marker></defs>
 <g fill="none" stroke="currentColor" stroke-width="1.5">
 <rect x="10" y="30" width="125" height="110" rx="8"/><rect x="155" y="30" width="125" height="110" rx="8"/>
@@ -17,7 +19,9 @@ shows its operating rules and completion gate; the list below it says the same i
 <line x1="72" y1="140" x2="72" y2="178" stroke-dasharray="5 4" marker-end="url(#hw-arrow)"/>
 <line x1="217" y1="140" x2="217" y2="178" stroke-dasharray="5 4" marker-end="url(#hw-arrow)"/>
 <line x1="362" y1="140" x2="362" y2="178" stroke-dasharray="5 4" marker-end="url(#hw-arrow)"/>
-<rect x="10" y="180" width="415" height="48" rx="8" stroke-dasharray="5 4"/>
+<line x1="507" y1="140" x2="507" y2="178" stroke-dasharray="5 4" marker-end="url(#hw-arrow)"/>
+<line x1="652" y1="140" x2="652" y2="178" stroke-dasharray="5 4" marker-end="url(#hw-arrow)"/>
+<rect x="10" y="180" width="705" height="48" rx="8" stroke-dasharray="5 4"/>
 </g>
 <g fill="currentColor" text-anchor="middle">
 <text x="72" y="54" font-weight="bold">1 Discover</text><text x="72" y="78">observed,</text><text x="72" y="94">inferred,</text><text x="72" y="110">unknown</text>
@@ -25,7 +29,7 @@ shows its operating rules and completion gate; the list below it says the same i
 <text x="362" y="54" font-weight="bold">3 Smallest change</text><text x="362" y="78">widen checks only</text><text x="362" y="94">if shared code or</text><text x="362" y="110">an interface is hit</text>
 <text x="507" y="54" font-weight="bold">4 Verify</text><text x="507" y="78">test counts,</text><text x="507" y="94">exit status,</text><text x="507" y="110">raw output kept</text>
 <text x="652" y="54" font-weight="bold">5 Report</text><text x="652" y="78">one state</text><text x="652" y="94">per claim,</text><text x="652" y="110">never merged</text>
-<text x="217" y="200" font-weight="bold">Not enough evidence: stop</text><text x="217" y="218">BLOCKED with a reason code, or no change</text>
+<text x="362" y="200" font-weight="bold">Not enough evidence at any step: stop</text><text x="362" y="218">BLOCKED with a reason code, or no change</text>
 <text x="365" y="262">States: PASS, FAIL, EMPTY_SELECTION, NOT_VERIFIED, NOT_RUN, ERROR</text>
 </g>
 </svg>
