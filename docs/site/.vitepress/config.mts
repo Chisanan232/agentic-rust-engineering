@@ -38,6 +38,7 @@ const sidebarEn = [
   { text: 'Get started', items: [
     { text: 'Quickstart', link: '/getting-started/quickstart' },
     { text: 'Choose your install', link: '/getting-started/choose-your-install' },
+    { text: 'Tutorial: three checks in five minutes', link: '/guides/tutorial' },
     { text: 'Compatibility matrix', link: '/getting-started/compatibility' },
     { text: 'Codex install check', link: '/getting-started/codex-install-check' },
     { text: 'Adopting in an organization', link: '/guides/adopting' } ] },
