@@ -2,7 +2,7 @@
 
 Status: pre-release. No version is tagged or published, and the only real-agent
 run made was one truncated, unscored cohort, so any claim that ARE improves agent
-work is `NOT_RUN`. The repository is private today; the install commands below
+work is `NOT_RUN`. The repository is public; the install commands below
 take a local clone.
 
 Official documentation used, retrieved 2026-12-03:
