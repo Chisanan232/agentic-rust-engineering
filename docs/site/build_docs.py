@@ -7,8 +7,10 @@ stage anything that looks like a private path. Nothing outside the allowlist is
 published: adding a page to the site means adding it here, in a reviewed change.
 """
 import ast
+import json
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -35,6 +37,80 @@ for p in sorted((ROOT / "skills/rust-engineering/references/patterns").glob("*.m
 TOOLS = sorted((ROOT / "skills/rust-engineering/scripts").glob("*.py"))
 
 PRIVATE = re.compile(r"/Users/|/Volumes/|/private/|/home/[a-z]|C:\\Users|BEGIN [A-Z ]*PRIVATE KEY|[A-Za-z0-9._-]+@[A-Za-z0-9-]+\.[a-z]{2,}|\b(?:HORO|AAASM|CONCLAW|GMAI|HVDL|FORNX)-\d+\b")
+REPO_URL = "https://github.com/Chisanan232/agentic-rust-engineering"
+# Real verification records only: page (destination) -> evidence file, date and revision. A page
+# without an entry never shows "Last verified". Optional date overrides live in page-dates.json.
+VERIFICATION = SITE / "verification.json"
+DATE_OVERRIDES = SITE / "page-dates.json"
+LABELS = {
+    "en": dict(created="Created", updated="Updated", edit="Edit this page", history="History", report="Report an issue",
+               verified="Last verified {date} at revision {rev}", record="record",
+               since="; this page has changed {n} time(s) since"),
+    "zh": dict(created="建立", updated="更新", edit="編輯此頁", history="修改紀錄", report="回報問題",
+               verified="最後驗證 {date}（版本 {rev}）", record="紀錄", since="；此頁之後已變更 {n} 次"),
+}
+
+
+def git(*args: str) -> str | None:
+    """Output of a git command in the repository, or None when it fails (no git, no history)."""
+    try:
+        out = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, timeout=60, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout if out.returncode == 0 else None
+
+
+def history_is_complete() -> bool:
+    return (git("rev-parse", "--is-shallow-repository") or "").strip() == "false"
+
+
+def page_dates(src: str) -> tuple[str, str] | None:
+    """(created, updated) author dates of the file, following renames; None without full history."""
+    if not history_is_complete():
+        return None
+    days = (git("log", "--follow", "--format=%as", "--", src) or "").split()
+    return (days[-1], days[0]) if days else None
+
+
+def load_json(path: Path) -> dict:
+    return json.loads(path.read_text()) if path.is_file() else {}
+
+
+def verified_entry(dest: str, table: dict) -> dict | None:
+    entry = table.get(dest)
+    if entry is None:
+        return None
+    evidence = entry.get("evidence", "")
+    if not evidence or not (ROOT / evidence).is_file() or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", entry.get("date", "")):
+        raise SystemExit(f"verification entry for {dest} has no real evidence file or date")
+    return entry
+
+
+def meta_line(src: str, dest: str, overrides: dict | None = None, table: dict | None = None) -> str:
+    """The trust line under a page: dates from git history, links, and a real verification record if any."""
+    lang = LABELS["zh" if dest.startswith("zh-TW/") else "en"]
+    parts: list[str] = []
+    dates = (overrides if overrides is not None else load_json(DATE_OVERRIDES)).get(dest)
+    dates = (dates["created"], dates["updated"]) if dates else page_dates(src)
+    if dates:
+        parts += [f"{lang['created']} {dates[0]}", f"{lang['updated']} {dates[1]}"]
+    parts += [
+        f"[{lang['edit']}]({REPO_URL}/edit/main/{src})",
+        f"[{lang['history']}]({REPO_URL}/commits/main/{src})",
+        f"[{lang['report']}]({REPO_URL}/issues/new?title=Docs%3A+{dest.removesuffix('.md')})",
+    ]
+    entry = verified_entry(dest, table if table is not None else load_json(VERIFICATION))
+    if entry:
+        text = lang["verified"].format(date=entry["date"], rev=entry["revision"])
+        text += f" ([{lang['record']}]({REPO_URL}/blob/main/{entry['evidence']}))"
+        if history_is_complete():
+            n = (git("rev-list", "--count", f"{entry['revision']}..HEAD", "--", src) or "").strip()
+            if n.isdigit() and int(n):
+                text += lang["since"].format(n=n)
+        parts.append(text)
+    return "\n\n---\n\n" + " · ".join(parts) + "\n"
+
+
 LINK = re.compile(r"(?<!\!)\[([^\]]+)\]\(([^)\s]+)\)")
 FENCE = re.compile(r"^(```|~~~|    )")
 
@@ -106,7 +182,9 @@ def stage() -> list[str]:
         shutil.rmtree(OUT)
     written: list[str] = []
 
-    def write(rel: str, text: str) -> None:
+    def write(rel: str, text: str, src: str | None = None) -> None:
+        if src and not text.lstrip().startswith("---"):
+            text += meta_line(src, rel)
         bad = PRIVATE.search(text)
         if bad:
             raise SystemExit(f"refusing to stage {rel}: matches a private-content pattern ({bad.group(0)[:12]!r})")
@@ -120,12 +198,12 @@ def stage() -> list[str]:
         meta, body = strip_frontmatter(text)
         if "/patterns/" in src:
             body = pattern_page(meta, body)
-        write(dest, rewrite_links(body, src, dest))
+        write(dest, rewrite_links(body, src, dest), src)
     for tool in TOOLS:
-        write(f"tools/{tool.stem}.md", tool_page(tool))
+        write(f"tools/{tool.stem}.md", tool_page(tool), tool.relative_to(ROOT).as_posix())
     for p in sorted((SITE / "content").rglob("*")):
         if p.is_file():
-            write(p.relative_to(SITE / "content").as_posix(), p.read_text())
+            write(p.relative_to(SITE / "content").as_posix(), p.read_text(), p.relative_to(ROOT).as_posix())
     # The language switcher links every page to the same path under /zh-TW/. Without a
     # translation that link is a 404, so each untranslated page gets a pointer to English.
     for rel in [w for w in written if not w.startswith("zh-TW/")]:
