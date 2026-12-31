@@ -73,3 +73,19 @@ class PrivatePattern(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LanguageSwitcher(unittest.TestCase):
+    def test_every_english_page_has_a_zh_tw_counterpart(self):
+        with tempfile.TemporaryDirectory() as d:
+            old = bd.OUT
+            bd.OUT = Path(d) / "out"
+            try:
+                written = set(bd.stage())
+                for rel in written:
+                    if not rel.startswith("zh-TW/"):
+                        self.assertIn(f"zh-TW/{rel}", written, rel)
+                stub = (bd.OUT / "zh-TW" / "tools" / "index.md").read_text()
+                self.assertIn("](/tools/)", stub)
+            finally:
+                bd.OUT = old
