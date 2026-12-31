@@ -102,6 +102,9 @@ def meta_line(src: str, dest: str, overrides: dict | None = None, table: dict | 
     entry = verified_entry(dest, table if table is not None else load_json(VERIFICATION))
     if entry:
         text = lang["verified"].format(date=entry["date"], rev=entry["revision"])
+        scope = entry.get("scope", {}).get("zh" if dest.startswith("zh-TW/") else "en")
+        if scope:
+            text += f" — {scope}"
         text += f" ([{lang['record']}]({REPO_URL}/blob/main/{entry['evidence']}))"
         if history_is_complete():
             n = (git("rev-list", "--count", f"{entry['revision']}..HEAD", "--", src) or "").strip()

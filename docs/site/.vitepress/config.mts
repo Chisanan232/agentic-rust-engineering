@@ -1,7 +1,18 @@
 import { defineConfig } from 'vitepress'
+import versions from '../versions.json'
 
 // BASE is set by the deploy workflow (for a project page it is /<repo>/); local builds use /.
 const base = process.env.DOCS_BASE ?? '/'
+
+// One entry for the development line, then one per real release (see versions.json; none yet).
+const versionNav = (zh: boolean) => ({
+  text: zh ? versions.next.label_zh : versions.next.label,
+  items: [
+    { text: zh ? versions.next.label_zh : versions.next.label, link: zh ? '/zh-TW/versions' : '/versions' },
+    ...versions.released.map((v: { label: string; link: string }) => ({ text: v.label, link: v.link })),
+    { text: zh ? '所有版本' : 'All versions', link: zh ? '/zh-TW/versions' : '/versions' },
+  ],
+})
 
 const patterns = [
   'verify-empty-test-selection', 'separate-tool-failure-from-pass', 'read-diagnostics-by-level',
@@ -98,7 +109,7 @@ export default defineConfig({
           { text: 'Quickstart', link: '/getting-started/quickstart' },
           { text: 'Tools', link: '/tools/' },
           { text: 'Limits', link: '/benchmarks-and-limits' },
-          { text: 'v0.1.0 (pre-release)', link: '/versions' },
+          versionNav(false),
         ],
         sidebar: sidebarEn,
       },
@@ -109,7 +120,7 @@ export default defineConfig({
         nav: [
           { text: '快速開始', link: '/zh-TW/getting-started/quickstart' },
           { text: '限制', link: '/zh-TW/benchmarks-and-limits' },
-          { text: 'v0.1.0（尚未發行）', link: '/versions' },
+          versionNav(true),
         ],
         sidebar: sidebarZh,
         outlineTitle: '本頁內容', darkModeSwitchLabel: '外觀', returnToTopLabel: '回到頂端',
