@@ -1,6 +1,6 @@
 # Use cases by project type
 
-Every case below is a worked example on a small synthetic project kept in this repository, run with the real utilities.
+Every case below is a worked example on a small synthetic project kept in this repository.
 Where a utility applies, the example runs it for real; the no-change case runs none and the data-race case uses a race
 detector instead. They show what the tools report and how the skill says to read it. They are not field reports: no production case
 study exists, and none of them shows how an agent behaves.
