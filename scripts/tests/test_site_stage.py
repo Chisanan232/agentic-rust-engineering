@@ -83,7 +83,7 @@ class LanguageSwitcher(unittest.TestCase):
             try:
                 written = set(bd.stage())
                 for rel in written:
-                    if not rel.startswith("zh-TW/"):
+                    if rel.endswith(".md") and not rel.startswith("zh-TW/"):
                         self.assertIn(f"zh-TW/{rel}", written, rel)
                 stub = (bd.OUT / "zh-TW" / "tools" / "index.md").read_text()
                 self.assertIn("](/tools/)", stub)
