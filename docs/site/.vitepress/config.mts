@@ -63,6 +63,8 @@ export default defineConfig({
   srcDir: '.staged',
   base,
   cleanUrls: true,
+  // Pages serves the site under the repository path, so the host carries the base.
+  sitemap: { hostname: `https://chisanan232.github.io${base}` },
   appearance: true, // follows the system setting; the toggle is in the navigation bar
   lastUpdated: false,
   // Dead links fail the build (VitePress default); keep it explicit.
